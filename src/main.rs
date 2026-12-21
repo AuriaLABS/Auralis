@@ -482,6 +482,14 @@ fn train(
 
     let validation = evaluate_holdout("validation", &gpt, &split.validation)?;
     let test = evaluate_holdout("test", &gpt, &split.test)?;
+    let ngram = auralis::ngram::baseline_report(
+        &split.train,
+        &split.validation,
+        &split.test,
+        tok.vocab_size(),
+    )
+    .map_err(|e| format!("baseline n-grama no evaluable: {e}"))?;
+    println!("{}", ngram.line());
 
     checkpoint::save_full(ckpt, &gpt, &tok, Some(&adam))
         .map_err(|e| format!("no se pudo guardar {ckpt:?}: {e}"))?;

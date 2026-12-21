@@ -41,6 +41,8 @@ for f in "$OUT"/segment-*.log "$OUT/continuous.log"; do
   grep -o 'optimizer_steps=[0-9]*\|validation_loss=[0-9.]*\|validation_ppl=[0-9.]*\|test_loss=[0-9.]*\|test_ppl=[0-9.]*\|tok_per_s=[0-9.]*' "$f" | paste -sd' '
 done
 
+grep '^ngram_baseline' "$OUT/segment-1.log"
+
 if cmp -s "$OUT/resumed.bin" "$OUT/continuous.bin"; then
   echo "resume: byte-identical to continuous ($TOTAL steps)"
 else
