@@ -51,6 +51,17 @@ fn load_corpus() -> String {
     format!("{base}\n{}", anchor.repeat(8))
 }
 
+/// Corpus elegido con `--corpus FILE`: se usa tal cual, sin el ancla repetida
+/// de `load_corpus()`, para que validation/test no compartan texto con train.
+fn load_corpus_file(path: &Path) -> Result<String, String> {
+    let text = fs::read_to_string(path)
+        .map_err(|e| format!("--corpus {}: {e}", path.display()))?;
+    if text.trim().is_empty() {
+        return Err(format!("--corpus {}: el archivo está vacío", path.display()));
+    }
+    Ok(text)
+}
+
 fn sample_prompt(
     gpt: &Gpt,
     tok: &AnyTok,
@@ -278,6 +289,7 @@ fn train(
     diagnostics: bool,
     architecture: Option<ArchitectureConfig>,
     requested_scheduler: Option<SchedulerConfig>,
+    corpus: Option<&Path>,
 ) -> Result<(), String> {
     run.validate()
         .map_err(|e| format!("configuración inválida: {e}"))?;
@@ -290,7 +302,10 @@ fn train(
     let effective_batch = run
         .effective_batch_size()
         .map_err(|e| format!("configuración inválida: {e}"))?;
-    let text = load_corpus();
+    let text = match corpus {
+        Some(path) => load_corpus_file(path)?,
+        None => load_corpus(),
+    };
     let dataset_fingerprint = fingerprint_bytes(text.as_bytes());
     let raw_split = split_text(&text, run.split_config())
         .map_err(|e| format!("dataset inválido: {e}"))?;
@@ -550,6 +565,7 @@ fn run_train_or_exit(
     diagnostics: bool,
     architecture: Option<ArchitectureConfig>,
     scheduler: Option<SchedulerConfig>,
+    corpus: Option<&Path>,
 ) {
     if let Err(e) = train(
         steps,
@@ -559,6 +575,7 @@ fn run_train_or_exit(
         diagnostics,
         architecture,
         scheduler,
+        corpus,
     ) {
         eprintln!("error: {e}");
         std::process::exit(2);
@@ -1157,11 +1174,12 @@ fn run_bench(args: &[String]) {
 }
 
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 struct TrainCliOptions {
     diagnostics: bool,
     architecture: Option<ArchitectureConfig>,
     scheduler: Option<SchedulerConfig>,
+    corpus: Option<PathBuf>,
 }
 
 fn parse_token_ids(spec: &str) -> Result<Vec<usize>, String> {
@@ -1280,6 +1298,7 @@ fn parse_train_args(
     let mut config_path: Option<&str> = None;
     let mut model_config_path: Option<&str> = None;
     let mut scheduler_config_path: Option<&str> = None;
+    let mut corpus_path: Option<&str> = None;
     let mut diagnostics = false;
     let mut positional: Vec<&str> = Vec::new();
     let mut i = 2;
@@ -1299,6 +1318,12 @@ fn parse_train_args(
         if args[i] == "--scheduler-config" {
             let path = args.get(i + 1).ok_or("--scheduler-config requires a path")?;
             scheduler_config_path = Some(path.as_str());
+            i += 2;
+            continue;
+        }
+        if args[i] == "--corpus" {
+            let path = args.get(i + 1).ok_or("--corpus requires a path")?;
+            corpus_path = Some(path.as_str());
             i += 2;
             continue;
         }
@@ -1360,13 +1385,14 @@ fn parse_train_args(
             diagnostics,
             architecture,
             scheduler,
+            corpus: corpus_path.map(PathBuf::from),
         },
     ))
 }
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis check\n  auralis bpe"
     );
 }
 
@@ -1384,6 +1410,7 @@ fn main() {
                     options.diagnostics,
                     options.architecture,
                     options.scheduler,
+                    options.corpus.as_deref(),
                 )
             },
             Err(e) => {
@@ -1401,6 +1428,7 @@ fn main() {
                     options.diagnostics,
                     options.architecture,
                     options.scheduler,
+                    options.corpus.as_deref(),
                 )
             },
             Err(e) => {
@@ -1428,6 +1456,7 @@ fn main() {
             false,
             None,
             None,
+            None,
         ),
         None => run_train_or_exit(
             80,
@@ -1435,6 +1464,7 @@ fn main() {
             false,
             RunConfig::default(),
             false,
+            None,
             None,
             None,
         ),
@@ -1472,6 +1502,45 @@ mod cli_tests {
         assert!(options.diagnostics);
         assert!(options.architecture.is_none());
         assert!(options.scheduler.is_none());
+        assert!(options.corpus.is_none());
+    }
+
+    #[test]
+    fn corpus_flag_takes_a_path_and_is_not_positional() {
+        let args = strings(&[
+            "auralis",
+            "train-fresh",
+            "5",
+            "out.bin",
+            "--corpus",
+            "data/quijote-i-x.txt",
+            "7",
+        ]);
+        let (steps, ckpt, run, options) = parse_train_args(&args).unwrap();
+        assert_eq!(steps, 5);
+        assert_eq!(ckpt, PathBuf::from("out.bin"));
+        assert_eq!(run.seed, 7);
+        assert_eq!(options.corpus, Some(PathBuf::from("data/quijote-i-x.txt")));
+    }
+
+    #[test]
+    fn corpus_flag_without_path_is_rejected() {
+        let args = strings(&["auralis", "train", "3", "out.bin", "--corpus"]);
+        assert!(parse_train_args(&args).is_err());
+    }
+
+    #[test]
+    fn corpus_file_is_used_verbatim_and_empty_fails_closed() {
+        let dir = std::env::temp_dir().join(format!("auralis-corpus-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let full = dir.join("c.txt");
+        fs::write(&full, "uno dos tres\n").unwrap();
+        assert_eq!(load_corpus_file(&full).unwrap(), "uno dos tres\n");
+        let empty = dir.join("e.txt");
+        fs::write(&empty, "  \n").unwrap();
+        assert!(load_corpus_file(&empty).is_err());
+        assert!(load_corpus_file(&dir.join("missing.txt")).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

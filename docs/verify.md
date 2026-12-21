@@ -20,6 +20,7 @@ Verbos y flags: [cli.md](cli.md).
 Versiones: [versions.md](versions.md).
 RC local: [rc-gate.md](rc-gate.md).
 Model card: [model-card.md](model-card.md).
+Evidencia Genesis con corpus real: [genesis-evidence.md](genesis-evidence.md).
 Tabla RC: [rc-metrics.md](rc-metrics.md).
 Go/no-go: [rc.md](rc.md).
 Pool: [pool.md](pool.md).
