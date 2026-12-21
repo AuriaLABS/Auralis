@@ -375,6 +375,13 @@ fn train(
         .validate()
         .map_err(|e| format!("configuración de step inválida: {e}"))?;
     let mut workspace = TrainWorkspace::new(&gpt);
+    if workspace.threads() > 1 {
+        println!(
+            "threads | workers={} env={} numeric=bitwise",
+            workspace.threads(),
+            auralis::threads::THREADS_ENV
+        );
+    }
 
     println!(
         "params={} optimizer={} global_step={} lr={}",
