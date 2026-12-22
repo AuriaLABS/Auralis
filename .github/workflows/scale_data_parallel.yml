@@ -1,0 +1,51 @@
+name: Scale Data Parallel
+
+on:
+  pull_request:
+    paths:
+      - "src/data_parallel.rs"
+      - "src/collectives.rs"
+      - "src/training.rs"
+      - "src/main.rs"
+      - "src/lib.rs"
+      - "src/docs_check.rs"
+      - "docs/data-parallel.md"
+      - "docs/cli.md"
+      - "docs/versions.md"
+      - ".github/workflows/scale_data_parallel.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  data-parallel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Data parallel contracts
+        run: cargo test --lib data_parallel::tests -- --nocapture
+
+      - name: Documentation contract
+        run: cargo test --lib docs_check::tests::data_parallel_doc_matches_contract -- --nocapture
+
+      - name: dp-smoke, one microbatch per rank (must be bitwise)
+        run: |
+          cargo build --release
+          ./target/release/auralis dp-smoke 20 2 4 2
+          ./target/release/auralis dp-smoke 10 4 2 4
+
+      - name: dp-smoke, two microbatches per rank (tolerance)
+        run: ./target/release/auralis dp-smoke 10 2 4 4
+
+      - name: dp-smoke rejects an uneven partition
+        run: |
+          if ./target/release/auralis dp-smoke 5 2 4 3; then
+            echo "expected a partition error" >&2
+            exit 1
+          fi
+
+      - name: Full suite
+        run: cargo test --lib
