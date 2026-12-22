@@ -6,12 +6,14 @@ Fuente de verdad del texto de ayuda: `fn usage()` en `src/main.rs`.
 ## Verbos
 
 ```
-auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]
-auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]
+auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--diagnostics]
+auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--diagnostics]
 auralis config [FILE]
 auralis inspect [checkpoint] [--json]
 auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]
 auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]
+auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...
+auralis dataset verify MANIFEST
 auralis dist-ckpt inspect DIR
 auralis dist-ckpt consolidate DIR OUT
 auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]
@@ -28,7 +30,7 @@ Binario auxiliar (no está en `fn usage()`): `cargo run --release --bin auralis_
 
 ## Flags reconocidos
 
-`--config`, `--model-config`, `--scheduler-config`, `--corpus`, `--diagnostics`, `--json`, `--csv`, `--out`, `--verify`, `--help`/`-h`/`help`.
+`--config`, `--model-config`, `--scheduler-config`, `--corpus`, `--dataset`, `--diagnostics`, `--json`, `--csv`, `--out`, `--verify`, `--help`/`-h`/`help`.
 
 `AURALIS_THREADS=N` (1..=8, por defecto 1) reparte los ejemplos de cada
 batch entre N threads. El resultado es idéntico bit a bit; con N > 1 `train`
@@ -50,3 +52,5 @@ Learning-rate scheduler (schema 1): [scheduler.md](scheduler.md).
 Gradient clipping policy (RunConfig schema 2): [gradient-clipping.md](gradient-clipping.md).
 
 `auralis dp-smoke` compara el mismo entrenamiento en single-device y en N ranks data parallel simulados; ver [data-parallel.md](data-parallel.md). Con `--shard` reparte el estado de Adam entre los ranks ([sharding.md](sharding.md)). `--save DIR` (solo con `--shard`) guarda al final un checkpoint distribuido; `dist-ckpt inspect` lo verifica y `dist-ckpt consolidate` lo convierte en AURLIS03 ([dist-checkpoint.md](dist-checkpoint.md)).
+
+`--dataset FILE` entrena sobre un dataset manifest v2 verificado; fija splits y merges y es excluyente con `--corpus`. `auralis dataset build` crea el manifest y `auralis dataset verify` lo comprueba contra los ficheros ([dataset.md](dataset.md)).

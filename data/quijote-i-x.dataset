@@ -1,0 +1,16 @@
+auralis_dataset=2
+id=quijote-i-x@c4dfb0bbdfd8a902
+name=quijote-i-x
+source=Project Gutenberg ebook 2000, mirror GITenberg/Don-Quijote_2000 commit 7879f2c1653ec515d125f49b177c3ef7f596bc3f, file 2000-8.txt
+license=public domain
+transform=1 iso-8859-1-to-utf-8 iconv, CRLF removed
+transform=2 select-chapters Primera parte, capitulos I-X (scripts/fetch_quijote.sh)
+transform=3 unwrap-paragraphs one paragraph per line, blank separators dropped
+entry=quijote-i-x.txt 122598 c4dfb0bbdfd8a902
+concat=bytes
+split=contiguous_chars train_bits=3f666666 validation_bits=3d4ccccd
+split_fingerprints=train:fc61fb8a69fc8bc9 validation:74fd1548593cee0b test:02860957c0475738
+preprocess=bpe merges=64 fit_on=train
+content_chars=119984
+content_fingerprint=c4dfb0bbdfd8a902
+metadata_fingerprint=ca8623e4cf3f5ef8

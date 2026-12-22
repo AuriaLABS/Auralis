@@ -22,6 +22,7 @@ UTF-8, sin cabecera ni licencia de Gutenberg, párrafos unidos en una línea.
 | tokens BPE (64 merges, vocab 139) | 70 495 |
 | split train / validation / test | 63 336 / 3 566 / 3 593 tokens |
 | dataset fingerprint | `c4dfb0bbdfd8a902` |
+| dataset manifest v2 | [`data/quijote-i-x.dataset`](../data/quijote-i-x.dataset), id `quijote-i-x@c4dfb0bbdfd8a902` |
 
 El split es contiguo (`split_text`): validation y test son el final del
 capítulo X y el BPE se ajusta solo con train. `--corpus` usa el archivo tal

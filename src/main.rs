@@ -290,7 +290,35 @@ fn train(
     architecture: Option<ArchitectureConfig>,
     requested_scheduler: Option<SchedulerConfig>,
     corpus: Option<&Path>,
+    dataset: Option<&Path>,
 ) -> Result<(), String> {
+    let mut run = run;
+    let verified = match dataset {
+        Some(path) => {
+            if corpus.is_some() {
+                return Err("--dataset y --corpus son excluyentes".into());
+            }
+            let v = auralis::dataset::open(path).map_err(|e| format!("--dataset {}: {e}", path.display()))?;
+            // El dataset fija los splits y el preprocesado: el run los usa
+            // tal cual y el manifest de experimento los registra.
+            run.train_fraction = v.manifest.split.train;
+            run.validation_fraction = v.manifest.split.validation;
+            run.bpe_merges = v.manifest.preprocess.bpe_merges;
+            println!(
+                "dataset | id={} metadata={:016x} entries={} chars={} split={}/{} bpe_merges={} source={}",
+                v.manifest.id(),
+                v.manifest.metadata_fingerprint(),
+                v.manifest.entries.len(),
+                v.manifest.content_chars,
+                v.manifest.split.train,
+                v.manifest.split.validation,
+                v.manifest.preprocess.bpe_merges,
+                v.manifest.source
+            );
+            Some(v)
+        }
+        None => None,
+    };
     run.validate()
         .map_err(|e| format!("configuración inválida: {e}"))?;
     print!("{}", run.effective_report());
@@ -302,13 +330,19 @@ fn train(
     let effective_batch = run
         .effective_batch_size()
         .map_err(|e| format!("configuración inválida: {e}"))?;
-    let text = match corpus {
-        Some(path) => load_corpus_file(path)?,
-        None => load_corpus(),
+    let text = match (&verified, corpus) {
+        (Some(v), _) => v.text.clone(),
+        (None, Some(path)) => load_corpus_file(path)?,
+        (None, None) => load_corpus(),
     };
     let dataset_fingerprint = fingerprint_bytes(text.as_bytes());
     let raw_split = split_text(&text, run.split_config())
         .map_err(|e| format!("dataset inválido: {e}"))?;
+    if let Some(v) = &verified {
+        if auralis::dataset::SplitFingerprints::of(&raw_split) != v.manifest.split_fingerprints {
+            return Err("el split del run no coincide con el del dataset".into());
+        }
+    }
 
     let (mut gpt, tok, saved_adam, resumed, selected_architecture, persist_architecture) =
         if !fresh && ckpt.exists() {
@@ -581,6 +615,7 @@ fn run_train_or_exit(
     architecture: Option<ArchitectureConfig>,
     scheduler: Option<SchedulerConfig>,
     corpus: Option<&Path>,
+    dataset: Option<&Path>,
 ) {
     if let Err(e) = train(
         steps,
@@ -591,6 +626,7 @@ fn run_train_or_exit(
         architecture,
         scheduler,
         corpus,
+        dataset,
     ) {
         eprintln!("error: {e}");
         std::process::exit(2);
@@ -1225,6 +1261,7 @@ struct TrainCliOptions {
     architecture: Option<ArchitectureConfig>,
     scheduler: Option<SchedulerConfig>,
     corpus: Option<PathBuf>,
+    dataset: Option<PathBuf>,
 }
 
 fn parse_token_ids(spec: &str) -> Result<Vec<usize>, String> {
@@ -1344,6 +1381,7 @@ fn parse_train_args(
     let mut model_config_path: Option<&str> = None;
     let mut scheduler_config_path: Option<&str> = None;
     let mut corpus_path: Option<&str> = None;
+    let mut dataset_path: Option<&str> = None;
     let mut diagnostics = false;
     let mut positional: Vec<&str> = Vec::new();
     let mut i = 2;
@@ -1363,6 +1401,12 @@ fn parse_train_args(
         if args[i] == "--scheduler-config" {
             let path = args.get(i + 1).ok_or("--scheduler-config requires a path")?;
             scheduler_config_path = Some(path.as_str());
+            i += 2;
+            continue;
+        }
+        if args[i] == "--dataset" {
+            let path = args.get(i + 1).ok_or("--dataset requires a path")?;
+            dataset_path = Some(path.as_str());
             i += 2;
             continue;
         }
@@ -1431,6 +1475,7 @@ fn parse_train_args(
             architecture,
             scheduler,
             corpus: corpus_path.map(PathBuf::from),
+            dataset: dataset_path.map(PathBuf::from),
         },
     ))
 }
@@ -1638,9 +1683,98 @@ fn run_dist_ckpt(args: &[String]) -> Result<(), String> {
     }
 }
 
+/// `auralis dataset build ...` / `auralis dataset verify MANIFEST`.
+fn run_dataset(args: &[String]) -> Result<(), String> {
+    use auralis::dataset::{open, DatasetManifest, Preprocess, Transform};
+    match args.get(2).map(String::as_str) {
+        Some("verify") => {
+            let path = args.get(3).ok_or("usage: auralis dataset verify MANIFEST")?;
+            if args.len() > 4 {
+                return Err("usage: auralis dataset verify MANIFEST".into());
+            }
+            let v = open(Path::new(path)).map_err(|e| e.to_string())?;
+            let m = &v.manifest;
+            println!(
+                "dataset | verified=true id={} metadata={:016x} entries={} chars={} split={}/{} bpe_merges={}",
+                m.id(),
+                m.metadata_fingerprint(),
+                m.entries.len(),
+                m.content_chars,
+                m.split.train,
+                m.split.validation,
+                m.preprocess.bpe_merges
+            );
+            println!(
+                "dataset_split | train_chars={} validation_chars={} test_chars={}",
+                v.split.train.chars().count(),
+                v.split.validation.chars().count(),
+                v.split.test.chars().count()
+            );
+            Ok(())
+        }
+        Some("build") => {
+            let usage = "usage: auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...";
+            let name = args.get(3).ok_or(usage)?;
+            let out = PathBuf::from(args.get(4).ok_or(usage)?);
+            let (mut source, mut license) = (None, None);
+            let mut transforms = Vec::new();
+            let mut split = auralis::experiment::SplitConfig::default();
+            let mut merges = RunConfig::default().bpe_merges;
+            let mut files: Vec<String> = Vec::new();
+            let mut i = 5;
+            while i < args.len() {
+                let value = || args.get(i + 1).ok_or_else(|| format!("{} requires a value", args[i]));
+                match args[i].as_str() {
+                    "--source" => source = Some(value()?.clone()),
+                    "--license" => license = Some(value()?.clone()),
+                    "--transform" => {
+                        let (n, d) = value()?.split_once(':').ok_or("--transform expects NAME:DETAIL")?;
+                        transforms.push(Transform { name: n.to_string(), detail: d.to_string() });
+                    }
+                    "--split" => {
+                        let (t, v) = value()?.split_once(',').ok_or("--split expects TRAIN,VAL")?;
+                        split = auralis::experiment::SplitConfig {
+                            train: t.parse().map_err(|_| "invalid --split train")?,
+                            validation: v.parse().map_err(|_| "invalid --split validation")?,
+                        };
+                    }
+                    "--bpe-merges" => merges = value()?.parse().map_err(|_| "invalid --bpe-merges")?,
+                    other if other.starts_with("--") => return Err(format!("unknown flag {other}")),
+                    other => {
+                        files.push(other.to_string());
+                        i += 1;
+                        continue;
+                    }
+                }
+                i += 2;
+            }
+            if out.exists() {
+                return Err(format!("{} already exists; not overwriting", out.display()));
+            }
+            let root = out.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));
+            let paths: Vec<&str> = files.iter().map(String::as_str).collect();
+            let m = DatasetManifest::build(
+                name,
+                &source.ok_or("--source is required")?,
+                &license.ok_or("--license is required")?,
+                root,
+                &paths,
+                transforms,
+                split,
+                Preprocess { bpe_merges: merges },
+            )
+            .map_err(|e| e.to_string())?;
+            fs::write(&out, m.encode()).map_err(|e| e.to_string())?;
+            println!("dataset | built id={} out={} entries={}", m.id(), out.display(), m.entries.len());
+            Ok(())
+        }
+        _ => Err("usage: auralis dataset build ... | auralis dataset verify MANIFEST".into()),
+    }
+}
+
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
     );
 }
 
@@ -1659,6 +1793,7 @@ fn main() {
                     options.architecture,
                     options.scheduler,
                     options.corpus.as_deref(),
+                    options.dataset.as_deref(),
                 )
             },
             Err(e) => {
@@ -1677,6 +1812,7 @@ fn main() {
                     options.architecture,
                     options.scheduler,
                     options.corpus.as_deref(),
+                    options.dataset.as_deref(),
                 )
             },
             Err(e) => {
@@ -1694,6 +1830,12 @@ fn main() {
         Some("chat") => chat(args.get(2).map(Path::new).unwrap_or(ckpt_default)),
         Some("dp-smoke") => {
             if let Err(e) = run_dp_smoke(&args) {
+                eprintln!("error: {e}");
+                std::process::exit(2);
+            }
+        }
+        Some("dataset") => {
+            if let Err(e) = run_dataset(&args) {
                 eprintln!("error: {e}");
                 std::process::exit(2);
             }
@@ -1717,6 +1859,7 @@ fn main() {
             None,
             None,
             None,
+            None,
         ),
         None => run_train_or_exit(
             80,
@@ -1724,6 +1867,7 @@ fn main() {
             false,
             RunConfig::default(),
             false,
+            None,
             None,
             None,
             None,
@@ -1763,6 +1907,15 @@ mod cli_tests {
         assert!(options.architecture.is_none());
         assert!(options.scheduler.is_none());
         assert!(options.corpus.is_none());
+        assert!(options.dataset.is_none());
+    }
+
+    #[test]
+    fn dataset_flag_takes_a_path() {
+        let args = strings(&["auralis", "train", "4", "out.bin", "--dataset", "data/quijote-i-x.dataset"]);
+        let (_, _, _, options) = parse_train_args(&args).unwrap();
+        assert_eq!(options.dataset, Some(PathBuf::from("data/quijote-i-x.dataset")));
+        assert!(parse_train_args(&strings(&["auralis", "train", "4", "out.bin", "--dataset"])).is_err());
     }
 
     #[test]

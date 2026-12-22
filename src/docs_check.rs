@@ -209,6 +209,7 @@ mod tests {
             "sharding.md",
             "dist-checkpoint.md",
             "recovery.md",
+            "dataset.md",
         ] {
             let path = root().join("docs").join(name);
             assert!(path.is_file(), "missing docs/{name}");
@@ -1406,6 +1407,28 @@ mod tests {
     }
 
     #[test]
+    fn dataset_doc_matches_contract() {
+        let text = docs("dataset.md");
+        for needle in [
+            "DATASET_SCHEMA_VERSION = 2",
+            "nombre@huella-de-contenido",
+            "Cualquier diferencia falla explícitamente",
+            "auralis dataset verify",
+            "--dataset",
+            "migrate_v1",
+            "Does **not** shard or stream the corpus",
+        ] {
+            assert!(text.contains(needle), "dataset.md missing {needle}");
+        }
+        assert!(readme().contains("docs/dataset.md"));
+        assert!(docs("cli.md").contains("auralis dataset build"));
+        assert_eq!(crate::dataset::DATASET_SCHEMA_VERSION, 2);
+        let committed = fs::read_to_string(root().join("data/quijote-i-x.dataset")).expect("data/quijote-i-x.dataset");
+        let m = crate::dataset::DatasetManifest::decode(&committed).expect("committed manifest is canonical");
+        assert!(m.load(&root().join("data")).is_ok(), "committed manifest matches data/quijote-i-x.txt");
+    }
+
+    #[test]
     fn recovery_doc_matches_contract() {
         let text = docs("recovery.md");
         for needle in [
@@ -1877,7 +1900,7 @@ mod tests {
             assert!(usage.contains(line), "fn usage() missing {line}");
             assert!(cli.contains(line.trim()), "docs/cli.md missing {line}");
         }
-        for flag in ["--config", "--model-config", "--scheduler-config", "--corpus", "--diagnostics", "--json", "--csv", "--out", "--verify"] {
+        for flag in ["--config", "--model-config", "--scheduler-config", "--corpus", "--dataset", "--diagnostics", "--json", "--csv", "--out", "--verify"] {
             assert!(usage.contains(flag), "fn usage() missing {flag}");
             assert!(cli.contains(flag), "docs/cli.md missing {flag}");
         }
