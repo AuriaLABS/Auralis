@@ -523,8 +523,21 @@ pub fn attention_backward_row_slices_into(
 }
 
 /// Register-tile height and width of [`matmul_tiled_into`].
+///
+/// Chosen at compile time for the register file: with AVX (16 registers of
+/// 8 floats) a 6 x 16 block uses 12 accumulators, enough to hide add latency;
+/// with SSE2 only (16 registers of 4 floats) a 2 x 16 block already fills it
+/// and larger ones spill. The tile shape never changes the per-cell order, so
+/// both builds give the same bits.
+#[cfg(target_feature = "avx")]
+pub const TILE_ROWS: usize = 6;
+#[cfg(not(target_feature = "avx"))]
 pub const TILE_ROWS: usize = 2;
 pub const TILE_COLS: usize = 16;
+
+/// Height of the narrower tile used for rows left over after the
+/// `TILE_ROWS` blocks, before the single-row tail.
+const EDGE_TILE_ROWS: usize = 2;
 
 /// `A * B` with a `TILE_ROWS x TILE_COLS` block of `out` kept in registers
 /// while `k` runs, bit-for-bit equal to [`matmul_reference_into`].
@@ -532,8 +545,8 @@ pub const TILE_COLS: usize = 16;
 /// Every output cell starts at `0.0` and adds `a[i][k] * b[k][j]` for
 /// `k = 0..inner` in ascending order, exactly like the reference and
 /// [`matmul_row_slices_into`]. The tile only avoids loading and storing the
-/// output row on every `k`. Edges that do not fill a tile use the row-slice
-/// loop, which has the same per-cell order.
+/// output row on every `k`. Rows left over after the full tiles use a
+/// two-row tile, then the row-slice loop, all with the same per-cell order.
 pub fn matmul_tiled_into(
     a: &[f32],
     rows: usize,
@@ -546,33 +559,53 @@ pub fn matmul_tiled_into(
     assert_eq!(b.len(), inner * cols);
     assert_eq!(out.len(), rows * cols);
     let full_rows = rows - rows % TILE_ROWS;
-    let full_cols = cols - cols % TILE_COLS;
     for i in (0..full_rows).step_by(TILE_ROWS) {
-        for j in (0..full_cols).step_by(TILE_COLS) {
-            let mut acc = [[0.0f32; TILE_COLS]; TILE_ROWS];
-            for k in 0..inner {
-                let b_tile: &[f32; TILE_COLS] = b[k * cols + j..k * cols + j + TILE_COLS]
-                    .try_into()
-                    .expect("tile slice has TILE_COLS elements");
-                for (r, acc_row) in acc.iter_mut().enumerate() {
-                    let av = a[(i + r) * inner + k];
-                    for (dst, &w) in acc_row.iter_mut().zip(b_tile) {
-                        *dst += av * w;
-                    }
-                }
-            }
-            for (r, acc_row) in acc.iter().enumerate() {
-                out[(i + r) * cols + j..(i + r) * cols + j + TILE_COLS].copy_from_slice(acc_row);
-            }
-        }
-        if full_cols < cols {
-            for r in i..i + TILE_ROWS {
-                row_slice_tail(a, inner, b, cols, out, r, full_cols);
-            }
+        tile_row_block::<TILE_ROWS>(a, inner, b, cols, out, i);
+    }
+    let mut i = full_rows;
+    if TILE_ROWS > EDGE_TILE_ROWS {
+        while i + EDGE_TILE_ROWS <= rows {
+            tile_row_block::<EDGE_TILE_ROWS>(a, inner, b, cols, out, i);
+            i += EDGE_TILE_ROWS;
         }
     }
-    for r in full_rows..rows {
+    for r in i..rows {
         row_slice_tail(a, inner, b, cols, out, r, 0);
+    }
+}
+
+/// Output rows `i..i + R`: `R x TILE_COLS` register tiles across the full
+/// column blocks, then the row-slice loop for the remaining columns.
+fn tile_row_block<const R: usize>(
+    a: &[f32],
+    inner: usize,
+    b: &[f32],
+    cols: usize,
+    out: &mut [f32],
+    i: usize,
+) {
+    let full_cols = cols - cols % TILE_COLS;
+    for j in (0..full_cols).step_by(TILE_COLS) {
+        let mut acc = [[0.0f32; TILE_COLS]; R];
+        for k in 0..inner {
+            let b_tile: &[f32; TILE_COLS] = b[k * cols + j..k * cols + j + TILE_COLS]
+                .try_into()
+                .expect("tile slice has TILE_COLS elements");
+            for (r, acc_row) in acc.iter_mut().enumerate() {
+                let av = a[(i + r) * inner + k];
+                for (dst, &w) in acc_row.iter_mut().zip(b_tile) {
+                    *dst += av * w;
+                }
+            }
+        }
+        for (r, acc_row) in acc.iter().enumerate() {
+            out[(i + r) * cols + j..(i + r) * cols + j + TILE_COLS].copy_from_slice(acc_row);
+        }
+    }
+    if full_cols < cols {
+        for r in i..i + R {
+            row_slice_tail(a, inner, b, cols, out, r, full_cols);
+        }
     }
 }
 
@@ -808,6 +841,11 @@ mod tests {
             (TILE_ROWS * 3 + 1, 9, TILE_COLS * 2),
             (TILE_ROWS * 2, 5, TILE_COLS * 2 + 3),
             (TILE_ROWS * 2 + 1, 5, TILE_COLS + 7),
+            // Leftover rows that take the two-row edge tile and the tail.
+            (TILE_ROWS * 2 + 2, 7, TILE_COLS * 2),
+            (TILE_ROWS * 2 + 3, 7, TILE_COLS + 5),
+            (TILE_ROWS + 5, 4, TILE_COLS * 3),
+            (128, 11, 64),
             (1, 1, 1),
             (TILE_ROWS, 0, TILE_COLS),
         ]);
