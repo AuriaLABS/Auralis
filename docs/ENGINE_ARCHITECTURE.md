@@ -426,6 +426,17 @@ En una curva de entrenamiento de 60 pasos (2 capas, d=32) la pérdida de `fast` 
 
 El workflow `engine_e1_throughput.yml` lo ejecuta en el runner de GitHub (manual o al tocar el script) y deja una tabla en el resumen del job. Es una medición, no un gate: la única comprobación que falla es la de exactitud.
 
+Primera medición (#397, runner `ubuntu-24.04`, AMD EPYC 7763, 4 núcleos, 3 rondas, mediana; dispersión entre rondas ≤ 4 %):
+
+| build | kernels | 1 thread | 2 threads |
+|---|---|---:|---:|
+| portable | exact | 522 | 1 004 |
+| portable | fast | 549 | 1 049 |
+| `x86-64-v3` | exact | 893 | **1 649** |
+| `x86-64-v3` | fast | 978 | **1 845** |
+
+E1 (≥ 1 500 tok/s con 2 núcleos) se cumple con el build `x86-64-v3`, también en modo exacto. El checkpoint exacto (`f639b714df6eea97`, 2 pasos) es el mismo en los dos builds, con 1 y 2 threads, y el mismo que en el Xeon donde se desarrolló: la exactitud se mantiene entre CPUs distintas.
+
 ## 7.4 Layout audit
 
 El layout CPU canónico actual sigue siendo row-major con RowSlices.

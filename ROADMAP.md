@@ -91,7 +91,7 @@ el mismo runner; el baseline es el commit anterior a #390.
 | Hito | Objetivo | Cómo |
 |---|---|---|
 | E0 | ≈315 tok/s (1 thread), ≈440 (2) | #390: backward en forma axpy, **bit a bit idéntico** |
-| E1 | ≥ 1 500 tok/s con 2 núcleos | exacto: tiles en registros (#392; 6×16 con AVX, #395), GELU y atención fuera del matmul (#393). Tolerante con `AURALIS_KERNELS=fast`: `tanh` racional y tile con FMA ([§7.3e](docs/ENGINE_ARCHITECTURE.md)). Falta medir en el runner de referencia |
+| E1 | ≥ 1 500 tok/s con 2 núcleos | **cumplido** en el runner (AMD EPYC 7763, build `x86-64-v3`, 2 threads): 1 649 tok/s exacto, 1 845 con `AURALIS_KERNELS=fast` ([§7.3f](docs/ENGINE_ARCHITECTURE.md)). Exacto: tiles en registros (#392, #395), GELU y atención (#393); tolerante: `tanh` racional y FMA (#396) |
 | E2 | decisión sobre el contrato numérico | decidido: [ADR 0002](docs/adr/0002-kernel-numeric-contract.md) y su enmienda 1 (exacto por defecto, `fast` declarado y testeado) |
 | E3 | backend GPU (#68) | requisito de C2 |
 
