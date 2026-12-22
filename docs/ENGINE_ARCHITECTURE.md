@@ -346,6 +346,25 @@ Entrenamiento completo (`train-fresh`, Quijote I–X), mismo hardware, 2 repetic
 | 6×256, 4.8M params | 2 | ≈265 | ≈440 (1.65×) |
 | 4×64, 221k params, batch 16 | 1 | ≈3 520 | ≈4 880 (1.39×) |
 
+## 7.3c Micro-kernel con tiles en registros (exacto)
+
+`matmul_tiled_into` calcula `A·B` manteniendo un bloque de `TILE_ROWS × TILE_COLS = 2 × 16` celdas en registros mientras recorre `k`. Cada celda sigue empezando en `0.0` y sumando `k` en orden ascendente, igual que la referencia y RowSlices: solo se evita leer y escribir la fila de salida en cada `k`. Los bordes que no llenan un tile usan el bucle de RowSlices.
+
+Lo usan el forward (`OptimizedCpuBackend`; el id `cpu-row-slices` se mantiene porque está en manifests y provenance), `dY·Bᵀ` (sobre Bᵀ transpuesta) y `Aᵀ·dY` (sobre Aᵀ transpuesta). Resultado **idéntico bit a bit**: tests contra la referencia en todos los bordes y checkpoints de entrenamiento idénticos a los de `main`.
+
+Build AVX2 (`scripts/build_fast.sh`, `x86-64-v3`): sin FMA, los mismos bits que el build portable; ver [ADR 0002](adr/0002-kernel-numeric-contract.md).
+
+Entrenamiento, modelo 6×256 (4.8M params), Quijote I–X, Xeon 2.30 GHz de 2 núcleos, 2 repeticiones (máquina ruidosa, ±15 %):
+
+| build | threads | antes (RowSlices) tok/s | tiles tok/s |
+|---|---:|---:|---:|
+| portable | 1 | ≈296 | ≈326 |
+| portable | 2 | ≈480 | ≈545 |
+| x86-64-v3 | 1 | ≈307 | ≈361 |
+| x86-64-v3 | 2 | ≈606 | ≈648 |
+
+En ese modelo el matmul es ≈68 % del tiempo de un paso; el resto (atención, normas, softmax, asignaciones) es el siguiente objetivo.
+
 ## 7.4 Layout audit
 
 El layout CPU canónico actual sigue siendo row-major con RowSlices.
@@ -618,6 +637,8 @@ Una mejora no puede rebajar este gate de forma oportunista.
 
 Actualmente no existe SIMD promovido.
 
+No hay intrinsics ni `unsafe`. Los kernels exactos se escriben para que el compilador los vectorice, y `scripts/build_fast.sh` compila para AVX2 con resultados idénticos bit a bit al build portable. El contrato numérico está en [ADR 0002](adr/0002-kernel-numeric-contract.md).
+
 Los prototipos no justificaron romper la política vigente; futuras rutas SIMD necesitan evidencia nueva y un contrato seguro aceptado.
 
 ### Multithreading
@@ -627,6 +648,8 @@ Existe diseño y evidencia experimental, pero no hay worker pool CPU productivo 
 El experimento previo se conserva como resultado negativo/parked.
 
 Por tanto no debe documentarse “multithreaded Engine” como capacidad actual.
+
+Desde #380, `AURALIS_THREADS=N` reparte los ejemplos de cada batch entre threads de `std::thread::scope`, con resultado idéntico bit a bit ([e3-cpu-parallelism.md](e3-cpu-parallelism.md)). No es un worker pool persistente.
 
 ---
 

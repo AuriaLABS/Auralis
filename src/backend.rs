@@ -4,7 +4,7 @@
 //! host views only. No host/device transfer or allocator abstraction is hidden
 //! behind this API.
 
-use crate::kernels::{matmul_reference_into, matmul_row_slices_into};
+use crate::kernels::{matmul_reference_into, matmul_tiled_into};
 use std::cell::{Cell, RefCell};
 use std::fmt;
 
@@ -331,7 +331,7 @@ impl Backend for OptimizedCpuBackend {
         b: MatrixRef<'_>,
         out: &mut MatrixMut<'_>,
     ) {
-        matmul_row_slices_into(
+        matmul_tiled_into(
             a.data,
             a.rows,
             a.cols,
