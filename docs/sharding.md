@@ -58,7 +58,7 @@ al single-device. No hace falta tolerancia nueva:
   completo: `gather_adam_state` y después `ShardedAdamState::from_full` con
   el nuevo reparto.
 
-No hay formato de checkpoint distribuido en disco: eso es #71.
+El checkpoint distribuido en disco está en [dist-checkpoint.md](dist-checkpoint.md) (#71).
 
 ## Memoria y comunicación
 

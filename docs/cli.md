@@ -11,7 +11,9 @@ auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] 
 auralis config [FILE]
 auralis inspect [checkpoint] [--json]
 auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]
-auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard]
+auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]
+auralis dist-ckpt inspect DIR
+auralis dist-ckpt consolidate DIR OUT
 auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]
 auralis sec-audit [SRC_ROOT]
 auralis bench list [--json|--csv]
@@ -47,4 +49,4 @@ Learning-rate scheduler (schema 1): [scheduler.md](scheduler.md).
 
 Gradient clipping policy (RunConfig schema 2): [gradient-clipping.md](gradient-clipping.md).
 
-`auralis dp-smoke` compara el mismo entrenamiento en single-device y en N ranks data parallel simulados; ver [data-parallel.md](data-parallel.md). Con `--shard` reparte el estado de Adam entre los ranks ([sharding.md](sharding.md)).
+`auralis dp-smoke` compara el mismo entrenamiento en single-device y en N ranks data parallel simulados; ver [data-parallel.md](data-parallel.md). Con `--shard` reparte el estado de Adam entre los ranks ([sharding.md](sharding.md)). `--save DIR` (solo con `--shard`) guarda al final un checkpoint distribuido; `dist-ckpt inspect` lo verifica y `dist-ckpt consolidate` lo convierte en AURLIS03 ([dist-checkpoint.md](dist-checkpoint.md)).

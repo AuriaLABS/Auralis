@@ -207,6 +207,7 @@ mod tests {
             "collectives.md",
             "data-parallel.md",
             "sharding.md",
+            "dist-checkpoint.md",
         ] {
             let path = root().join("docs").join(name);
             assert!(path.is_file(), "missing docs/{name}");
@@ -1401,6 +1402,26 @@ mod tests {
         }
         assert!(readme().contains("docs/pareto.md"));
         assert_eq!(crate::pareto::PARETO_SCHEMA_VERSION, 1);
+    }
+
+    #[test]
+    fn dist_checkpoint_doc_matches_contract() {
+        let text = docs("dist-checkpoint.md");
+        for needle in [
+            "DIST_CHECKPOINT_SCHEMA_VERSION = 1",
+            "nunca es\nreanudable",
+            "antes de construir ningún estado",
+            "idéntico bit a bit",
+            "`WorldMismatch`",
+            "auralis dist-ckpt consolidate DIR OUT",
+            "Does **not** store checkpoints remotely",
+        ] {
+            assert!(text.contains(needle), "dist-checkpoint.md missing {needle}");
+        }
+        assert!(readme().contains("docs/dist-checkpoint.md"));
+        assert!(docs("cli.md").contains("auralis dist-ckpt inspect DIR"));
+        assert_eq!(crate::dist_checkpoint::DIST_CHECKPOINT_SCHEMA_VERSION, 1);
+        assert_eq!(crate::dist_checkpoint::MANIFEST_FILE, "MANIFEST");
     }
 
     #[test]
