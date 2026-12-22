@@ -481,6 +481,72 @@ pub fn attention_backward_row_slices_into(
     }
 }
 
+/// Register-tile height and width of [`matmul_tiled_into`].
+pub const TILE_ROWS: usize = 2;
+pub const TILE_COLS: usize = 16;
+
+/// `A * B` with a `TILE_ROWS x TILE_COLS` block of `out` kept in registers
+/// while `k` runs, bit-for-bit equal to [`matmul_reference_into`].
+///
+/// Every output cell starts at `0.0` and adds `a[i][k] * b[k][j]` for
+/// `k = 0..inner` in ascending order, exactly like the reference and
+/// [`matmul_row_slices_into`]. The tile only avoids loading and storing the
+/// output row on every `k`. Edges that do not fill a tile use the row-slice
+/// loop, which has the same per-cell order.
+pub fn matmul_tiled_into(
+    a: &[f32],
+    rows: usize,
+    inner: usize,
+    b: &[f32],
+    cols: usize,
+    out: &mut [f32],
+) {
+    assert_eq!(a.len(), rows * inner);
+    assert_eq!(b.len(), inner * cols);
+    assert_eq!(out.len(), rows * cols);
+    let full_rows = rows - rows % TILE_ROWS;
+    let full_cols = cols - cols % TILE_COLS;
+    for i in (0..full_rows).step_by(TILE_ROWS) {
+        for j in (0..full_cols).step_by(TILE_COLS) {
+            let mut acc = [[0.0f32; TILE_COLS]; TILE_ROWS];
+            for k in 0..inner {
+                let b_tile: &[f32; TILE_COLS] = b[k * cols + j..k * cols + j + TILE_COLS]
+                    .try_into()
+                    .expect("tile slice has TILE_COLS elements");
+                for (r, acc_row) in acc.iter_mut().enumerate() {
+                    let av = a[(i + r) * inner + k];
+                    for (dst, &w) in acc_row.iter_mut().zip(b_tile) {
+                        *dst += av * w;
+                    }
+                }
+            }
+            for (r, acc_row) in acc.iter().enumerate() {
+                out[(i + r) * cols + j..(i + r) * cols + j + TILE_COLS].copy_from_slice(acc_row);
+            }
+        }
+        if full_cols < cols {
+            for r in i..i + TILE_ROWS {
+                row_slice_tail(a, inner, b, cols, out, r, full_cols);
+            }
+        }
+    }
+    for r in full_rows..rows {
+        row_slice_tail(a, inner, b, cols, out, r, 0);
+    }
+}
+
+/// Columns `from..cols` of output row `r`, row-slice order (0.0, then k up).
+fn row_slice_tail(a: &[f32], inner: usize, b: &[f32], cols: usize, out: &mut [f32], r: usize, from: usize) {
+    let out_row = &mut out[r * cols + from..(r + 1) * cols];
+    out_row.fill(0.0);
+    for k in 0..inner {
+        let av = a[r * inner + k];
+        for (dst, &w) in out_row.iter_mut().zip(&b[k * cols + from..(k + 1) * cols]) {
+            *dst += av * w;
+        }
+    }
+}
+
 /// Rows below which the transposed/axpy kernels fall back to the dot-product
 /// form: with very few rows the transpose costs more than it saves.
 pub const AXPY_MIN_ROWS: usize = 4;
@@ -507,18 +573,10 @@ pub fn matmul_b_t_axpy_into(
     if rows < AXPY_MIN_ROWS {
         return matmul_b_t_row_slices_into(dy, rows, out_cols, b, result_cols, out);
     }
+    // dY (rows x out_cols) * B^T (out_cols x result_cols): per cell, 0.0 then
+    // j ascending, the same order as the dot-product reference.
     with_scratch(Some((b, result_cols, out_cols)), 0, |bt, _| {
-        for i in 0..rows {
-            let dy_row = &dy[i * out_cols..(i + 1) * out_cols];
-            let out_row = &mut out[i * result_cols..(i + 1) * result_cols];
-            out_row.fill(0.0);
-            for (j, &grad) in dy_row.iter().enumerate() {
-                let bt_row = &bt[j * result_cols..(j + 1) * result_cols];
-                for (dst, &weight) in out_row.iter_mut().zip(bt_row) {
-                    *dst += grad * weight;
-                }
-            }
-        }
+        matmul_tiled_into(dy, rows, out_cols, bt, result_cols, out);
     })
 }
 
@@ -538,20 +596,10 @@ pub fn matmul_b_t_axpy_add_into(
     if rows < AXPY_MIN_ROWS {
         return matmul_b_t_row_slices_add_into(dy, rows, out_cols, b, result_cols, out);
     }
-    with_scratch(Some((b, result_cols, out_cols)), result_cols, |bt, sums| {
-        for i in 0..rows {
-            let dy_row = &dy[i * out_cols..(i + 1) * out_cols];
-            sums.fill(0.0);
-            for (j, &grad) in dy_row.iter().enumerate() {
-                let bt_row = &bt[j * result_cols..(j + 1) * result_cols];
-                for (dst, &weight) in sums.iter_mut().zip(bt_row) {
-                    *dst += grad * weight;
-                }
-            }
-            let out_row = &mut out[i * result_cols..(i + 1) * result_cols];
-            for (dst, &s) in out_row.iter_mut().zip(sums.iter()) {
-                *dst += s;
-            }
+    with_scratch(Some((b, result_cols, out_cols)), rows * result_cols, |bt, sums| {
+        matmul_tiled_into(dy, rows, out_cols, bt, result_cols, sums);
+        for (dst, &s) in out.iter_mut().zip(sums.iter()) {
+            *dst += s;
         }
     })
 }
@@ -573,11 +621,32 @@ pub fn matmul_grad_b_rowwise_add(
     assert_eq!(a.len(), rows * inner);
     assert_eq!(dy.len(), rows * cols);
     assert_eq!(db.len(), inner * cols);
-    with_scratch(None, inner * cols, |_, sums| {
-        matmul_grad_b_rowwise_zeroed(a, rows, inner, dy, cols, sums);
+    // A^T (inner x rows) * dY (rows x cols): per cell, 0.0 then i ascending,
+    // the same order as the column-walking reference.
+    with_scratch(Some((a, rows, inner)), inner * cols, |at, sums| {
+        matmul_tiled_into(at, inner, rows, dy, cols, sums);
         for (dst, &s) in db.iter_mut().zip(sums.iter()) {
             *dst += s;
         }
+    })
+}
+
+/// `A^T * dY` into a zeroed `dB`, bit-for-bit equal to
+/// [`matmul_grad_b_rowwise_zeroed`] (per cell: 0.0, then `i` ascending).
+pub fn matmul_grad_b_tiled_zeroed(
+    a: &[f32],
+    rows: usize,
+    inner: usize,
+    dy: &[f32],
+    cols: usize,
+    db: &mut [f32],
+) {
+    assert_eq!(a.len(), rows * inner);
+    assert_eq!(dy.len(), rows * cols);
+    assert_eq!(db.len(), inner * cols);
+    debug_assert!(db.iter().all(|&x| x == 0.0));
+    with_scratch(Some((a, rows, inner)), 0, |at, _| {
+        matmul_tiled_into(at, inner, rows, dy, cols, db);
     })
 }
 
@@ -685,8 +754,39 @@ mod tests {
         matmul_b_t_row_slices_add_into, matmul_b_t_row_slices_into,
         matmul_grad_b_reference, matmul_grad_b_rowwise_zeroed, matmul_reference_into,
         matmul_row_slices_into, matmul_b_t_axpy_into, matmul_b_t_axpy_add_into,
-        matmul_grad_b_rowwise_add, AXPY_MIN_ROWS,
+        matmul_grad_b_rowwise_add, AXPY_MIN_ROWS, matmul_tiled_into, matmul_grad_b_tiled_zeroed,
+        TILE_COLS, TILE_ROWS,
     };
+
+    #[test]
+    fn tiled_matmul_is_bitwise_equal_to_the_reference_on_every_edge() {
+        let mut shapes: Vec<(usize, usize, usize)> = SHAPES.to_vec();
+        // Full tiles, partial row tile, partial column tile, both, and tiny.
+        shapes.extend([
+            (TILE_ROWS * 3, 9, TILE_COLS * 2),
+            (TILE_ROWS * 3 + 1, 9, TILE_COLS * 2),
+            (TILE_ROWS * 2, 5, TILE_COLS * 2 + 3),
+            (TILE_ROWS * 2 + 1, 5, TILE_COLS + 7),
+            (1, 1, 1),
+            (TILE_ROWS, 0, TILE_COLS),
+        ]);
+        for (n, &(rows, inner, cols)) in shapes.iter().enumerate() {
+            let a = data(rows * inner, n + 7);
+            let b = data(inner * cols, n + 31);
+            let mut want = vec![0.0; rows * cols];
+            let mut got = vec![f32::NAN; rows * cols];
+            matmul_reference_into(&a, rows, inner, &b, cols, &mut want);
+            matmul_tiled_into(&a, rows, inner, &b, cols, &mut got);
+            assert_eq!(bits(&got), bits(&want), "{rows}x{inner}x{cols}");
+
+            let mut zeroed_want = vec![0.0; inner * cols];
+            let mut zeroed_got = vec![0.0; inner * cols];
+            let dy = data(rows * cols, n + 5);
+            matmul_grad_b_rowwise_zeroed(&a, rows, inner, &dy, cols, &mut zeroed_want);
+            matmul_grad_b_tiled_zeroed(&a, rows, inner, &dy, cols, &mut zeroed_got);
+            assert_eq!(bits(&zeroed_got), bits(&zeroed_want), "grad_b zeroed {rows}x{inner}x{cols}");
+        }
+    }
 
     fn bits(v: &[f32]) -> Vec<u32> {
         v.iter().map(|x| x.to_bits()).collect()

@@ -2437,7 +2437,7 @@ fn matmul_grad_b(
     cols: usize,
     db: &mut [f32],
 ) {
-    crate::kernels::matmul_grad_b_rowwise_zeroed(a, rows, inner, dy, cols, db);
+    crate::kernels::matmul_grad_b_tiled_zeroed(a, rows, inner, dy, cols, db);
 }
 
 fn matmul_grad_b_add_reference(
