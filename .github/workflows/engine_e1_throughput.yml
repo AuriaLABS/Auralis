@@ -1,0 +1,44 @@
+name: Engine E1 Throughput
+
+# Measurement, not a gate: steady-state training throughput of the C1
+# reference model on the GitHub runner, for ROADMAP E1 (>= 1500 tok/s on
+# 2 cores). The only hard check is that exact mode gives the same checkpoint
+# in both builds and every thread count.
+
+on:
+  workflow_dispatch:
+    inputs:
+      rounds:
+        description: "Rounds per configuration"
+        default: "3"
+  pull_request:
+    paths:
+      - "scripts/measure_throughput.sh"
+      - "scripts/build_fast.sh"
+      - "examples/architecture-c1-reference.cfg"
+      - ".github/workflows/engine_e1_throughput.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  throughput:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Measure (exact and fast, portable and x86-64-v3)
+        run: |
+          scripts/measure_throughput.sh "${{ inputs.rounds || '3' }}" 1 2 | tee throughput.txt
+          {
+            echo '## E1 throughput (C1 reference model, steady state)'
+            echo
+            grep '^throughput_setup' throughput.txt | sed 's/^/    /'
+            echo
+            echo '| build | kernels | threads | best tok/s | median tok/s |'
+            echo '|---|---|---:|---:|---:|'
+            sed -n 's/^throughput | build=\([^ ]*\) kernels=\([^ ]*\) threads=\([^ ]*\) tok_s_best=\([^ ]*\) tok_s_median=\([^ ]*\).*/| \1 | \2 | \3 | \4 | \5 |/p' throughput.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+          grep -q '^throughput_exactness | .*identical_across_builds_and_threads=true' throughput.txt
