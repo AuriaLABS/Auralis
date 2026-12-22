@@ -1,0 +1,57 @@
+name: Data Dataset Manifest
+
+on:
+  pull_request:
+    paths:
+      - "src/dataset.rs"
+      - "src/experiment.rs"
+      - "src/sec_path.rs"
+      - "src/main.rs"
+      - "src/lib.rs"
+      - "src/docs_check.rs"
+      - "data/quijote-i-x.dataset"
+      - "data/quijote-i-x.txt"
+      - "docs/dataset.md"
+      - "docs/cli.md"
+      - "docs/versions.md"
+      - ".github/workflows/data_dataset_manifest.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  dataset:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Dataset contracts
+        run: cargo test --lib dataset::tests -- --nocapture
+
+      - name: Documentation contract
+        run: cargo test --lib docs_check::tests::dataset_doc_matches_contract -- --nocapture
+
+      - name: Committed manifest verifies and trains like --corpus
+        run: |
+          cargo build --release
+          B=./target/release/auralis
+          $B dataset verify data/quijote-i-x.dataset
+          $B train-fresh 5 "$RUNNER_TEMP/a.bin" 659918 4 1 --dataset data/quijote-i-x.dataset
+          $B train-fresh 5 "$RUNNER_TEMP/b.bin" 659918 4 1 --corpus data/quijote-i-x.txt
+          cmp "$RUNNER_TEMP/a.bin" "$RUNNER_TEMP/b.bin"
+
+      - name: A changed byte fails before training
+        run: |
+          B=./target/release/auralis
+          D=$RUNNER_TEMP/bad
+          mkdir -p "$D"
+          cp data/quijote-i-x.dataset data/quijote-i-x.txt "$D"/
+          sed -i '0,/Mancha/s/Mancha/Mancho/' "$D/quijote-i-x.txt"
+          if $B dataset verify "$D/quijote-i-x.dataset"; then echo "accepted a changed entry" >&2; exit 1; fi
+          if $B train-fresh 2 "$D/x.bin" --dataset "$D/quijote-i-x.dataset"; then echo "trained on a changed entry" >&2; exit 1; fi
+          test ! -e "$D/x.bin"
+
+      - name: Full suite
+        run: cargo test --lib
