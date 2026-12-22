@@ -26,6 +26,7 @@ pub mod code_suite;
 pub mod ci_matrix;
 pub mod collectives;
 pub mod cpu_matmul;
+pub mod dist_checkpoint;
 pub mod docs_check;
 pub mod equivalence;
 pub mod eval;
