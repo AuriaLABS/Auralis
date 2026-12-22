@@ -27,6 +27,11 @@ Binario auxiliar (no está en `fn usage()`): `cargo run --release --bin auralis_
 
 `--config`, `--model-config`, `--diagnostics`, `--json`, `--csv`, `--out`, `--verify`, `--help`/`-h`/`help`.
 
+`AURALIS_THREADS=N` (1..=8, por defecto 1) reparte los ejemplos de cada
+batch entre N threads. El resultado es idéntico bit a bit; con N > 1 `train`
+imprime una línea `threads | workers=N`. Diseño y medidas:
+[e3-cpu-parallelism.md](e3-cpu-parallelism.md).
+
 `--json` y `--csv` son exclusivos en `bench`.
 
 `--approve` y `--create-tag` no son flags de éxito: salen con `approval forbidden` y `tag creation forbidden`. No corta `v1.0.0`.

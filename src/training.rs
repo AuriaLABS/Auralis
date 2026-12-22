@@ -5,6 +5,7 @@
 
 use crate::batch::{
     backward_batch_into, backward_deterministic_batch_from_stream_into,
+    backward_deterministic_batch_from_stream_parallel_into,
     deterministic_batch_from_stream,
 };
 use crate::metrics::EngineStepTiming;
@@ -94,18 +95,77 @@ pub struct TrainWorkspace {
     sample_grads: Vec<f32>,
     params: Vec<f32>,
     backward: BackwardWorkspace,
+    /// Workers del backward por ejemplo (E3, #89). Con 1 se usa la ruta serie
+    /// de siempre; con más, cada worker tiene su buffer y su workspace.
+    parallel_grads: Vec<Vec<f32>>,
+    parallel_backward: Vec<BackwardWorkspace>,
 }
 
 impl TrainWorkspace {
+    /// Workers según `AURALIS_THREADS` (por defecto 1), recortados a los
+    /// núcleos disponibles. El número de workers no cambia ningún resultado.
     pub fn new(gpt: &Gpt) -> Self {
+        Self::with_threads(gpt, crate::threads::effective_threads(None))
+    }
+
+    /// Como `new`, con un número fijo de workers (1..=`MAX_THREADS`), sin
+    /// recortar a los núcleos: los tests comprueban así varios repartos.
+    pub fn with_threads(gpt: &Gpt, threads: usize) -> Self {
         let params = gpt.collect_params();
         let param_count = params.len();
+        let threads = threads.clamp(1, crate::threads::MAX_THREADS);
+        let extra = if threads > 1 { threads } else { 0 };
         Self {
             micro_grads: vec![0.0; param_count],
             sample_grads: vec![0.0; param_count],
             params,
             backward: BackwardWorkspace::new(gpt),
+            parallel_grads: (0..extra).map(|_| vec![0.0; param_count]).collect(),
+            parallel_backward: (0..extra).map(|_| BackwardWorkspace::new(gpt)).collect(),
         }
+    }
+
+    /// Workers que usa el backward de cada microbatch.
+    pub fn threads(&self) -> usize {
+        self.parallel_backward.len().max(1)
+    }
+
+    /// Gradiente medio de un microbatch en `micro_grads`. Idéntico bit a bit
+    /// con 1 o N workers.
+    fn backward_micro(
+        &mut self,
+        gpt: &Gpt,
+        train_tokens: &[usize],
+        cfg: TrainConfig,
+        global_step: u64,
+        stream_offset: u64,
+    ) -> Result<f32, &'static str> {
+        if self.parallel_backward.is_empty() {
+            return backward_deterministic_batch_from_stream_into(
+                gpt,
+                train_tokens,
+                gpt.cfg.block,
+                cfg.batch_size,
+                cfg.seed,
+                global_step,
+                stream_offset,
+                &mut self.micro_grads,
+                &mut self.sample_grads,
+                &mut self.backward,
+            );
+        }
+        backward_deterministic_batch_from_stream_parallel_into(
+            gpt,
+            train_tokens,
+            gpt.cfg.block,
+            cfg.batch_size,
+            cfg.seed,
+            global_step,
+            stream_offset,
+            &mut self.micro_grads,
+            &mut self.parallel_grads,
+            &mut self.parallel_backward,
+        )
     }
 
     pub fn len(&self) -> usize {
@@ -121,6 +181,8 @@ impl TrainWorkspace {
             && self.sample_grads.len() == param_count
             && self.params.len() == param_count
             && self.backward.matches(gpt)
+            && self.parallel_grads.iter().all(|g| g.len() == param_count)
+            && self.parallel_backward.iter().all(|w| w.matches(gpt))
     }
 }
 
@@ -215,18 +277,7 @@ pub fn train_step_reuse(
         let stream_offset = (micro as u64)
             .checked_mul(cfg.batch_size as u64)
             .ok_or("batch stream overflow")?;
-        loss_sum += backward_deterministic_batch_from_stream_into(
-            gpt,
-            train_tokens,
-            gpt.cfg.block,
-            cfg.batch_size,
-            cfg.seed,
-            global_step,
-            stream_offset,
-            &mut workspace.micro_grads,
-            &mut workspace.sample_grads,
-            &mut workspace.backward,
-        )?;
+        loss_sum += workspace.backward_micro(gpt, train_tokens, cfg, global_step, stream_offset)?;
         for (dst, src) in grads.iter_mut().zip(&workspace.micro_grads) {
             *dst += *src;
         }
@@ -308,18 +359,7 @@ pub fn train_step_reuse_timed(
         let stream_offset = (micro as u64)
             .checked_mul(cfg.batch_size as u64)
             .ok_or("batch stream overflow")?;
-        loss_sum += backward_deterministic_batch_from_stream_into(
-            gpt,
-            train_tokens,
-            gpt.cfg.block,
-            cfg.batch_size,
-            cfg.seed,
-            global_step,
-            stream_offset,
-            &mut workspace.micro_grads,
-            &mut workspace.sample_grads,
-            &mut workspace.backward,
-        )?;
+        loss_sum += workspace.backward_micro(gpt, train_tokens, cfg, global_step, stream_offset)?;
         for (dst, src) in grads.iter_mut().zip(&workspace.micro_grads) {
             *dst += *src;
         }
@@ -412,18 +452,7 @@ pub fn train_step_reuse_diagnostics(
         let stream_offset = (micro as u64)
             .checked_mul(cfg.batch_size as u64)
             .ok_or_else(|| "batch stream overflow".to_string())?;
-        loss_sum += backward_deterministic_batch_from_stream_into(
-            gpt,
-            train_tokens,
-            gpt.cfg.block,
-            cfg.batch_size,
-            cfg.seed,
-            global_step,
-            stream_offset,
-            &mut workspace.micro_grads,
-            &mut workspace.sample_grads,
-            &mut workspace.backward,
-        )
+        loss_sum += workspace.backward_micro(gpt, train_tokens, cfg, global_step, stream_offset)
         .map_err(str::to_string)?;
         for (dst, src) in grads.iter_mut().zip(&workspace.micro_grads) {
             *dst += *src;
@@ -735,6 +764,117 @@ mod tests {
             gradient_accumulation_steps: 1,
             grad_clip_norm: 1.0,
         }
+    }
+
+    /// Entrena `steps` pasos con `threads` workers y devuelve parámetros,
+    /// gradientes, momentos de Adam y pérdidas por paso.
+    fn run_with_threads(
+        threads: usize,
+        batch_size: usize,
+        accum: usize,
+        steps: u64,
+    ) -> (Vec<f32>, Vec<f32>, Vec<f32>, Vec<f32>, Vec<u32>) {
+        let mut gpt = model(4242);
+        let tokens: Vec<usize> = (0..160).map(|i| (i * 5 + i / 7) % 7).collect();
+        let cfg = TrainConfig {
+            seed: 4243,
+            batch_size,
+            gradient_accumulation_steps: accum,
+            grad_clip_norm: 1.0,
+        };
+        let n = gpt.collect_params().len();
+        let mut adam = Adam::new(n, 3e-3);
+        let mut grads = vec![0.0; n];
+        let mut workspace = TrainWorkspace::with_threads(&gpt, threads);
+        assert_eq!(workspace.threads(), threads);
+        let mut losses = Vec::new();
+        for step in 0..steps {
+            let metrics = train_step_reuse(
+                &mut gpt, &mut adam, &tokens, cfg, step, &mut grads, &mut workspace,
+            )
+            .unwrap();
+            losses.push(metrics.loss.to_bits());
+        }
+        let (_, _, m, v) = adam.export();
+        (gpt.collect_params(), grads, m.to_vec(), v.to_vec(), losses)
+    }
+
+    #[test]
+    fn parallel_batch_backward_is_bitwise_identical_to_serial() {
+        // Lotes que no son múltiplo de los workers, más workers que ejemplos
+        // y acumulación de microbatches.
+        for &(batch, accum) in &[(5, 1), (2, 1), (4, 3)] {
+            let serial = run_with_threads(1, batch, accum, 6);
+            for threads in [2, 3, 4, 8] {
+                let parallel = run_with_threads(threads, batch, accum, 6);
+                assert_eq!(parallel.4, serial.4, "loss bits batch={batch} accum={accum} threads={threads}");
+                assert_eq!(parallel.1, serial.1, "grads batch={batch} accum={accum} threads={threads}");
+                assert_eq!(parallel.0, serial.0, "params batch={batch} accum={accum} threads={threads}");
+                assert_eq!(parallel.2, serial.2, "adam m batch={batch} threads={threads}");
+                assert_eq!(parallel.3, serial.3, "adam v batch={batch} threads={threads}");
+            }
+        }
+    }
+
+    #[test]
+    fn parallel_workspace_matches_the_reference_train_step() {
+        let mut reference = model(91);
+        let mut observed = reference.clone();
+        let tokens: Vec<usize> = (0..128).map(|i| (i * 3 + 1) % 7).collect();
+        let cfg = TrainConfig {
+            seed: 92,
+            batch_size: 6,
+            gradient_accumulation_steps: 2,
+            grad_clip_norm: 1.0,
+        };
+        let n = reference.collect_params().len();
+        let mut adam_reference = Adam::new(n, 1e-3);
+        let mut adam_observed = Adam::new(n, 1e-3);
+        let mut grads_reference = vec![0.0; n];
+        let mut grads_observed = vec![0.0; n];
+        let mut workspace = TrainWorkspace::with_threads(&observed, 3);
+        for step in 0..3 {
+            let a = train_step(&mut reference, &mut adam_reference, &tokens, cfg, step, &mut grads_reference).unwrap();
+            let b = train_step_reuse(&mut observed, &mut adam_observed, &tokens, cfg, step, &mut grads_observed, &mut workspace).unwrap();
+            assert_eq!(a, b);
+        }
+        assert_eq!(grads_observed, grads_reference);
+        assert_eq!(observed.collect_params(), reference.collect_params());
+    }
+
+    #[test]
+    fn parallel_workspace_serves_timed_and_diagnostics_paths() {
+        let mut serial = model(501);
+        let mut timed = serial.clone();
+        let mut diag = serial.clone();
+        let tokens: Vec<usize> = (0..96).map(|i| (i * 4 + 3) % 7).collect();
+        let cfg = cfg(502, 3);
+        let n = serial.collect_params().len();
+        let (mut a1, mut a2, mut a3) = (Adam::new(n, 1e-3), Adam::new(n, 1e-3), Adam::new(n, 1e-3));
+        let (mut g1, mut g2, mut g3) = (vec![0.0; n], vec![0.0; n], vec![0.0; n]);
+        let mut w1 = TrainWorkspace::with_threads(&serial, 1);
+        let mut w2 = TrainWorkspace::with_threads(&timed, 2);
+        let mut w3 = TrainWorkspace::with_threads(&diag, 3);
+        let m1 = train_step_reuse(&mut serial, &mut a1, &tokens, cfg, 0, &mut g1, &mut w1).unwrap();
+        let (m2, _) = train_step_reuse_timed(&mut timed, &mut a2, &tokens, cfg, 0, &mut g2, &mut w2).unwrap();
+        let (m3, _) = train_step_reuse_diagnostics(&mut diag, &mut a3, &tokens, cfg, 0, &mut g3, &mut w3, Diagnostics::on()).unwrap();
+        assert_eq!(m1, m2);
+        assert_eq!(m1, m3);
+        assert_eq!(g1, g2);
+        assert_eq!(g1, g3);
+        assert_eq!(serial.collect_params(), timed.collect_params());
+        assert_eq!(serial.collect_params(), diag.collect_params());
+    }
+
+    #[test]
+    fn workspace_threads_are_clamped() {
+        let gpt = model(1);
+        assert_eq!(TrainWorkspace::with_threads(&gpt, 0).threads(), 1);
+        assert_eq!(TrainWorkspace::with_threads(&gpt, 1).threads(), 1);
+        assert_eq!(
+            TrainWorkspace::with_threads(&gpt, 99).threads(),
+            crate::threads::MAX_THREADS
+        );
     }
 
     #[test]
