@@ -424,6 +424,15 @@ fn train(
         .validate()
         .map_err(|e| format!("configuración de step inválida: {e}"))?;
     let mut workspace = TrainWorkspace::new(&gpt);
+    let kernel_mode = auralis::kernels::kernel_mode();
+    if kernel_mode != auralis::kernels::KernelMode::Exact {
+        println!(
+            "kernels | mode={} env={} fma={} numeric=tolerant",
+            kernel_mode.id(),
+            auralis::kernels::KERNELS_ENV,
+            auralis::kernels::FMA_AVAILABLE
+        );
+    }
     if workspace.threads() > 1 {
         println!(
             "threads | workers={} env={} numeric=bitwise",
@@ -1779,6 +1788,13 @@ fn usage() {
 }
 
 fn main() {
+    match auralis::kernels::KernelMode::from_env() {
+        Ok(mode) => auralis::kernels::set_kernel_mode(mode),
+        Err(e) => {
+            eprintln!("error: {e}");
+            std::process::exit(2);
+        }
+    }
     let args: Vec<String> = env::args().collect();
     let ckpt_default = Path::new("auralis.bin");
     match args.get(1).map(|s| s.as_str()) {

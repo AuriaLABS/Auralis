@@ -62,3 +62,31 @@ aporta capacidad al modelo.
   declarada.
 - Sin intrinsics ni `unsafe`, el techo en CPU lo marca lo que el compilador
   vectoriza; para C2 sigue haciendo falta GPU (#68).
+
+## Enmienda 1 — modo por defecto y primeros kernels tolerantes
+
+- Date: 2026-12-22
+
+El punto 3 suponía que la ruta tolerante sería la de por defecto y que
+`AURALIS_KERNELS=reference` forzaría la exacta. Al implementarlo, el modo por
+defecto queda **exacto** y la ruta tolerante se pide con `AURALIS_KERNELS=fast`
+(`exact` y `reference` siguen aceptándose como nombres explícitos de la exacta;
+cualquier otro valor es un error). Motivo: varios workflows comparan
+fingerprints de estado de entrenamiento entre la base y el PR, y los checkpoints
+y la evidencia publicados son de la ruta exacta. Cambiar la numérica por defecto
+los invalidaría sin aportar capacidad. El resto del punto 3 se cumple: entra con
+los primeros kernels tolerantes un test que compara las curvas de pérdida de
+ambos modos.
+
+Primeros kernels tolerantes (`src/kernels.rs`, tests en `tests/kernel_modes.rs`):
+
+| kernel | builds | tolerancia declarada | medido |
+|---|---|---|---|
+| `tanh_fast` (GELU) | todos | `|Δ| ≤ 1e-6` absoluto (`TANH_FAST_MAX_ABS_ERROR`) | ≈4.5e-7 |
+| tile de matmul con `mul_add` | solo con FMA (`cfg(target_feature = "fma")`) | por celda `|Δ| ≤ inner · 2⁻²⁴ · Σ|a·b|` (`FMA_MATMUL_REL_BOUND`) | dentro del límite en todas las formas probadas |
+| curva de pérdida, 60 pasos | todos | relativa por paso ≤ 1e-4 | ≈2.3e-7 |
+
+Los dos modos son deterministas: el modo se fija una vez al arrancar el
+proceso, el orden de cada suma no depende del número de threads y los tests
+comprueban que dos ejecuciones en modo `fast` dan los mismos bits.
+

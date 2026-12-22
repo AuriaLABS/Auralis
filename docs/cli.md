@@ -37,6 +37,14 @@ batch entre N threads. El resultado es idéntico bit a bit; con N > 1 `train`
 imprime una línea `threads | workers=N`. Diseño y medidas:
 [e3-cpu-parallelism.md](e3-cpu-parallelism.md).
 
+`AURALIS_KERNELS` elige el modo numérico de los kernels ([ADR 0002](adr/0002-kernel-numeric-contract.md)).
+Sin definir, `exact` o `reference`: todos los kernels son idénticos bit a bit a su
+referencia (el modo por defecto). `fast`: los kernels tolerantes usan su tolerancia
+declarada (`tanh` racional en la GELU y, solo en builds con FMA como
+`scripts/build_fast.sh`, el tile de matmul con `mul_add`), y `train` imprime una
+línea `kernels | mode=fast`. Cualquier otro valor sale con error. Los dos modos son
+deterministas.
+
 `--json` y `--csv` son exclusivos en `bench`.
 
 `--approve` y `--create-tag` no son flags de éxito: salen con `approval forbidden` y `tag creation forbidden`. No corta `v1.0.0`.

@@ -1,0 +1,45 @@
+name: Engine Kernel Modes
+
+on:
+  pull_request:
+    paths:
+      - "src/kernels.rs"
+      - "src/model.rs"
+      - "src/main.rs"
+      - "tests/kernel_modes.rs"
+      - "docs/adr/0002-kernel-numeric-contract.md"
+      - "docs/cli.md"
+      - ".github/workflows/engine_kernel_modes.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  kernel-modes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: "Portable build, no FMA: fast mode only changes tanh"
+        run: cargo test --release --test kernel_modes -- --nocapture
+
+      - name: "x86-64-v3 build with FMA: declared tolerances hold"
+        env:
+          RUSTFLAGS: "-C target-cpu=x86-64-v3"
+          CARGO_TARGET_DIR: target-v3
+        run: cargo test --release --test kernel_modes -- --nocapture
+
+      - name: Default stays exact, invalid mode fails closed
+        run: |
+          cargo build --release
+          B=./target/release/auralis
+          rm -f /tmp/k-default.bin /tmp/k-exact.bin
+          $B train-fresh 3 /tmp/k-default.bin 659918 2 2 > /tmp/k-default.txt
+          AURALIS_KERNELS=reference $B train-fresh 3 /tmp/k-exact.bin 659918 2 2 > /tmp/k-exact.txt
+          cmp /tmp/k-default.bin /tmp/k-exact.bin
+          if grep -q '^kernels |' /tmp/k-default.txt; then echo "default run reported tolerant kernels"; exit 1; fi
+          AURALIS_KERNELS=fast $B train-fresh 3 /tmp/k-fast.bin 659918 2 2 | tee /tmp/k-fast.txt
+          grep -q '^kernels | mode=fast' /tmp/k-fast.txt
+          if AURALIS_KERNELS=bogus $B check; then echo "invalid mode accepted"; exit 1; fi

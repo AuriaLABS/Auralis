@@ -401,6 +401,25 @@ Throughput del entrenamiento completo en régimen estable (diferencia entre 12 y
 
 Lo que queda fuera del matmul es sobre todo `tanh` en el forward de la GELU (≈6 %) y la atención (≈7 %). Una `tanh` más rápida no puede dar los mismos bits que la de la biblioteca estándar, así que llegará como kernel tolerante bajo el [ADR 0002](adr/0002-kernel-numeric-contract.md). El matmul sigue siendo ≈80 % del paso.
 
+## 7.3e Kernels tolerantes (`AURALIS_KERNELS=fast`)
+
+Primeros kernels tolerantes bajo el [ADR 0002](adr/0002-kernel-numeric-contract.md) (enmienda 1). El modo por defecto sigue siendo exacto; `AURALIS_KERNELS=fast` los activa para todo el proceso.
+
+- **`tanh_fast`**: aproximación racional (numerador impar de grado 13, denominador par de grado 6, entrada acotada a ±7.905311), sin ramas y vectorizable. Error absoluto ≤ 1e-6 declarado, ≈4.5e-7 medido. La usan la GELU del forward de entrenamiento y la de evaluación, así que las dos rutas siguen coincidiendo entre sí.
+- **Tile de matmul con `mul_add`**: el mismo tile y el mismo orden por celda, con la multiplicación y la suma fusionadas. Solo existe en builds compilados con FMA (`x86-64-v3`); en el build portable, `fast` deja el matmul exacto.
+
+Microbenchmark, build `x86-64-v3`, mejor de 15, Xeon 2.30 GHz:
+
+| kernel | exact | fast |
+|---|---:|---:|
+| matmul QKV 128×256·256×768 | 38–39 GFLOP/s | 47–48 GFLOP/s |
+| matmul FFN up 128×256·256×1024 | 34–37 | 46 |
+| matmul FFN down 128×1024·1024×256 | 40–43 | 56 |
+| matmul logits 128×256·256×2048 | 19–21 | 26–29 |
+| `tanh` de 1M valores | 11.0 ms | 0.75 ms |
+
+En una curva de entrenamiento de 60 pasos (2 capas, d=32) la pérdida de `fast` se separa de la de `exact` como mucho 2.3e-7 en relativo; la tolerancia declarada es 1e-4.
+
 ## 7.4 Layout audit
 
 El layout CPU canónico actual sigue siendo row-major con RowSlices.

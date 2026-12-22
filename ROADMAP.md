@@ -91,8 +91,8 @@ el mismo runner; el baseline es el commit anterior a #390.
 | Hito | Objetivo | Cómo |
 |---|---|---|
 | E0 | ≈315 tok/s (1 thread), ≈440 (2) | #390: backward en forma axpy, **bit a bit idéntico** |
-| E1 | ≥ 1 500 tok/s con 2 núcleos | hecho y exacto: tiles en registros (#392), GELU y atención fuera del matmul ([§7.3d](docs/ENGINE_ARCHITECTURE.md)). Pendiente: kernels tolerantes (FMA, `tanh` rápida) bajo el ADR 0002 |
-| E2 | decisión sobre el contrato numérico | ver «Decisiones abiertas» |
+| E1 | ≥ 1 500 tok/s con 2 núcleos | exacto: tiles en registros (#392; 6×16 con AVX, #395), GELU y atención fuera del matmul (#393). Tolerante con `AURALIS_KERNELS=fast`: `tanh` racional y tile con FMA ([§7.3e](docs/ENGINE_ARCHITECTURE.md)). Falta medir en el runner de referencia |
+| E2 | decisión sobre el contrato numérico | decidido: [ADR 0002](docs/adr/0002-kernel-numeric-contract.md) y su enmienda 1 (exacto por defecto, `fast` declarado y testeado) |
 | E3 | backend GPU (#68) | requisito de C2 |
 
 Regla: un kernel nuevo es exacto respecto a la referencia, o declara su
@@ -169,14 +169,9 @@ Propuestas para el board; se aplican cuando las acepte.
 
 # Decisiones abiertas para el board
 
-1. **Contrato numérico (E2).** Hasta ahora todo kernel es bit a bit igual a
-   la referencia escalar. Eso impide FMA y reordenar sumas, que son las
-   mayores ganancias restantes en CPU. Opciones: mantener bit a bit (techo
-   bajo), o permitir kernels rápidos con tolerancia declarada frente a la
-   referencia, conservando el determinismo de ejecución a ejecución. Dos
-   condicionantes: la política de `unsafe = 0` impide el dispatch en tiempo
-   de ejecución a AVX2/FMA, y compilar para una CPU concreta afecta a los
-   binarios reproducibles.
+1. ~~**Contrato numérico (E2).**~~ Decidido en el
+   [ADR 0002](docs/adr/0002-kernel-numeric-contract.md) (enmienda 1: exacto por
+   defecto, kernels tolerantes con `AURALIS_KERNELS=fast`).
 2. **Genesis a 100 %**, con la evidencia que ya está en `main`.
 3. **Pesos del índice v1** frente a este roadmap: Scale pesa 18 % pero el
    perfil deja multi-GPU fuera de v1.0.
