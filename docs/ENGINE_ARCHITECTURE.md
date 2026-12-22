@@ -374,16 +374,15 @@ Perfil del paso de entrenamiento del modelo 6×256 (1 thread, `x86-64-v3`, 8 pas
 | matmul (forward + backward) | 5 424 | 5 327 |
 | atención forward | 365 | 224 |
 | atención backward | 447 | 260 |
-| GELU backward | 414 | 26 |
-| GELU forward | ≈400 | 407 |
+| GELU (forward + backward) | ≈814 | ≈433 |
 | normalización forward + backward | 69 | 72 |
 | limpiar + copiar gradientes | 167 | 174 |
 | backward completo (incluye forward) | 7 235 | 6 266 |
 
 Dos cambios, los dos **idénticos bit a bit** (tests contra la referencia y checkpoints de entrenamiento iguales byte a byte a los de `main`, con 1 y 2 threads):
 
-- **GELU**: el forward de entrenamiento guarda `tanh(u)` en la caché de la capa (`ff_tanh`) y el backward lo reutiliza en `gelu_deriv_from_tanh`, en lugar de volver a calcular `tanh`. La expresión de `u` es la misma en los dos sitios, así que el valor reutilizado es el mismo que se recalculaba. Cuesta `t × n_ff` floats más por capa en la caché.
-- **Atención** (`attention_forward_row_slices_into`, su variante ALiBi y `attention_backward_row_slices_into`): las puntuaciones `q·k` y los productos `dout·v` se calculaban como un producto escalar por cada `j`, una cadena de sumas dependientes. Ahora K y V de cada cabeza se transponen una vez (`transpose_head_into`) y todas las `j` de una fila se acumulan a la vez (`causal_scores_from_transposed`). Cada suma sigue empezando en `0.0` y recorriendo la dimensión de la cabeza en orden ascendente.
+- **GELU**: el forward de entrenamiento calcula la activación y la derivada con una sola evaluación de `tanh` (`gelu_forward_with_derivative`) y guarda la derivada en el buffer de la pre-activación (`ff_deriv`), que la caché solo conservaba para eso. El backward multiplica por ella en lugar de volver a calcular `tanh`. La expresión es la misma, así que el valor también. La caché ocupa lo mismo y el número de asignaciones no cambia (lo comprueba `backward_scratch_comparison`). Los diagnósticos que muestran `ff_pre` la recalculan a partir de `h2` con el mismo backend.
+- **Atención** (`attention_forward_row_slices_into`, su variante ALiBi y `attention_backward_row_slices_into`): las puntuaciones `q·k` y los productos `dout·v` se calculaban como un producto escalar por cada `j`, una cadena de sumas dependientes. Ahora K y V de cada cabeza se transponen una vez (`transpose_head_into`) y todas las `j` de una fila se acumulan a la vez (`causal_scores_from_transposed`). El buffer de la transpuesta es por thread y se reutiliza. Cada suma sigue empezando en `0.0` y recorriendo la dimensión de la cabeza en orden ascendente.
 
 Throughput del entrenamiento completo en régimen estable (diferencia entre 12 y 4 pasos, 3 repeticiones alternas, misma máquina ruidosa): 1 thread ≈540 → ≈563 tok/s; 2 threads ≈950 tok/s en ambos, dentro del ruido. El perfil muestra el trabajo eliminado mejor que el reloj de pared.
 

@@ -217,6 +217,23 @@ pub fn attention_forward_reference_into(
     }
 }
 
+thread_local! {
+    /// Per-thread buffer for the transposed head of K or V in attention.
+    static HEAD_SCRATCH: std::cell::Cell<Vec<f32>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// Takes this thread's head buffer, resized to `len`; allocates only when it
+/// has to grow. Return it with [`give_back_head_scratch`].
+fn take_head_scratch(len: usize) -> Vec<f32> {
+    let mut buf = HEAD_SCRATCH.with(|cell| cell.take());
+    buf.resize(len, 0.0);
+    buf
+}
+
+fn give_back_head_scratch(buf: Vec<f32>) {
+    HEAD_SCRATCH.with(|cell| cell.set(buf));
+}
+
 /// Copies head columns `hoff..hoff + hd` of a `t x d` matrix into `dst` as
 /// `hd x t`, so that `dst[c * t + j] = src[j * d + hoff + c]`.
 fn transpose_head_into(src: &[f32], t: usize, d: usize, hoff: usize, hd: usize, dst: &mut [f32]) {
@@ -266,7 +283,7 @@ pub fn attention_forward_row_slices_into(
 
     let hd = d / n_head;
     let scale = 1.0 / (hd as f32).sqrt();
-    let mut kt = vec![0.0f32; hd * t];
+    let mut kt = take_head_scratch(hd * t);
     for h in 0..n_head {
         let hoff = h * hd;
         transpose_head_into(k, t, d, hoff, hd, &mut kt);
@@ -299,6 +316,7 @@ pub fn attention_forward_row_slices_into(
             }
         }
     }
+    give_back_head_scratch(kt);
 }
 
 /// Slice-based causal attention with an ALiBi linear bias per head.
@@ -329,7 +347,7 @@ pub fn attention_forward_row_slices_alibi_into(
 
     let hd = d / n_head;
     let scale = 1.0 / (hd as f32).sqrt();
-    let mut kt = vec![0.0f32; hd * t];
+    let mut kt = take_head_scratch(hd * t);
     for h in 0..n_head {
         let hoff = h * hd;
         transpose_head_into(k, t, d, hoff, hd, &mut kt);
@@ -364,6 +382,7 @@ pub fn attention_forward_row_slices_alibi_into(
             }
         }
     }
+    give_back_head_scratch(kt);
 }
 
 /// Reference causal multi-head attention backward pass matching `model.rs`.
@@ -460,7 +479,7 @@ pub fn attention_backward_row_slices_into(
 
     let hd = d / n_head;
     let scale = 1.0 / (hd as f32).sqrt();
-    let mut vt = vec![0.0f32; hd * t];
+    let mut vt = take_head_scratch(hd * t);
     for h in 0..n_head {
         let hoff = h * hd;
         transpose_head_into(v, t, d, hoff, hd, &mut vt);
@@ -500,6 +519,7 @@ pub fn attention_backward_row_slices_into(
             }
         }
     }
+    give_back_head_scratch(vt);
 }
 
 /// Register-tile height and width of [`matmul_tiled_into`].

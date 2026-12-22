@@ -158,11 +158,12 @@ struct LayerCache {
     att: Vec<f32>,
     ln2: LnCache,
     h2: Vec<f32>,
-    ff_pre: Vec<f32>,
+    /// GELU derivative at each pre-activation, computed in the forward pass
+    /// from the same `tanh` as the activation, so the backward pass does not
+    /// evaluate `tanh` again. It reuses the pre-activation buffer, which the
+    /// training path otherwise kept only for this derivative.
+    ff_deriv: Vec<f32>,
     ff_act: Vec<f32>,
-    /// `tanh(u)` of the GELU at each `ff_pre` value, kept from the forward
-    /// pass so the backward pass reuses it instead of evaluating `tanh` again.
-    ff_tanh: Vec<f32>,
 }
 
 struct ForwardCache {
@@ -1152,7 +1153,7 @@ impl Gpt {
                 Some(layer),
                 "ff_pre",
                 Stage::Activation,
-                &cache.ff_pre,
+                &self.diagnostic_ff_pre(layer, &cache.h2),
             );
             push(
                 &mut tensors,
@@ -1352,7 +1353,7 @@ impl Gpt {
             push(&mut activations, layer, "probs", &cache.probs, hooks.histogram);
             push(&mut activations, layer, "att", &cache.att, hooks.histogram);
             push(&mut activations, layer, "h2", &cache.h2, hooks.histogram);
-            push(&mut activations, layer, "ff_pre", &cache.ff_pre, hooks.histogram);
+            push(&mut activations, layer, "ff_pre", &self.diagnostic_ff_pre(layer, &cache.h2), hooks.histogram);
             push(&mut activations, layer, "ff_act", &cache.ff_act, hooks.histogram);
         }
 
@@ -1488,8 +1489,8 @@ impl Gpt {
             {
                 let dff_pre = scratch.get_mut(dff_pre_slot);
                 matmul_b_t_into(dff_out, t, d, &b.w2, self.cfg.n_ff, dff_pre);
-                for ((g, &x), &th) in dff_pre.iter_mut().zip(&c.ff_pre).zip(&c.ff_tanh) {
-                    *g *= gelu_deriv_from_tanh(x, th);
+                for (g, &dg) in dff_pre.iter_mut().zip(&c.ff_deriv) {
+                    *g *= dg;
                 }
 
                 matmul_grad_b(&c.h2, t, d, dff_pre, self.cfg.n_ff, &mut bg.w1);
@@ -1731,8 +1732,8 @@ impl Gpt {
             {
                 let dff_pre = scratch.get_mut(dff_pre_slot);
                 matmul_b_t_into(dff_out, t, d, &b.w2, self.cfg.n_ff, dff_pre);
-                for ((g, &x), &th) in dff_pre.iter_mut().zip(&c.ff_pre).zip(&c.ff_tanh) {
-                    *g *= gelu_deriv_from_tanh(x, th);
+                for (g, &dg) in dff_pre.iter_mut().zip(&c.ff_deriv) {
+                    *g *= dg;
                 }
 
                 matmul_grad_b_add_reference(
@@ -2179,7 +2180,7 @@ impl Gpt {
                 let mut ff_pre =
                     matmul_with_backend(backend, &h2, t, d, &b.w1, self.cfg.n_ff);
                 add_bias_inplace(&mut ff_pre, t, self.cfg.n_ff, &b.b1);
-                let (ff_act, ff_tanh) = gelu_forward_cached(&ff_pre);
+                let ff_act = gelu_forward_with_derivative(&mut ff_pre);
                 matmul_into_with_backend(
                     backend,
                     &ff_act,
@@ -2203,9 +2204,8 @@ impl Gpt {
                     att,
                     ln2,
                     h2,
-                    ff_pre,
+                    ff_deriv: ff_pre,
                     ff_act,
-                    ff_tanh,
                 });
                 x = out;
             }
@@ -2222,6 +2222,18 @@ impl Gpt {
                 h_final,
             },
         )
+    }
+
+    /// FFN pre-activation of block `layer` for diagnostics, recomputed from
+    /// the cached `h2` exactly as the training forward pass computes it. The
+    /// training cache keeps the GELU derivative in its place.
+    fn diagnostic_ff_pre(&self, layer: usize, h2: &[f32]) -> Vec<f32> {
+        let b = &self.blocks[layer];
+        let t = h2.len() / self.cfg.n_embd;
+        let mut ff_pre =
+            matmul_with_backend(&OPTIMIZED_CPU_BACKEND, h2, t, self.cfg.n_embd, &b.w1, self.cfg.n_ff);
+        add_bias_inplace(&mut ff_pre, t, self.cfg.n_ff, &b.b1);
+        ff_pre
     }
 
     fn forward_internal(&self, tokens: &[usize]) -> (Vec<f32>, ForwardCache) {
@@ -2252,7 +2264,7 @@ impl Gpt {
             let (h2, ln2) = normalization_forward(self.normalization, &r1, t, d, &b.ln2_g, &b.ln2_b);
             let mut ff_pre = matmul_with_backend(backend, &h2, t, d, &b.w1, self.cfg.n_ff);
             add_bias_inplace(&mut ff_pre, t, self.cfg.n_ff, &b.b1);
-            let (ff_act, ff_tanh) = gelu_forward_cached(&ff_pre);
+            let ff_act = gelu_forward_with_derivative(&mut ff_pre);
             matmul_into_with_backend(backend, &ff_act, t, self.cfg.n_ff, &b.w2, d, &mut proj);
             add_bias_inplace(&mut proj, t, d, &b.b2);
             let mut out = r1;
@@ -2268,9 +2280,8 @@ impl Gpt {
                 att,
                 ln2,
                 h2,
-                ff_pre,
+                ff_deriv: ff_pre,
                 ff_act,
-                ff_tanh,
             });
             x = out;
         }
@@ -2818,17 +2829,18 @@ fn gelu_tanh(x: f32) -> f32 {
     (C * (x + 0.044_715 * x * x * x)).tanh()
 }
 
-/// GELU together with the `tanh` it evaluates, for the training forward
-/// pass. Each activation is bitwise equal to [`gelu`] on the same input.
-fn gelu_forward_cached(pre: &[f32]) -> (Vec<f32>, Vec<f32>) {
+/// GELU for the training forward pass. Returns the activations and
+/// overwrites `pre` with the GELU derivative at each input, both from one
+/// `tanh` evaluation. Activations are bitwise equal to [`gelu`] and
+/// derivatives to [`gelu_deriv`] on the same inputs.
+fn gelu_forward_with_derivative(pre: &mut [f32]) -> Vec<f32> {
     let mut act = Vec::with_capacity(pre.len());
-    let mut th = Vec::with_capacity(pre.len());
-    for &x in pre {
-        let t = gelu_tanh(x);
-        act.push(0.5 * x * (1.0 + t));
-        th.push(t);
+    for x in pre.iter_mut() {
+        let th = gelu_tanh(*x);
+        act.push(0.5 * *x * (1.0 + th));
+        *x = gelu_deriv_from_tanh(*x, th);
     }
-    (act, th)
+    act
 }
 
 #[cfg(test)]
@@ -3034,18 +3046,14 @@ mod tests {
     }
 
     #[test]
-    fn cached_gelu_is_bitwise_equal_and_derivative_matches_finite_differences() {
+    fn forward_gelu_derivative_is_bitwise_equal_and_matches_finite_differences() {
         let xs: Vec<f32> = (-400..=400).map(|i| i as f32 * 0.0125).collect();
-        use super::{gelu, gelu_deriv, gelu_deriv_from_tanh, gelu_forward_cached, gelu_tanh};
-        let (act, th) = gelu_forward_cached(&xs);
+        use super::{gelu, gelu_deriv, gelu_forward_with_derivative};
+        let mut deriv = xs.clone();
+        let act = gelu_forward_with_derivative(&mut deriv);
         for (i, &x) in xs.iter().enumerate() {
             assert_eq!(act[i].to_bits(), gelu(x).to_bits(), "gelu({x})");
-            assert_eq!(th[i].to_bits(), gelu_tanh(x).to_bits(), "tanh({x})");
-            assert_eq!(
-                gelu_deriv_from_tanh(x, th[i]).to_bits(),
-                gelu_deriv(x).to_bits(),
-                "gelu'({x})"
-            );
+            assert_eq!(deriv[i].to_bits(), gelu_deriv(x).to_bits(), "gelu'({x})");
             let h = 1e-3f64;
             let xd = x as f64;
             let g = |v: f64| {
