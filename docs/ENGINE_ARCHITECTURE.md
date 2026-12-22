@@ -365,6 +365,30 @@ Entrenamiento, modelo 6×256 (4.8M params), Quijote I–X, Xeon 2.30 GHz de 2 n�
 
 En ese modelo el matmul es ≈68 % del tiempo de un paso; el resto (atención, normas, softmax, asignaciones) es el siguiente objetivo.
 
+## 7.3d Fuera del matmul: GELU y atención (exacto)
+
+Perfil del paso de entrenamiento del modelo 6×256 (1 thread, `x86-64-v3`, 8 pasos en régimen estable, Quijote I–X), instrumentado en una rama aparte que no se fusiona:
+
+| parte | antes ms | ahora ms |
+|---|---:|---:|
+| matmul (forward + backward) | 5 424 | 5 327 |
+| atención forward | 365 | 224 |
+| atención backward | 447 | 260 |
+| GELU backward | 414 | 26 |
+| GELU forward | ≈400 | 407 |
+| normalización forward + backward | 69 | 72 |
+| limpiar + copiar gradientes | 167 | 174 |
+| backward completo (incluye forward) | 7 235 | 6 266 |
+
+Dos cambios, los dos **idénticos bit a bit** (tests contra la referencia y checkpoints de entrenamiento iguales byte a byte a los de `main`, con 1 y 2 threads):
+
+- **GELU**: el forward de entrenamiento guarda `tanh(u)` en la caché de la capa (`ff_tanh`) y el backward lo reutiliza en `gelu_deriv_from_tanh`, en lugar de volver a calcular `tanh`. La expresión de `u` es la misma en los dos sitios, así que el valor reutilizado es el mismo que se recalculaba. Cuesta `t × n_ff` floats más por capa en la caché.
+- **Atención** (`attention_forward_row_slices_into`, su variante ALiBi y `attention_backward_row_slices_into`): las puntuaciones `q·k` y los productos `dout·v` se calculaban como un producto escalar por cada `j`, una cadena de sumas dependientes. Ahora K y V de cada cabeza se transponen una vez (`transpose_head_into`) y todas las `j` de una fila se acumulan a la vez (`causal_scores_from_transposed`). Cada suma sigue empezando en `0.0` y recorriendo la dimensión de la cabeza en orden ascendente.
+
+Throughput del entrenamiento completo en régimen estable (diferencia entre 12 y 4 pasos, 3 repeticiones alternas, misma máquina ruidosa): 1 thread ≈540 → ≈563 tok/s; 2 threads ≈950 tok/s en ambos, dentro del ruido. El perfil muestra el trabajo eliminado mejor que el reloj de pared.
+
+Lo que queda fuera del matmul es sobre todo `tanh` en el forward de la GELU (≈6 %) y la atención (≈7 %). Una `tanh` más rápida no puede dar los mismos bits que la de la biblioteca estándar, así que llegará como kernel tolerante bajo el [ADR 0002](adr/0002-kernel-numeric-contract.md). El matmul sigue siendo ≈80 % del paso.
+
 ## 7.4 Layout audit
 
 El layout CPU canónico actual sigue siendo row-major con RowSlices.
