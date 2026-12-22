@@ -83,5 +83,5 @@ auralis dist-ckpt consolidate DIR OUT
 Does **not** store checkpoints remotely or resume after a world-size change
 without consolidating. El estado se guarda en texto (8 hex por `f32`): es
 simple y auditable, no compacto. No conecta `train` ni gestiona varios
-checkpoints (rotación, último válido); no hay recuperación de un rank caído
-(#72). Solo el transporte mock.
+checkpoints (rotación, último válido); la recuperación de un rank caído está en
+[recovery.md](recovery.md) (#72). Solo el transporte mock.

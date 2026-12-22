@@ -86,6 +86,7 @@ pub mod optim;
 pub mod position;
 pub mod plan_executor;
 pub mod planner;
+pub mod recovery;
 pub mod release;
 pub mod release_card;
 pub mod release_checksums;

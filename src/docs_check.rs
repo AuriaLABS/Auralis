@@ -208,6 +208,7 @@ mod tests {
             "data-parallel.md",
             "sharding.md",
             "dist-checkpoint.md",
+            "recovery.md",
         ] {
             let path = root().join("docs").join(name);
             assert!(path.is_file(), "missing docs/{name}");
@@ -1402,6 +1403,24 @@ mod tests {
         }
         assert!(readme().contains("docs/pareto.md"));
         assert_eq!(crate::pareto::PARETO_SCHEMA_VERSION, 1);
+    }
+
+    #[test]
+    fn recovery_doc_matches_contract() {
+        let text = docs("recovery.md");
+        for needle in [
+            "RECOVERY_SCHEMA_VERSION = 1",
+            "Nunca se publica un checkpoint parcial como válido",
+            "`global_step` no avanza si un paso no se completó",
+            "idéntico bit a bit",
+            "## Fallos soportados y no soportados",
+            "incident | attempt=1 rank=2 step=3 kind=killed",
+            "Does **not** implement elastic training",
+        ] {
+            assert!(text.contains(needle), "recovery.md missing {needle}");
+        }
+        assert!(readme().contains("docs/recovery.md"));
+        assert_eq!(crate::recovery::RECOVERY_SCHEMA_VERSION, 1);
     }
 
     #[test]
