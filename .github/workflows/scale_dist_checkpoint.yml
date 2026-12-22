@@ -1,0 +1,56 @@
+name: Scale Distributed Checkpoint
+
+on:
+  pull_request:
+    paths:
+      - "src/dist_checkpoint.rs"
+      - "src/sharding.rs"
+      - "src/data_parallel.rs"
+      - "src/collectives.rs"
+      - "src/checkpoint.rs"
+      - "src/optim.rs"
+      - "src/main.rs"
+      - "src/lib.rs"
+      - "src/docs_check.rs"
+      - "docs/dist-checkpoint.md"
+      - "docs/cli.md"
+      - "docs/versions.md"
+      - ".github/workflows/scale_dist_checkpoint.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  dist-checkpoint:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Distributed checkpoint contracts
+        run: cargo test --lib dist_checkpoint::tests -- --nocapture
+
+      - name: Documentation contract
+        run: cargo test --lib docs_check::tests::dist_checkpoint_doc_matches_contract -- --nocapture
+
+      - name: Save, inspect, consolidate
+        run: |
+          cargo build --release
+          B=./target/release/auralis
+          D=$RUNNER_TEMP/dck
+          $B dp-smoke 6 2 4 2 --shard --save "$D"
+          $B dist-ckpt inspect "$D"
+          $B dist-ckpt consolidate "$D" "$RUNNER_TEMP/flat.bin"
+          $B inspect "$RUNNER_TEMP/flat.bin"
+
+      - name: Incomplete and existing checkpoints are refused
+        run: |
+          B=./target/release/auralis
+          D=$RUNNER_TEMP/dck
+          if $B dp-smoke 2 2 4 2 --shard --save "$D"; then echo "overwrote a complete checkpoint" >&2; exit 1; fi
+          rm "$D/MANIFEST"
+          if $B dist-ckpt inspect "$D"; then echo "accepted an incomplete checkpoint" >&2; exit 1; fi
+
+      - name: Full suite
+        run: cargo test --lib

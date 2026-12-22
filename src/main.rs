@@ -1447,6 +1447,7 @@ fn run_dp_smoke(args: &[String]) -> Result<(), String> {
     let mut corpus: Option<PathBuf> = None;
     let mut architecture: Option<ArchitectureConfig> = None;
     let mut shard = false;
+    let mut save_dir: Option<PathBuf> = None;
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
@@ -1462,6 +1463,10 @@ fn run_dp_smoke(args: &[String]) -> Result<(), String> {
             "--shard" => {
                 shard = true;
                 i += 1;
+            }
+            "--save" => {
+                save_dir = Some(PathBuf::from(args.get(i + 1).ok_or("--save requires a directory")?));
+                i += 2;
             }
             other if other.starts_with("--") => return Err(format!("dp-smoke: unknown flag {other}")),
             other => {
@@ -1479,6 +1484,9 @@ fn run_dp_smoke(args: &[String]) -> Result<(), String> {
     }
     if steps == 0 {
         return Err("dp-smoke: steps must be positive".into());
+    }
+    if save_dir.is_some() && !shard {
+        return Err("dp-smoke: --save requires --shard".into());
     }
 
     let run = RunConfig { batch_size: batch, gradient_accumulation_steps: accum, ..RunConfig::default() };
@@ -1529,6 +1537,19 @@ fn run_dp_smoke(args: &[String]) -> Result<(), String> {
                 comm_ns += s.comm_nanos;
                 bytes += s.comm_bytes;
                 loss = s.metrics.loss;
+            }
+            if let Some(dir) = save_dir.as_deref() {
+                let meta = auralis::dist_checkpoint::CheckpointMeta {
+                    architecture: architecture.unwrap_or_default().line(),
+                    dataset_fingerprint: format!("{:016x}", fingerprint_bytes(text.as_bytes())),
+                    commit: "-".into(),
+                    train_config_fingerprint: format!(
+                        "seed={} batch={} accum={} clip={}",
+                        cfg.seed, cfg.batch_size, cfg.gradient_accumulation_steps, cfg.grad_clip_norm
+                    ),
+                };
+                auralis::dist_checkpoint::save(comm, dir, layout, &gpt, &tok, &adam, steps as u64, &meta)
+                    .map_err(|e| e.to_string())?;
             }
         } else {
             let mut adam = Adam::new(n, run.learning_rate);
@@ -1584,9 +1605,42 @@ fn run_dp_smoke(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `auralis dist-ckpt inspect DIR` / `auralis dist-ckpt consolidate DIR OUT`.
+fn run_dist_ckpt(args: &[String]) -> Result<(), String> {
+    use auralis::dist_checkpoint::{consolidate, verify};
+    match (args.get(2).map(String::as_str), args.get(3), args.get(4)) {
+        (Some("inspect"), Some(dir), None) => {
+            let v = verify(Path::new(dir)).map_err(|e| e.to_string())?;
+            let m = &v.manifest;
+            println!(
+                "dist_ckpt | state=complete verified=true world={} total_params={} chunk={} next_step={} adam_step={} tokenizer={} params_fingerprint={:016x}",
+                m.world, m.total_params, m.chunk, m.next_step, v.shards[0].state.global_step, m.tokenizer, m.params_fingerprint
+            );
+            println!(
+                "dist_ckpt_meta | architecture={} dataset={} commit={} train_config={}",
+                m.meta.architecture, m.meta.dataset_fingerprint, m.meta.commit, m.meta.train_config_fingerprint
+            );
+            for s in &m.shards {
+                println!("dist_ckpt_shard | rank={} file={} range={}..{} checksum={:016x}", s.rank, s.file, s.start, s.end, s.checksum);
+            }
+            Ok(())
+        }
+        (Some("consolidate"), Some(dir), Some(out)) => {
+            let (gpt, tok, adam, m) = consolidate(Path::new(dir)).map_err(|e| e.to_string())?;
+            if Path::new(out).exists() {
+                return Err(format!("{out} already exists; not overwriting"));
+            }
+            checkpoint::save_full(out, &gpt, &tok, Some(&adam)).map_err(|e| e.to_string())?;
+            println!("dist_ckpt_consolidated | from_world={} next_step={} out={out} format=AURLIS03", m.world, m.next_step);
+            Ok(())
+        }
+        _ => Err("usage: auralis dist-ckpt inspect DIR | auralis dist-ckpt consolidate DIR OUT".into()),
+    }
+}
+
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard]\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
     );
 }
 
@@ -1640,6 +1694,12 @@ fn main() {
         Some("chat") => chat(args.get(2).map(Path::new).unwrap_or(ckpt_default)),
         Some("dp-smoke") => {
             if let Err(e) = run_dp_smoke(&args) {
+                eprintln!("error: {e}");
+                std::process::exit(2);
+            }
+        }
+        Some("dist-ckpt") => {
+            if let Err(e) = run_dist_ckpt(&args) {
                 eprintln!("error: {e}");
                 std::process::exit(2);
             }
