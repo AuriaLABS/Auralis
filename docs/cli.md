@@ -6,8 +6,8 @@ Fuente de verdad del texto de ayuda: `fn usage()` en `src/main.rs`.
 ## Verbos
 
 ```
-auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--diagnostics]
-auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--diagnostics]
+auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]
+auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]
 auralis config [FILE]
 auralis inspect [checkpoint] [--json]
 auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]
@@ -25,7 +25,7 @@ Binario auxiliar (no está en `fn usage()`): `cargo run --release --bin auralis_
 
 ## Flags reconocidos
 
-`--config`, `--model-config`, `--diagnostics`, `--json`, `--csv`, `--out`, `--verify`, `--help`/`-h`/`help`.
+`--config`, `--model-config`, `--scheduler-config`, `--corpus`, `--diagnostics`, `--json`, `--csv`, `--out`, `--verify`, `--help`/`-h`/`help`.
 
 `AURALIS_THREADS=N` (1..=8, por defecto 1) reparte los ejemplos de cada
 batch entre N threads. El resultado es idéntico bit a bit; con N > 1 `train`

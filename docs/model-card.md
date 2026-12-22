@@ -25,6 +25,9 @@ Optimizador Adam. Entrenamiento con `TrainWorkspace` y `train_step_reuse`.
 Corpus local `data/corpus.txt` más ancla repetida en el binario.
 No hay dataset público versionado todavía. Fingerprint vive en el manifiesto v4.
 
+`--corpus data/quijote-i-x.txt` entrena sobre los capítulos I–X del Quijote
+(dominio público, 120 KB). Ejecución y límites: [genesis-evidence.md](genesis-evidence.md).
+
 ## Evaluation
 
 Comandos medibles: [verify.md](verify.md).
