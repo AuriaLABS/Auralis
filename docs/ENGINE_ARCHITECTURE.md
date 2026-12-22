@@ -365,6 +365,19 @@ Entrenamiento, modelo 6×256 (4.8M params), Quijote I–X, Xeon 2.30 GHz de 2 n�
 
 En ese modelo el matmul es ≈68 % del tiempo de un paso; el resto (atención, normas, softmax, asignaciones) es el siguiente objetivo.
 
+**Altura del tile según el build.** `TILE_ROWS` se elige al compilar: 6 con AVX (`x86-64-v3`), 2 sin AVX. Con AVX, 6 × 16 son 12 registros acumuladores, suficientes para ocultar la latencia de la suma; con SSE2, 2 × 16 ya llena los registros y tiles mayores derraman a memoria. Las filas sobrantes usan un tile de 2 filas y luego el bucle por filas. El tile no cambia el orden de suma de ninguna celda, así que el resultado es el mismo en los dos builds: tests contra la referencia en todos los bordes, en build portable y en `x86-64-v3`, y checkpoints de 24 pasos iguales byte a byte entre `main`, el build AVX y el portable, con 1 y 2 threads.
+
+Microbenchmark de `matmul_tiled_into`, build `x86-64-v3`, mejor de 15, Xeon 2.30 GHz:
+
+| forma | 2 × 16 GFLOP/s | 6 × 16 GFLOP/s |
+|---|---:|---:|
+| 128×256 · 256×768 (QKV) | 24 | 39 |
+| 128×256 · 256×1024 (FFN up) | 23 | 31–36 |
+| 128×1024 · 1024×256 (FFN down) | 25–27 | 36–42 |
+| 128×256 · 256×2048 (logits) | 15 | 17 |
+
+La forma de logits sigue limitada por memoria: la franja de B de cada tile no cabe en caché. Medido en el build portable, 2 × 16 sigue siendo la mejor altura (≈25 GFLOP/s frente a 10–24 con 3, 4 o 6 filas).
+
 ## 7.3d Fuera del matmul: GELU y atención (exacto)
 
 Perfil del paso de entrenamiento del modelo 6×256 (1 thread, `x86-64-v3`, 8 pasos en régimen estable, Quijote I–X), instrumentado en una rama aparte que no se fusiona:
