@@ -699,6 +699,8 @@ cargo run --release --bin auralis_backend_boundary_bench -- 5 200 7
 
 Los hosted runners son ruidosos. Las conclusiones de rendimiento importantes deben apoyarse en protocolos side-by-side y múltiples repeticiones.
 
+`auralis_engine_soak` exige en cada ronda estado exacto entre continuo y partido, checkpoint idéntico, pérdida finita y RSS acotado. El ratio de deriva de throughput (última ventana / primera ≥ 0.85) compara dos ventanas cortas de reloj, así que se repite hasta 3 rondas y pasa si en alguna lo cumple cada modo; el resumen informa el mejor ratio y `ratio_rounds`.
+
 ---
 
 ## 15. Límites conocidos
