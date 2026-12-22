@@ -1,0 +1,44 @@
+name: Scale Sharding
+
+on:
+  pull_request:
+    paths:
+      - "src/sharding.rs"
+      - "src/data_parallel.rs"
+      - "src/collectives.rs"
+      - "src/optim.rs"
+      - "src/training.rs"
+      - "src/main.rs"
+      - "src/lib.rs"
+      - "src/docs_check.rs"
+      - "docs/sharding.md"
+      - "docs/cli.md"
+      - "docs/versions.md"
+      - ".github/workflows/scale_sharding.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  sharding:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Sharding contracts
+        run: cargo test --lib sharding::tests -- --nocapture
+
+      - name: Documentation contract
+        run: cargo test --lib docs_check::tests::sharding_doc_matches_contract -- --nocapture
+
+      - name: dp-smoke --shard must stay bitwise
+        run: |
+          cargo build --release
+          ./target/release/auralis dp-smoke 20 2 4 2 --shard | tee shard.log
+          ./target/release/auralis dp-smoke 10 3 2 3 --shard
+          grep -q "bitwise=true" shard.log
+
+      - name: Full suite
+        run: cargo test --lib

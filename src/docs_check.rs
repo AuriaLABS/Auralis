@@ -206,6 +206,7 @@ mod tests {
             "device.md",
             "collectives.md",
             "data-parallel.md",
+            "sharding.md",
         ] {
             let path = root().join("docs").join(name);
             assert!(path.is_file(), "missing docs/{name}");
@@ -1400,6 +1401,25 @@ mod tests {
         }
         assert!(readme().contains("docs/pareto.md"));
         assert_eq!(crate::pareto::PARETO_SCHEMA_VERSION, 1);
+    }
+
+    #[test]
+    fn sharding_doc_matches_contract() {
+        let text = docs("sharding.md");
+        for needle in [
+            "SHARDING_SCHEMA_VERSION = 1",
+            "exactamente un owner",
+            "Idéntico bit a bit al data parallel no-sharded",
+            "falla explícitamente",
+            "no hay paso de optimizador",
+            "--shard",
+            "Does **not** shard parameters or gradients",
+        ] {
+            assert!(text.contains(needle), "sharding.md missing {needle}");
+        }
+        assert!(readme().contains("docs/sharding.md"));
+        assert!(docs("cli.md").contains("[--shard]"));
+        assert_eq!(crate::sharding::SHARDING_SCHEMA_VERSION, 1);
     }
 
     #[test]

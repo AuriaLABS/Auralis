@@ -110,11 +110,11 @@ pub fn params_fingerprint(params: &[f32]) -> u64 {
 }
 
 /// Un `u64` como cuatro trozos de 16 bits en `f32` (exactos hasta 2^24).
-fn limbs(v: u64) -> [f32; 4] {
+pub(crate) fn limbs(v: u64) -> [f32; 4] {
     [0, 16, 32, 48].map(|s| ((v >> s) & 0xffff) as f32)
 }
 
-fn from_limbs(l: &[f32]) -> u64 {
+pub(crate) fn from_limbs(l: &[f32]) -> u64 {
     l.iter().enumerate().fold(0u64, |acc, (i, &x)| acc | ((x as u64) << (16 * i)))
 }
 
@@ -124,7 +124,7 @@ pub fn gather_u64<T: Transport>(comm: &mut Communicator<T>, value: u64) -> Resul
     Ok(all.chunks(4).map(from_limbs).collect())
 }
 
-fn agree<T: Transport>(
+pub(crate) fn agree<T: Transport>(
     comm: &mut Communicator<T>,
     what: &'static str,
     value: u64,
@@ -136,7 +136,7 @@ fn agree<T: Transport>(
     Ok(())
 }
 
-fn config_fingerprint(cfg: TrainConfig, params: usize, world: usize) -> u64 {
+pub(crate) fn config_fingerprint(cfg: TrainConfig, params: usize, world: usize) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
     for v in [
         cfg.seed,
@@ -152,6 +152,32 @@ fn config_fingerprint(cfg: TrainConfig, params: usize, world: usize) -> u64 {
         }
     }
     h
+}
+
+/// Suma en `grads` los gradientes de los microbatches `[first, last)` del
+/// paso, en orden. Devuelve la suma de pérdidas y el tiempo de cómputo.
+pub(crate) fn local_gradients(
+    gpt: &Gpt,
+    train_tokens: &[usize],
+    cfg: TrainConfig,
+    global_step: u64,
+    (first, last): (usize, usize),
+    grads: &mut [f32],
+    workspace: &mut TrainWorkspace,
+) -> Result<(f32, u64), DataParallelError> {
+    let compute = Instant::now();
+    grads.fill(0.0);
+    let mut loss_sum = 0.0f32;
+    for micro in first..last {
+        let stream_offset = (micro as u64)
+            .checked_mul(cfg.batch_size as u64)
+            .ok_or("batch stream overflow")?;
+        loss_sum += workspace.backward_micro(gpt, train_tokens, cfg, global_step, stream_offset)?;
+        for (dst, src) in grads.iter_mut().zip(workspace.micro_grads()) {
+            *dst += *src;
+        }
+    }
+    Ok((loss_sum, compute.elapsed().as_nanos().min(u64::MAX as u128) as u64))
 }
 
 /// Comprueba que todos los ranks tienen exactamente los mismos parámetros.
@@ -193,19 +219,8 @@ pub fn train_step_data_parallel<T: Transport>(
     agree(comm, "global_step", global_step)?;
     agree(comm, "train config", config_fingerprint(cfg, grads.len(), world))?;
 
-    let compute = Instant::now();
-    grads.fill(0.0);
-    let mut loss_sum = 0.0f32;
-    for micro in first..last {
-        let stream_offset = (micro as u64)
-            .checked_mul(cfg.batch_size as u64)
-            .ok_or("batch stream overflow")?;
-        loss_sum += workspace.backward_micro(gpt, train_tokens, cfg, global_step, stream_offset)?;
-        for (dst, src) in grads.iter_mut().zip(workspace.micro_grads()) {
-            *dst += *src;
-        }
-    }
-    let compute_nanos = compute.elapsed().as_nanos().min(u64::MAX as u128) as u64;
+    let (loss_sum, compute_nanos) =
+        local_gradients(gpt, train_tokens, cfg, global_step, (first, last), grads, workspace)?;
 
     // Sin paso de optimizador si falla cualquiera de las dos reducciones.
     comm.all_reduce(grads, ReduceOp::Sum)?;

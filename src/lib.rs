@@ -59,6 +59,7 @@ pub mod ngram;
 pub mod pareto;
 pub mod search;
 pub mod compat;
+pub mod sharding;
 pub mod soak;
 pub mod provenance;
 pub mod card;
