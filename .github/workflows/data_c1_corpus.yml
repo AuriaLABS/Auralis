@@ -1,0 +1,35 @@
+name: Data C1 Corpus
+
+# Rebuilds the C1 Spanish corpus from its pinned GITenberg commits and checks
+# it against data/c1-sources.tsv (sha256 per ebook) and data/c1-es.dataset
+# (entry, content and split fingerprints).
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - "data/c1-sources.tsv"
+      - "data/c1-es.dataset"
+      - "scripts/fetch_c1_corpus.sh"
+      - "src/dataset.rs"
+      - ".github/workflows/data_c1_corpus.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  c1-corpus:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Fetch and check every ebook
+        run: scripts/fetch_c1_corpus.sh 8
+
+      - name: Verify the dataset manifest
+        run: |
+          cargo build --release
+          ./target/release/auralis dataset verify data/c1-es.dataset | tee verify.txt
+          grep -q '^dataset | verified=true id=c1-es@2d9fea16d2cfd6ad ' verify.txt

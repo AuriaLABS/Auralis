@@ -102,9 +102,13 @@ silencio.
 ## 2. Datos
 
 - Dataset manifest v2 (#123, PR #388): identidad verificable del corpus.
-- **Corpus C1:** script que reúne libros de dominio público en castellano
-  desde commits fijados (como `scripts/fetch_quijote.sh`) y genera su
-  manifest.
+- **Corpus C1:** hecho. `c1-es`: 173 libros, 77 M caracteres, dominio público
+  también en España y la UE, desde commits fijados
+  (`scripts/fetch_c1_corpus.sh`, [dataset.md](docs/dataset.md)).
+- **Pendiente para entrenar C1 con él:** ajuste y codificación BPE
+  incrementales (hoy recorren el texto entero en cada merge) y evaluación
+  del holdout acotada (hoy recorre el split completo); exactos respecto a los
+  actuales.
 - #124: lectura sharded con reanudación exacta, cuando el corpus deje de
   caber cómodo en memoria.
 - #138: cache de tokenización.

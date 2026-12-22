@@ -69,6 +69,37 @@ quedan registrados en el manifest de experimento, imprime una línea
 `--dataset` y `--corpus` son excluyentes. Con el manifest del Quijote I–X el
 checkpoint es idéntico byte a byte al de `--corpus data/quijote-i-x.txt`.
 
+## Corpus C1 (`c1-es`)
+
+El corpus del frente de datos de C1 ([ROADMAP](../ROADMAP.md)): **173 libros en
+español de Project Gutenberg, 77,2 M caracteres (79 MB)**, con el manifest
+[`data/c1-es.dataset`](../data/c1-es.dataset) (`c1-es@2d9fea16d2cfd6ad`).
+
+- **Procedencia fijada:** [`data/c1-sources.tsv`](../data/c1-sources.tsv) da, para
+  cada libro, el repositorio de GITenberg, el commit, el fichero, el autor, su año
+  de muerte y el sha256 del texto extraído.
+- **Regla de selección:** metadatos `language: es` y autor muerto en 1945 o antes,
+  así que la obra es de dominio público en España y la UE (vida + 80 años), no
+  solo en EE. UU. Se excluyen traducciones, colecciones anónimas y ediciones con
+  aparato en inglés (Pío Baroja y Jacinto Benavente quedan fuera por fecha). El
+  script vuelve a comprobar la fecha de corte.
+- **Reconstrucción:** `scripts/fetch_c1_corpus.sh` descarga cada libro en su
+  commit, lo pasa a UTF-8, se queda con el cuerpo entre las marcas de Gutenberg,
+  deja un párrafo por línea y comprueba el sha256. Los textos van a `data/c1/`,
+  que no se versiona; el workflow `data_c1_corpus.yml` repite todo y verifica el
+  manifest.
+- **Splits:** contiguos en orden de número de Gutenberg, 96 % / 2 % / 2 %
+  (validación y test ≈ 1,5 M caracteres cada uno, de los últimos libros del orden).
+- **Tokenizer:** BPE con 1 024 merges ajustado sobre train.
+
+Autores con más texto: Pérez Galdós (13,1 MB), Blasco Ibáñez (12,2), Palacio
+Valdés (11,3), Pereda (7,7), Valera (6,4), Pardo Bazán (6,1), Cervantes (4,1).
+
+**Todavía no se puede entrenar con él en un tiempo razonable.** El ajuste de BPE
+actual recorre el texto entero en cada merge y la evaluación del holdout
+recorre el split completo. Con 74 M caracteres de train, cada una tarda horas.
+Los dos son el siguiente trabajo del motor.
+
 ## Migración desde v1
 
 `dataset::migrate_v1` construye un v2 a partir del fichero y de la
