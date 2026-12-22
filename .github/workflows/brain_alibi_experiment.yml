@@ -94,9 +94,16 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          cargo run --release --bin auralis_alibi_context_bench -- 4 30 3 \
-            | tee /tmp/alibi-context.txt
-          test "$(grep -c '^alibi_context_child |' /tmp/alibi-context.txt)" -eq 8
+          # Three rounds: the throughput ratio uses the best tok/s of each
+          # (context, policy). Noise on a shared runner only slows a run down,
+          # so one slow child must not fail the gate (see docs/alibi-experiment.md).
+          : > /tmp/alibi-context.txt
+          for round in 1 2 3; do
+            cargo run --release --bin auralis_alibi_context_bench -- 4 30 3 \
+              | sed "s/^alibi_context_child |/alibi_context_child | round=${round}/" \
+              | tee -a /tmp/alibi-context.txt
+          done
+          test "$(grep -c '^alibi_context_child |' /tmp/alibi-context.txt)" -eq 24
 
           python3 - <<'PY'
           rows = []
@@ -113,7 +120,7 @@ jobs:
           by = {}
           for row in rows:
               key = (int(row["context"]), row["policy"])
-              by[key] = row
+              by.setdefault(key, []).append(row)
               assert int(row["block"]) == 32
               assert int(row["train_steps"]) == 4
               assert int(row["optimizer_step"]) == 4
@@ -123,25 +130,44 @@ jobs:
               assert float(row["tok_per_s"]) > 0
               assert row["peak_rss_kib"] == "null" or int(row["peak_rss_kib"]) > 0
 
+          for key, runs in by.items():
+              assert len(runs) == 3, (key, len(runs))
+              # Training is deterministic: every round must report the same loss.
+              assert len({r["loss"] for r in runs}) == 1, (key, [r["loss"] for r in runs])
+
+          def best_tok_s(runs):
+              return max(float(r["tok_per_s"]) for r in runs)
+
+          def peak_rss(runs):
+              values = [int(r["peak_rss_kib"]) for r in runs if r["peak_rss_kib"] != "null"]
+              return max(values) if len(values) == len(runs) else None
+
           for context in [4, 8, 16, 32]:
               learned = by[(context, "learned_absolute")]
               alibi = by[(context, "alibi")]
-              assert learned["params"] == alibi["params"]
-              speed_ratio = float(alibi["tok_per_s"]) / float(learned["tok_per_s"])
+              assert learned[0]["params"] == alibi[0]["params"]
+              speed_ratio = best_tok_s(alibi) / best_tok_s(learned)
+              per_round = [
+                  float(a["tok_per_s"]) / float(l["tok_per_s"])
+                  for a, l in zip(alibi, learned)
+              ]
               if speed_ratio < 0.60:
                   raise SystemExit(
-                      f"ALiBi throughput regression too large at context {context}: {speed_ratio:.4f}"
+                      f"ALiBi throughput regression too large at context {context}: "
+                      f"best-of-3 {speed_ratio:.4f}, per round {[round(r, 4) for r in per_round]}"
                   )
-              if learned["peak_rss_kib"] != "null" and alibi["peak_rss_kib"] != "null":
-                  if int(alibi["peak_rss_kib"]) > int(learned["peak_rss_kib"]) + 2048:
+              learned_rss, alibi_rss = peak_rss(learned), peak_rss(alibi)
+              if learned_rss is not None and alibi_rss is not None:
+                  if alibi_rss > learned_rss + 2048:
                       raise SystemExit(
                           f"ALiBi RSS regression too large at context {context}: "
-                          f"{alibi['peak_rss_kib']} vs {learned['peak_rss_kib']}"
+                          f"{alibi_rss} vs {learned_rss}"
                       )
               print(
                   f"alibi_context_gate | context={context} "
                   f"alibi_over_learned_tok_s={speed_ratio:.4f} "
-                  f"learned_loss={learned['loss']} alibi_loss={alibi['loss']}"
+                  f"per_round={','.join(f'{r:.4f}' for r in per_round)} "
+                  f"learned_loss={learned[0]['loss']} alibi_loss={alibi[0]['loss']}"
               )
           PY
 

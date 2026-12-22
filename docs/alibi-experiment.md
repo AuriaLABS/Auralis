@@ -61,6 +61,8 @@ The benchmark trains the same 2-layer block=32 model under learned absolute and 
 
 Each record reports loss and perplexity, logits tokens/s, peak RSS on Linux, parameter count, optimizer step and timing repetitions.
 
+The CI gate (`.github/workflows/brain_alibi_experiment.yml`) runs `4 30 3` three times. For each context it divides the **best** ALiBi tokens/s by the **best** learned-absolute tokens/s over the three rounds and requires at least 0.60; scheduling noise on a shared runner can only slow a run down, so one slow child does not fail the gate, while a slowdown present in every round still does. The gate also requires the same loss in every round (training is deterministic) and keeps the peak-RSS bound. Each `alibi_context_gate` line prints the per-round ratios.
+
 The experiment does **not** evaluate context beyond the configured block and therefore does not claim extrapolation.
 
 ## Promotion rule
