@@ -71,6 +71,7 @@ pub mod baselines;
 pub mod post_tag;
 pub mod mm_collator;
 pub mod mm_align;
+pub mod threads;
 pub mod vision;
 pub mod video;
 pub mod model;

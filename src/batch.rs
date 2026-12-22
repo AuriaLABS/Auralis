@@ -167,6 +167,106 @@ pub(crate) fn backward_deterministic_batch_from_stream_into(
     Ok(loss_sum * inv)
 }
 
+/// Paralelo por ejemplo (E3, #89). Mismo resultado bit a bit que
+/// `backward_deterministic_batch_from_stream_into`:
+///
+/// - los índices de inicio se calculan antes, en el mismo orden;
+/// - cada ejemplo calcula su gradiente en un buffer propio puesto a cero, con
+///   su propio `BackwardWorkspace`, igual que la ruta serie;
+/// - el hilo llamador suma pérdidas y gradientes en orden de ejemplo, así que
+///   la asociatividad de los `f32` no cambia.
+///
+/// Los ejemplos se procesan en oleadas de `workspaces.len()`: la memoria extra
+/// es un buffer de gradiente y un workspace por worker, no por ejemplo. Los
+/// threads son de `std::thread::scope` (uno por worker y oleada, nunca por
+/// operación): permiten tomar prestado el modelo sin `unsafe` ni copias.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn backward_deterministic_batch_from_stream_parallel_into(
+    gpt: &Gpt,
+    tokens: &[usize],
+    block: usize,
+    batch_size: usize,
+    seed: u64,
+    global_step: u64,
+    stream_offset: u64,
+    grads: &mut [f32],
+    sample_grads: &mut [Vec<f32>],
+    workspaces: &mut [BackwardWorkspace],
+) -> Result<f32, &'static str> {
+    if block == 0 || batch_size == 0 {
+        return Err("block and batch_size must be positive");
+    }
+    if block > gpt.cfg.block {
+        return Err("batch block exceeds model context");
+    }
+    if tokens.len() <= block {
+        return Err("not enough tokens for one next-token sequence");
+    }
+    let workers = workspaces.len();
+    if workers == 0 || sample_grads.len() != workers {
+        return Err("parallel batch needs one gradient buffer per workspace");
+    }
+    if sample_grads.iter().any(|s| s.len() != grads.len()) {
+        return Err("gradient scratch buffer has wrong size");
+    }
+    if !workspaces.iter().all(|w| w.matches(gpt)) {
+        return Err("backward workspace does not match model config");
+    }
+
+    let n_starts = tokens.len() - block;
+    let mut starts = Vec::with_capacity(batch_size);
+    for sample in 0..batch_size {
+        let stream = stream_offset
+            .checked_add(sample as u64)
+            .ok_or("batch stream overflow")?;
+        starts.push(deterministic_index(seed, global_step, stream, n_starts));
+    }
+
+    grads.fill(0.0);
+    let mut loss_sum = 0.0f32;
+    let mut losses = vec![0.0f32; workers];
+
+    for wave in starts.chunks(workers) {
+        let jobs = wave
+            .iter()
+            .zip(sample_grads.iter_mut())
+            .zip(workspaces.iter_mut())
+            .zip(losses.iter_mut());
+        std::thread::scope(|scope| {
+            let mut local = None;
+            for (((&start, scratch), workspace), loss) in jobs {
+                let x = &tokens[start..start + block];
+                let y = &tokens[start + 1..start + block + 1];
+                let job = move || {
+                    scratch.fill(0.0);
+                    *loss = gpt.backward_into_reuse(x, y, scratch, workspace);
+                };
+                if local.is_none() {
+                    // El primer ejemplo de la oleada corre en el llamador.
+                    local = Some(job);
+                } else {
+                    scope.spawn(job);
+                }
+            }
+            if let Some(mut job) = local {
+                job();
+            }
+        });
+        for (loss, scratch) in losses.iter().zip(sample_grads.iter()).take(wave.len()) {
+            loss_sum += *loss;
+            for (dst, src) in grads.iter_mut().zip(scratch.iter()) {
+                *dst += *src;
+            }
+        }
+    }
+
+    let inv = 1.0 / batch_size as f32;
+    for g in grads {
+        *g *= inv;
+    }
+    Ok(loss_sum * inv)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
