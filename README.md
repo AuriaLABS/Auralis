@@ -136,6 +136,7 @@ El objetivo no es copiar indefinidamente arquitecturas existentes. Primero const
 - [docs/device.md](docs/device.md) — frontera de device storage y copias host↔device #67.
 - [docs/pareto.md](docs/pareto.md) — comparación multiobjetivo y frente de Pareto #77.
 - [docs/gpu.md](docs/gpu.md) — contrato GPU single-device y fallback CPU #68.
+- [docs/collectives.md](docs/collectives.md) — collectives y transporte mockeable para data parallel #103.
 - [docs/search.md](docs/search.md) — búsqueda arquitectónica bajo presupuesto #78.
 - [docs/compat.md](docs/compat.md) — freeze v1 de formatos y compatibilidad fail-closed #80.
 - [docs/soak.md](docs/soak.md) — soak de release, resume y cota de RSS #82.

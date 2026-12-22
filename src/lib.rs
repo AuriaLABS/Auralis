@@ -23,6 +23,7 @@ pub mod campaign_scheduler;
 pub mod checkpoint;
 pub mod code_suite;
 pub mod ci_matrix;
+pub mod collectives;
 pub mod cpu_matmul;
 pub mod docs_check;
 pub mod equivalence;

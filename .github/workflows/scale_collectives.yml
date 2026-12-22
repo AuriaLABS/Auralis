@@ -1,0 +1,39 @@
+name: Scale Collectives
+
+on:
+  pull_request:
+    paths:
+      - "src/collectives.rs"
+      - "src/batch.rs"
+      - "src/lib.rs"
+      - "src/docs_check.rs"
+      - "tests/collectives_data_parallel.rs"
+      - "docs/collectives.md"
+      - "docs/versions.md"
+      - ".github/workflows/scale_collectives.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  collectives:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Collectives contracts
+        run: cargo test --lib collectives::tests -- --nocapture
+
+      - name: Collectives contracts, repeated (timing races)
+        run: for i in 1 2 3 4 5; do cargo test -q --lib collectives::tests || exit 1; done
+
+      - name: Data parallel over collectives
+        run: cargo test --test collectives_data_parallel -- --nocapture
+
+      - name: Documentation contract
+        run: cargo test --lib docs_check::tests::collectives_doc_matches_contract -- --nocapture
+
+      - name: Full suite
+        run: cargo test --lib
