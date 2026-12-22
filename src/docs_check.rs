@@ -204,6 +204,7 @@ mod tests {
             "soak.md",
             "provenance.md",
             "device.md",
+            "collectives.md",
         ] {
             let path = root().join("docs").join(name);
             assert!(path.is_file(), "missing docs/{name}");
@@ -1398,6 +1399,25 @@ mod tests {
         }
         assert!(readme().contains("docs/pareto.md"));
         assert_eq!(crate::pareto::PARETO_SCHEMA_VERSION, 1);
+    }
+
+    #[test]
+    fn collectives_doc_matches_contract() {
+        let text = docs("collectives.md");
+        for needle in [
+            "COLLECTIVES_SCHEMA_VERSION = 1",
+            "en orden de rank",
+            "reproducible bit a",
+            "1e-5 relativo",
+            "`Poisoned`",
+            "HEADER_BYTES = 40",
+            "Does **not** implement a network, process or GPU transport",
+        ] {
+            assert!(text.contains(needle), "collectives.md missing {needle}");
+        }
+        assert!(readme().contains("docs/collectives.md"));
+        assert_eq!(crate::collectives::COLLECTIVES_SCHEMA_VERSION, 1);
+        assert_eq!(crate::collectives::HEADER_BYTES, 40);
     }
 
     #[test]
