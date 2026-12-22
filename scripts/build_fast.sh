@@ -3,7 +3,10 @@
 #
 # Without FMA contraction every f32 multiply and add rounds exactly as in the
 # portable build, so training results are bitwise identical to the default
-# build (ADR 0002). Use it for training; release artifacts stay portable.
+# build (ADR 0002) in the default exact kernel mode. AURALIS_KERNELS=fast
+# additionally enables the FMA matmul tile in this build (tolerant, declared
+# in ADR 0002 amendment 1). Use it for training; release artifacts stay
+# portable.
 #
 # Usage: scripts/build_fast.sh [--check FILE...]
 #   --check: run `train-fresh 3` with both builds and compare checkpoints.

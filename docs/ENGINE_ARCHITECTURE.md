@@ -420,6 +420,12 @@ Microbenchmark, build `x86-64-v3`, mejor de 15, Xeon 2.30 GHz:
 
 En una curva de entrenamiento de 60 pasos (2 capas, d=32) la pérdida de `fast` se separa de la de `exact` como mucho 2.3e-7 en relativo; la tolerancia declarada es 1e-4.
 
+## 7.3f Medir E1 en el runner
+
+`scripts/measure_throughput.sh` mide el throughput en régimen estable del modelo de referencia de C1 ([`examples/architecture-c1-reference.cfg`](../examples/architecture-c1-reference.cfg): 6 × 256, contexto 128, batch 4) en el build portable y en `x86-64-v3`, con `AURALIS_KERNELS=exact` y `fast`, y con 1 y 2 threads. El régimen estable es la diferencia entre una ejecución de 20 pasos y otra de 4, así que el arranque, el BPE y la evaluación se cancelan. Antes de medir comprueba que el modo exacto da el mismo checkpoint en los dos builds y con todos los threads.
+
+El workflow `engine_e1_throughput.yml` lo ejecuta en el runner de GitHub (manual o al tocar el script) y deja una tabla en el resumen del job. Es una medición, no un gate: la única comprobación que falla es la de exactitud.
+
 ## 7.4 Layout audit
 
 El layout CPU canónico actual sigue siendo row-major con RowSlices.
