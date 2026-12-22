@@ -11,6 +11,7 @@ use crate::attention::{
 use crate::backend::{
     Backend, BackendId, MatrixMut, MatrixRef, OptimizedCpuBackend, ScalarCpuBackend,
 };
+use crate::kernels::{kernel_mode, tanh_fast, KernelMode};
 use crate::kv_cache::KvCache;
 use crate::layer_diagnostics::{
     cosine_similarity, summarize_tensor, AdjacentLayerCosine, GradientLayerSummary,
@@ -2005,7 +2006,7 @@ impl Gpt {
             let h2 = normalization_eval(self.normalization, &r1, 1, d, &b.ln2_g, &b.ln2_b);
             let mut ff_pre = matmul_with_backend(backend, &h2, 1, d, &b.w1, self.cfg.n_ff);
             add_bias_inplace(&mut ff_pre, 1, self.cfg.n_ff, &b.b1);
-            let ff_act: Vec<f32> = ff_pre.iter().copied().map(gelu).collect();
+            let ff_act: Vec<f32> = gelu_activations(&ff_pre);
             matmul_into_with_backend(
                 backend,
                 &ff_act,
@@ -2060,7 +2061,7 @@ impl Gpt {
             let h2 = normalization_eval(self.normalization, &r1, t, d, &b.ln2_g, &b.ln2_b);
             let mut ff_pre = matmul_with_backend(backend, &h2, t, d, &b.w1, self.cfg.n_ff);
             add_bias_inplace(&mut ff_pre, t, self.cfg.n_ff, &b.b1);
-            let ff_act: Vec<f32> = ff_pre.iter().copied().map(gelu).collect();
+            let ff_act: Vec<f32> = gelu_activations(&ff_pre);
             matmul_into_with_backend(backend, &ff_act, t, self.cfg.n_ff, &b.w2, d, &mut proj);
             add_bias_inplace(&mut proj, t, d, &b.b2);
             let mut out = r1;
@@ -2127,7 +2128,7 @@ impl Gpt {
                 let mut ff_pre =
                     matmul_with_backend(backend, &h2, t, d, &b.w1, self.cfg.n_ff);
                 add_bias_inplace(&mut ff_pre, t, self.cfg.n_ff, &b.b1);
-                let ff_act: Vec<f32> = ff_pre.iter().copied().map(gelu).collect();
+                let ff_act: Vec<f32> = gelu_activations(&ff_pre);
                 matmul_into_with_backend(
                     backend,
                     &ff_act,
@@ -2820,13 +2821,35 @@ fn attention_backward_into(
         .expect("model attention workspace shapes match Config");
 }
 
+#[cfg(test)]
 fn gelu(x: f32) -> f32 {
     0.5 * x * (1.0 + gelu_tanh(x))
 }
 
-fn gelu_tanh(x: f32) -> f32 {
+fn gelu_u(x: f32) -> f32 {
     const C: f32 = 0.797_884_6;
-    (C * (x + 0.044_715 * x * x * x)).tanh()
+    C * (x + 0.044_715 * x * x * x)
+}
+
+/// `tanh(u(x))` of the GELU: exact `tanh` by default, [`tanh_fast`] in
+/// `Fast` kernel mode (ADR 0002).
+#[cfg(test)]
+fn gelu_tanh(x: f32) -> f32 {
+    gelu_tanh_in(kernel_mode(), x)
+}
+
+#[inline]
+fn gelu_tanh_in(mode: KernelMode, x: f32) -> f32 {
+    match mode {
+        KernelMode::Exact => gelu_u(x).tanh(),
+        KernelMode::Fast => tanh_fast(gelu_u(x)),
+    }
+}
+
+/// GELU of every pre-activation, reading the kernel mode once.
+fn gelu_activations(pre: &[f32]) -> Vec<f32> {
+    let mode = kernel_mode();
+    pre.iter().map(|&x| 0.5 * x * (1.0 + gelu_tanh_in(mode, x))).collect()
 }
 
 /// GELU for the training forward pass. Returns the activations and
@@ -2834,9 +2857,10 @@ fn gelu_tanh(x: f32) -> f32 {
 /// `tanh` evaluation. Activations are bitwise equal to [`gelu`] and
 /// derivatives to [`gelu_deriv`] on the same inputs.
 fn gelu_forward_with_derivative(pre: &mut [f32]) -> Vec<f32> {
+    let mode = kernel_mode();
     let mut act = Vec::with_capacity(pre.len());
     for x in pre.iter_mut() {
-        let th = gelu_tanh(*x);
+        let th = gelu_tanh_in(mode, *x);
         act.push(0.5 * *x * (1.0 + th));
         *x = gelu_deriv_from_tanh(*x, th);
     }

@@ -522,6 +522,104 @@ pub fn attention_backward_row_slices_into(
     give_back_head_scratch(vt);
 }
 
+/// Environment variable that selects the kernel numeric mode (ADR 0002).
+pub const KERNELS_ENV: &str = "AURALIS_KERNELS";
+
+/// Numeric mode of the tolerant kernels (ADR 0002).
+///
+/// `Exact` (the default) keeps every kernel bitwise equal to its scalar
+/// reference. `Fast` lets the kernels that declare a tolerance use it: the
+/// GELU `tanh` ([`tanh_fast`]) and, only in builds compiled with FMA, the
+/// fused multiply-add matmul tile. Both modes are deterministic: the same
+/// binary and input give the same bits on every run and thread count.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum KernelMode {
+    Exact,
+    Fast,
+}
+
+impl KernelMode {
+    pub fn id(self) -> &'static str {
+        match self {
+            KernelMode::Exact => "exact",
+            KernelMode::Fast => "fast",
+        }
+    }
+
+    /// `None`, `exact` and `reference` select `Exact`; `fast` selects
+    /// `Fast`. Anything else is an error rather than a silent default.
+    pub fn parse(value: Option<&str>) -> Result<KernelMode, String> {
+        match value.map(str::trim) {
+            None | Some("") | Some("exact") | Some("reference") => Ok(KernelMode::Exact),
+            Some("fast") => Ok(KernelMode::Fast),
+            Some(other) => Err(format!(
+                "{KERNELS_ENV}={other:?} no es válido; usa exact, reference o fast"
+            )),
+        }
+    }
+
+    /// Reads [`KERNELS_ENV`].
+    pub fn from_env() -> Result<KernelMode, String> {
+        KernelMode::parse(std::env::var(KERNELS_ENV).ok().as_deref())
+    }
+}
+
+/// Whether this build has the FMA matmul tile available to `Fast` mode.
+pub const FMA_AVAILABLE: bool = cfg!(target_feature = "fma");
+
+static KERNEL_MODE_FAST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Current process-wide kernel mode; `Exact` until [`set_kernel_mode`].
+pub fn kernel_mode() -> KernelMode {
+    if KERNEL_MODE_FAST.load(std::sync::atomic::Ordering::Relaxed) {
+        KernelMode::Fast
+    } else {
+        KernelMode::Exact
+    }
+}
+
+/// Sets the process-wide kernel mode. Set it once at startup, before any
+/// training or evaluation, so a whole run uses one mode.
+pub fn set_kernel_mode(mode: KernelMode) {
+    KERNEL_MODE_FAST.store(mode == KernelMode::Fast, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Declared maximum absolute error of [`tanh_fast`] against the exact
+/// `tanh`, for every finite `f32` input (ADR 0002). Measured maximum: about
+/// 4.5e-7.
+pub const TANH_FAST_MAX_ABS_ERROR: f32 = 1e-6;
+
+/// Rational approximation of `tanh` for `Fast` mode: a degree-13 odd
+/// numerator over a degree-6 even denominator, with the input clamped to
+/// `±7.905311`, where `tanh` already rounds to `±1` in `f32`. Branch-free, so
+/// loops over it vectorize. Error at most [`TANH_FAST_MAX_ABS_ERROR`].
+#[inline]
+pub fn tanh_fast(x: f32) -> f32 {
+    const CLAMP: f32 = 7.905_311;
+    const A1: f32 = 4.893_524_6e-3;
+    const A3: f32 = 6.372_619_3e-4;
+    const A5: f32 = 1.485_722_4e-5;
+    const A7: f32 = 5.122_297e-8;
+    const A9: f32 = -8.604_672e-11;
+    const A11: f32 = 2.000_188e-13;
+    const A13: f32 = -2.760_768_5e-16;
+    const B0: f32 = 4.893_525e-3;
+    const B2: f32 = 2.268_434_6e-3;
+    const B4: f32 = 1.185_347e-4;
+    const B6: f32 = 1.198_258_4e-6;
+    let x = x.clamp(-CLAMP, CLAMP);
+    let x2 = x * x;
+    let p = x * (A1 + x2 * (A3 + x2 * (A5 + x2 * (A7 + x2 * (A9 + x2 * (A11 + x2 * A13))))));
+    let q = B0 + x2 * (B2 + x2 * (B4 + x2 * B6));
+    p / q
+}
+
+/// Declared bound of the FMA matmul tile against the exact tile, per output
+/// cell (ADR 0002): `|fast - exact| <= inner * FMA_MATMUL_REL_BOUND *
+/// sum_k |a[i][k] * b[k][j]|`. Each step of either loop rounds once or twice
+/// by at most 2^-24 relative; the bound allows one unit per step.
+pub const FMA_MATMUL_REL_BOUND: f32 = 1.0 / 16_777_216.0;
+
 /// Register-tile height and width of [`matmul_tiled_into`].
 ///
 /// Chosen at compile time for the register file: with AVX (16 registers of
@@ -558,14 +656,31 @@ pub fn matmul_tiled_into(
     assert_eq!(a.len(), rows * inner);
     assert_eq!(b.len(), inner * cols);
     assert_eq!(out.len(), rows * cols);
+    if FMA_AVAILABLE && kernel_mode() == KernelMode::Fast {
+        matmul_tiles::<true>(a, rows, inner, b, cols, out);
+    } else {
+        matmul_tiles::<false>(a, rows, inner, b, cols, out);
+    }
+}
+
+/// The tile loop of [`matmul_tiled_into`]; `FMA` fuses each multiply-add
+/// (`Fast` mode in FMA builds) and is otherwise the exact order.
+fn matmul_tiles<const FMA: bool>(
+    a: &[f32],
+    rows: usize,
+    inner: usize,
+    b: &[f32],
+    cols: usize,
+    out: &mut [f32],
+) {
     let full_rows = rows - rows % TILE_ROWS;
     for i in (0..full_rows).step_by(TILE_ROWS) {
-        tile_row_block::<TILE_ROWS>(a, inner, b, cols, out, i);
+        tile_row_block::<TILE_ROWS, FMA>(a, inner, b, cols, out, i);
     }
     let mut i = full_rows;
     if TILE_ROWS > EDGE_TILE_ROWS {
         while i + EDGE_TILE_ROWS <= rows {
-            tile_row_block::<EDGE_TILE_ROWS>(a, inner, b, cols, out, i);
+            tile_row_block::<EDGE_TILE_ROWS, FMA>(a, inner, b, cols, out, i);
             i += EDGE_TILE_ROWS;
         }
     }
@@ -576,7 +691,7 @@ pub fn matmul_tiled_into(
 
 /// Output rows `i..i + R`: `R x TILE_COLS` register tiles across the full
 /// column blocks, then the row-slice loop for the remaining columns.
-fn tile_row_block<const R: usize>(
+fn tile_row_block<const R: usize, const FMA: bool>(
     a: &[f32],
     inner: usize,
     b: &[f32],
@@ -593,8 +708,14 @@ fn tile_row_block<const R: usize>(
                 .expect("tile slice has TILE_COLS elements");
             for (r, acc_row) in acc.iter_mut().enumerate() {
                 let av = a[(i + r) * inner + k];
-                for (dst, &w) in acc_row.iter_mut().zip(b_tile) {
-                    *dst += av * w;
+                if FMA {
+                    for (dst, &w) in acc_row.iter_mut().zip(b_tile) {
+                        *dst = av.mul_add(w, *dst);
+                    }
+                } else {
+                    for (dst, &w) in acc_row.iter_mut().zip(b_tile) {
+                        *dst += av * w;
+                    }
                 }
             }
         }
