@@ -321,6 +321,31 @@ Por tanto:
 - RowSlices permanece como optimized path;
 - el resultado negativo se conserva como evidencia para evitar repetir la misma hipótesis sin nueva información.
 
+## 7.3b Backward en forma axpy (exacto)
+
+Dos kernels del backward calculaban bien pero de la forma más lenta:
+
+- `dY·Bᵀ` como productos escalares con una suma secuencial por celda: el compilador no puede vectorizar esa suma sin reasociarla;
+- `Aᵀ·dY` aditivo (`matmul_grad_b_reference`) recorriendo `A` por columnas.
+
+`matmul_b_t_axpy_into`, `matmul_b_t_axpy_add_into` y `matmul_grad_b_rowwise_add` los sustituyen en el modelo. Cada celda sigue empezando en `0.0` y sumando en el mismo orden ascendente que la referencia; solo cambia el anidamiento de bucles, para que el bucle interno recorra celdas independientes y sea vectorizable. Las variantes aditivas construyen la suma en un buffer y la añaden una vez, igual que la referencia. Resultado **idéntico bit a bit**, comprobado con tests contra la referencia y con checkpoints de entrenamiento idénticos byte a byte. Por debajo de `AXPY_MIN_ROWS = 4` filas se usa la forma de producto escalar. Los buffers temporales (Bᵀ transpuesta, sumas) son por thread y se reutilizan.
+
+Microbenchmark, formas de un modelo de 4.8M parámetros (128 filas, d=256, ff=1024), 1 núcleo Xeon 2.30 GHz:
+
+| kernel | antes | ahora |
+|---|---:|---:|
+| `dY·Bᵀ` QKV 128×768→256 | 3.3 GFLOP/s | 11.6 GFLOP/s |
+| `Aᵀ·dY` QKV | 1.2 GFLOP/s | 16.4 GFLOP/s |
+| `Aᵀ·dY` FFN down | 1.3 GFLOP/s | 12.1 GFLOP/s |
+
+Entrenamiento completo (`train-fresh`, Quijote I–X), mismo hardware, 2 repeticiones:
+
+| modelo | threads | antes tok/s | ahora tok/s |
+|---|---:|---:|---:|
+| 6×256, 4.8M params, block 128, batch 4 | 1 | ≈180 | ≈315 (1.75×) |
+| 6×256, 4.8M params | 2 | ≈265 | ≈440 (1.65×) |
+| 4×64, 221k params, batch 16 | 1 | ≈3 520 | ≈4 880 (1.39×) |
+
 ## 7.4 Layout audit
 
 El layout CPU canónico actual sigue siendo row-major con RowSlices.

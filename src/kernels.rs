@@ -481,6 +481,141 @@ pub fn attention_backward_row_slices_into(
     }
 }
 
+/// Rows below which the transposed/axpy kernels fall back to the dot-product
+/// form: with very few rows the transpose costs more than it saves.
+pub const AXPY_MIN_ROWS: usize = 4;
+
+/// `dY * B^T` in axpy form over a transposed copy of `B`, bit-for-bit equal to
+/// [`matmul_b_t_reference_into`].
+///
+/// Every output cell starts at `0.0` and adds `dy[i][j] * b[k][j]` for
+/// `j = 0..out_cols` in ascending order, exactly like the dot-product
+/// reference. Only the loop nest changes: the innermost loop runs over
+/// independent output cells (`k`), so it vectorizes without reassociating any
+/// sum.
+pub fn matmul_b_t_axpy_into(
+    dy: &[f32],
+    rows: usize,
+    out_cols: usize,
+    b: &[f32],
+    result_cols: usize,
+    out: &mut [f32],
+) {
+    assert_eq!(dy.len(), rows * out_cols);
+    assert_eq!(b.len(), result_cols * out_cols);
+    assert_eq!(out.len(), rows * result_cols);
+    if rows < AXPY_MIN_ROWS {
+        return matmul_b_t_row_slices_into(dy, rows, out_cols, b, result_cols, out);
+    }
+    with_scratch(Some((b, result_cols, out_cols)), 0, |bt, _| {
+        for i in 0..rows {
+            let dy_row = &dy[i * out_cols..(i + 1) * out_cols];
+            let out_row = &mut out[i * result_cols..(i + 1) * result_cols];
+            out_row.fill(0.0);
+            for (j, &grad) in dy_row.iter().enumerate() {
+                let bt_row = &bt[j * result_cols..(j + 1) * result_cols];
+                for (dst, &weight) in out_row.iter_mut().zip(bt_row) {
+                    *dst += grad * weight;
+                }
+            }
+        }
+    })
+}
+
+/// Additive `dY * B^T`, bit-for-bit equal to [`matmul_b_t_reference_add_into`]:
+/// each cell's sum is built from `0.0` in a scratch row and then added once.
+pub fn matmul_b_t_axpy_add_into(
+    dy: &[f32],
+    rows: usize,
+    out_cols: usize,
+    b: &[f32],
+    result_cols: usize,
+    out: &mut [f32],
+) {
+    assert_eq!(dy.len(), rows * out_cols);
+    assert_eq!(b.len(), result_cols * out_cols);
+    assert_eq!(out.len(), rows * result_cols);
+    if rows < AXPY_MIN_ROWS {
+        return matmul_b_t_row_slices_add_into(dy, rows, out_cols, b, result_cols, out);
+    }
+    with_scratch(Some((b, result_cols, out_cols)), result_cols, |bt, sums| {
+        for i in 0..rows {
+            let dy_row = &dy[i * out_cols..(i + 1) * out_cols];
+            sums.fill(0.0);
+            for (j, &grad) in dy_row.iter().enumerate() {
+                let bt_row = &bt[j * result_cols..(j + 1) * result_cols];
+                for (dst, &weight) in sums.iter_mut().zip(bt_row) {
+                    *dst += grad * weight;
+                }
+            }
+            let out_row = &mut out[i * result_cols..(i + 1) * result_cols];
+            for (dst, &s) in out_row.iter_mut().zip(sums.iter()) {
+                *dst += s;
+            }
+        }
+    })
+}
+
+/// Additive `A^T * dY` into `dB`, bit-for-bit equal to
+/// [`matmul_grad_b_reference`] (which walks `A` by columns).
+///
+/// Each cell's sum is accumulated from `0.0` over `i` in ascending order in a
+/// zeroed scratch, row by row (contiguous, vectorizable), and then added to
+/// `dB` once.
+pub fn matmul_grad_b_rowwise_add(
+    a: &[f32],
+    rows: usize,
+    inner: usize,
+    dy: &[f32],
+    cols: usize,
+    db: &mut [f32],
+) {
+    assert_eq!(a.len(), rows * inner);
+    assert_eq!(dy.len(), rows * cols);
+    assert_eq!(db.len(), inner * cols);
+    with_scratch(None, inner * cols, |_, sums| {
+        matmul_grad_b_rowwise_zeroed(a, rows, inner, dy, cols, sums);
+        for (dst, &s) in db.iter_mut().zip(sums.iter()) {
+            *dst += s;
+        }
+    })
+}
+
+thread_local! {
+    /// Per-thread scratch for the axpy kernels: a transposed `B` and a sums
+    /// buffer. Reused across calls so large temporaries are not reallocated
+    /// (and page-faulted) on every matmul, nor contended between threads.
+    static SCRATCH: std::cell::RefCell<(Vec<f32>, Vec<f32>)> =
+        const { std::cell::RefCell::new((Vec::new(), Vec::new())) };
+}
+
+/// Runs `f(transposed_b, sums)` with per-thread buffers resized (and the sums
+/// zeroed) for this call. Falls back to fresh buffers if re-entered.
+fn with_scratch<R>(b: Option<(&[f32], usize, usize)>, sums_len: usize, f: impl FnOnce(&[f32], &mut [f32]) -> R) -> R {
+    let run = |bt: &mut Vec<f32>, sums: &mut Vec<f32>| {
+        if let Some((m, rows, cols)) = b {
+            bt.resize(rows * cols, 0.0);
+            for r in 0..rows {
+                for (c, &x) in m[r * cols..(r + 1) * cols].iter().enumerate() {
+                    bt[c * rows + r] = x;
+                }
+            }
+        } else {
+            bt.clear();
+        }
+        sums.clear();
+        sums.resize(sums_len, 0.0);
+        f(bt, sums)
+    };
+    SCRATCH.with(|cell| match cell.try_borrow_mut() {
+        Ok(mut guard) => {
+            let (bt, sums) = &mut *guard;
+            run(bt, sums)
+        }
+        Err(_) => run(&mut Vec::new(), &mut Vec::new()),
+    })
+}
+
 /// Reference gradient for the right-hand matrix in `A * B`.
 ///
 /// Adds `A^T * dY` into `dB`. This preserves the original scalar loop order.
@@ -549,8 +684,62 @@ mod tests {
         matmul_b_t_reference_add_into, matmul_b_t_reference_into,
         matmul_b_t_row_slices_add_into, matmul_b_t_row_slices_into,
         matmul_grad_b_reference, matmul_grad_b_rowwise_zeroed, matmul_reference_into,
-        matmul_row_slices_into,
+        matmul_row_slices_into, matmul_b_t_axpy_into, matmul_b_t_axpy_add_into,
+        matmul_grad_b_rowwise_add, AXPY_MIN_ROWS,
     };
+
+    fn bits(v: &[f32]) -> Vec<u32> {
+        v.iter().map(|x| x.to_bits()).collect()
+    }
+
+    const SHAPES: [(usize, usize, usize); 8] =
+        [(1, 7, 5), (3, 4, 9), (4, 1, 1), (5, 33, 17), (16, 64, 48), (31, 7, 129), (128, 32, 96), (64, 256, 100)];
+
+    #[test]
+    fn axpy_b_t_is_bitwise_equal_to_the_dot_product_reference() {
+        for (n, &(rows, out_cols, result_cols)) in SHAPES.iter().enumerate() {
+            let dy = data(rows * out_cols, n + 1);
+            let b = data(result_cols * out_cols, n + 50);
+            let mut want = vec![0.0; rows * result_cols];
+            let mut got = vec![f32::NAN; rows * result_cols];
+            matmul_b_t_reference_into(&dy, rows, out_cols, &b, result_cols, &mut want);
+            matmul_b_t_axpy_into(&dy, rows, out_cols, &b, result_cols, &mut got);
+            assert_eq!(bits(&got), bits(&want), "{rows}x{out_cols}x{result_cols}");
+
+            let start = data(rows * result_cols, n + 90);
+            let (mut want, mut got) = (start.clone(), start);
+            matmul_b_t_reference_add_into(&dy, rows, out_cols, &b, result_cols, &mut want);
+            matmul_b_t_axpy_add_into(&dy, rows, out_cols, &b, result_cols, &mut got);
+            assert_eq!(bits(&got), bits(&want), "add {rows}x{out_cols}x{result_cols}");
+        }
+        assert!(SHAPES.iter().any(|s| s.0 < AXPY_MIN_ROWS) && SHAPES.iter().any(|s| s.0 >= AXPY_MIN_ROWS));
+    }
+
+    #[test]
+    fn rowwise_grad_b_add_is_bitwise_equal_to_the_column_reference() {
+        for (n, &(rows, inner, cols)) in SHAPES.iter().enumerate() {
+            let a = data(rows * inner, n + 3);
+            let dy = data(rows * cols, n + 70);
+            let start = data(inner * cols, n + 11);
+            let (mut want, mut got) = (start.clone(), start);
+            matmul_grad_b_reference(&a, rows, inner, &dy, cols, &mut want);
+            matmul_grad_b_rowwise_add(&a, rows, inner, &dy, cols, &mut got);
+            assert_eq!(bits(&got), bits(&want), "{rows}x{inner}x{cols}");
+        }
+    }
+
+    #[test]
+    fn axpy_kernels_keep_non_finite_values_like_the_reference() {
+        let (rows, out_cols, result_cols) = (6, 5, 4);
+        let mut dy = data(rows * out_cols, 1);
+        dy[7] = f32::INFINITY;
+        let b = data(result_cols * out_cols, 2);
+        let mut want = vec![0.0; rows * result_cols];
+        let mut got = vec![0.0; rows * result_cols];
+        matmul_b_t_reference_into(&dy, rows, out_cols, &b, result_cols, &mut want);
+        matmul_b_t_axpy_into(&dy, rows, out_cols, &b, result_cols, &mut got);
+        assert_eq!(bits(&got), bits(&want));
+    }
 
     fn data(n: usize, salt: usize) -> Vec<f32> {
         (0..n)
