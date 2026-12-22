@@ -91,7 +91,7 @@ el mismo runner; el baseline es el commit anterior a #390.
 | Hito | Objetivo | Cómo |
 |---|---|---|
 | E0 | ≈315 tok/s (1 thread), ≈440 (2) | #390: backward en forma axpy, **bit a bit idéntico** |
-| E1 | ≥ 1 500 tok/s con 2 núcleos | micro-kernels con tiles en registros (mismo orden por celda), forward sin asignaciones por llamada, perfilar lo que queda fuera de matmul (atención, normas, softmax) |
+| E1 | ≥ 1 500 tok/s con 2 núcleos | hecho y exacto: tiles en registros (#392), GELU y atención fuera del matmul ([§7.3d](docs/ENGINE_ARCHITECTURE.md)). Pendiente: kernels tolerantes (FMA, `tanh` rápida) bajo el ADR 0002 |
 | E2 | decisión sobre el contrato numérico | ver «Decisiones abiertas» |
 | E3 | backend GPU (#68) | requisito de C2 |
 

@@ -217,6 +217,50 @@ pub fn attention_forward_reference_into(
     }
 }
 
+thread_local! {
+    /// Per-thread buffer for the transposed head of K or V in attention.
+    static HEAD_SCRATCH: std::cell::Cell<Vec<f32>> = const { std::cell::Cell::new(Vec::new()) };
+}
+
+/// Takes this thread's head buffer, resized to `len`; allocates only when it
+/// has to grow. Return it with [`give_back_head_scratch`].
+fn take_head_scratch(len: usize) -> Vec<f32> {
+    let mut buf = HEAD_SCRATCH.with(|cell| cell.take());
+    buf.resize(len, 0.0);
+    buf
+}
+
+fn give_back_head_scratch(buf: Vec<f32>) {
+    HEAD_SCRATCH.with(|cell| cell.set(buf));
+}
+
+/// Copies head columns `hoff..hoff + hd` of a `t x d` matrix into `dst` as
+/// `hd x t`, so that `dst[c * t + j] = src[j * d + hoff + c]`.
+fn transpose_head_into(src: &[f32], t: usize, d: usize, hoff: usize, hd: usize, dst: &mut [f32]) {
+    debug_assert_eq!(dst.len(), hd * t);
+    for j in 0..t {
+        let row = &src[j * d + hoff..j * d + hoff + hd];
+        for (c, &x) in row.iter().enumerate() {
+            dst[c * t + j] = x;
+        }
+    }
+}
+
+/// `out[j] = sum_c a[c] * bt[c * t + j]` for `j < out.len()`, each sum
+/// starting at `0.0` with `c` ascending: the same order as a per-`j` dot
+/// product over `c`, so every value is bitwise equal to that loop. Running
+/// all `j` together lets the independent sums proceed side by side.
+fn causal_scores_from_transposed(a: &[f32], bt: &[f32], t: usize, out: &mut [f32]) {
+    let n = out.len();
+    out.fill(0.0);
+    for (c, &ac) in a.iter().enumerate() {
+        let row = &bt[c * t..c * t + n];
+        for (dst, &b) in out.iter_mut().zip(row) {
+            *dst += ac * b;
+        }
+    }
+}
+
 /// Slice-based causal attention preserving every `z` and `j` accumulation order.
 pub fn attention_forward_row_slices_into(
     q: &[f32],
@@ -239,22 +283,19 @@ pub fn attention_forward_row_slices_into(
 
     let hd = d / n_head;
     let scale = 1.0 / (hd as f32).sqrt();
+    let mut kt = take_head_scratch(hd * t);
     for h in 0..n_head {
         let hoff = h * hd;
+        transpose_head_into(k, t, d, hoff, hd, &mut kt);
         for i in 0..t {
             let q_head = &q[i * d + hoff..i * d + hoff + hd];
             let prob_start = (h * t + i) * t;
             let prob_row = &mut probs[prob_start..prob_start + t];
             let mut max_score = f32::NEG_INFINITY;
-            for j in 0..=i {
-                let k_head = &k[j * d + hoff..j * d + hoff + hd];
-                let mut s = 0.0f32;
-                for (&qv, &kv) in q_head.iter().zip(k_head) {
-                    s += qv * kv;
-                }
-                s *= scale;
-                prob_row[j] = s;
-                max_score = max_score.max(s);
+            causal_scores_from_transposed(q_head, &kt, t, &mut prob_row[..=i]);
+            for s in &mut prob_row[..=i] {
+                *s *= scale;
+                max_score = max_score.max(*s);
             }
 
             let mut sum = 0.0f32;
@@ -275,6 +316,7 @@ pub fn attention_forward_row_slices_into(
             }
         }
     }
+    give_back_head_scratch(kt);
 }
 
 /// Slice-based causal attention with an ALiBi linear bias per head.
@@ -305,24 +347,21 @@ pub fn attention_forward_row_slices_alibi_into(
 
     let hd = d / n_head;
     let scale = 1.0 / (hd as f32).sqrt();
+    let mut kt = take_head_scratch(hd * t);
     for h in 0..n_head {
         let hoff = h * hd;
+        transpose_head_into(k, t, d, hoff, hd, &mut kt);
         let slope = head_slopes[h];
         for i in 0..t {
             let q_head = &q[i * d + hoff..i * d + hoff + hd];
             let prob_start = (h * t + i) * t;
             let prob_row = &mut probs[prob_start..prob_start + t];
             let mut max_score = f32::NEG_INFINITY;
-            for j in 0..=i {
-                let k_head = &k[j * d + hoff..j * d + hoff + hd];
-                let mut s = 0.0f32;
-                for (&qv, &kv) in q_head.iter().zip(k_head) {
-                    s += qv * kv;
-                }
-                s *= scale;
-                s += slope * (j as f32 - i as f32);
-                prob_row[j] = s;
-                max_score = max_score.max(s);
+            causal_scores_from_transposed(q_head, &kt, t, &mut prob_row[..=i]);
+            for (j, s) in prob_row[..=i].iter_mut().enumerate() {
+                *s *= scale;
+                *s += slope * (j as f32 - i as f32);
+                max_score = max_score.max(*s);
             }
 
             let mut sum = 0.0f32;
@@ -343,6 +382,7 @@ pub fn attention_forward_row_slices_alibi_into(
             }
         }
     }
+    give_back_head_scratch(kt);
 }
 
 /// Reference causal multi-head attention backward pass matching `model.rs`.
@@ -439,8 +479,10 @@ pub fn attention_backward_row_slices_into(
 
     let hd = d / n_head;
     let scale = 1.0 / (hd as f32).sqrt();
+    let mut vt = take_head_scratch(hd * t);
     for h in 0..n_head {
         let hoff = h * hd;
+        transpose_head_into(v, t, d, hoff, hd, &mut vt);
         for i in 0..t {
             dp[..=i].fill(0.0);
             let dout_head = &dout[i * d + hoff..i * d + hoff + hd];
@@ -448,14 +490,12 @@ pub fn attention_backward_row_slices_into(
             let prob_start = (h * t + i) * t;
             let prob_row = &probs[prob_start..prob_start + t];
 
+            causal_scores_from_transposed(dout_head, &vt, t, &mut dp[..=i]);
             for j in 0..=i {
                 let p = prob_row[j];
-                let v_head = &v[j * d + hoff..j * d + hoff + hd];
                 let dv_head = &mut dv[j * d + hoff..j * d + hoff + hd];
-                for z in 0..hd {
-                    let go = dout_head[z];
-                    dp[j] += go * v_head[z];
-                    dv_head[z] += p * go;
+                for (dst, &go) in dv_head.iter_mut().zip(dout_head) {
+                    *dst += p * go;
                 }
             }
 
@@ -479,6 +519,7 @@ pub fn attention_backward_row_slices_into(
             }
         }
     }
+    give_back_head_scratch(vt);
 }
 
 /// Register-tile height and width of [`matmul_tiled_into`].
