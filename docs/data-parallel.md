@@ -44,7 +44,7 @@ quedan como estaban, y el communicator queda envenenado.
 ## `auralis dp-smoke`
 
 ```bash
-auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE]
+auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard]
 ```
 
 Por defecto `20 2 4 world`. Entrena los mismos pasos en single-device y en

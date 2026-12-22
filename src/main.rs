@@ -1440,11 +1440,13 @@ fn parse_train_args(
 fn run_dp_smoke(args: &[String]) -> Result<(), String> {
     use auralis::collectives::run_mock;
     use auralis::data_parallel::{params_fingerprint, train_step_data_parallel};
+    use auralis::sharding::{shard_adam, train_step_sharded, ShardLayout};
     use std::time::Duration;
 
     let mut positional = Vec::new();
     let mut corpus: Option<PathBuf> = None;
     let mut architecture: Option<ArchitectureConfig> = None;
+    let mut shard = false;
     let mut i = 2;
     while i < args.len() {
         match args[i].as_str() {
@@ -1456,6 +1458,10 @@ fn run_dp_smoke(args: &[String]) -> Result<(), String> {
                 let path = args.get(i + 1).ok_or("--model-config requires a path")?;
                 architecture = Some(ArchitectureConfig::load(Path::new(path))?);
                 i += 2;
+            }
+            "--shard" => {
+                shard = true;
+                i += 1;
             }
             other if other.starts_with("--") => return Err(format!("dp-smoke: unknown flag {other}")),
             other => {
@@ -1487,10 +1493,12 @@ fn run_dp_smoke(args: &[String]) -> Result<(), String> {
     let cfg = run.train_config();
     let n = gpt0.collect_params().len();
     println!(
-        "dp_smoke | world={world} steps={steps} batch={batch} accum={accum} effective_batch={} params={n} train_tokens={} transport=mock",
+        "dp_smoke | world={world} steps={steps} batch={batch} accum={accum} effective_batch={} params={n} train_tokens={} transport=mock optimizer_state={}",
         batch * accum,
-        split.train.len()
+        split.train.len(),
+        if shard { "sharded" } else { "replicated" }
     );
+    let layout = ShardLayout::new(n, world).map_err(|e| e.to_string())?;
 
     let start = Instant::now();
     let mut single = gpt0.clone();
@@ -1507,19 +1515,34 @@ fn run_dp_smoke(args: &[String]) -> Result<(), String> {
     let start = Instant::now();
     let ranks = run_mock(world, Duration::from_secs(120), &[], |comm| {
         let mut gpt = gpt0.clone();
-        let mut adam = Adam::new(n, run.learning_rate);
         let mut grads = vec![0.0f32; n];
         let mut ws = TrainWorkspace::with_threads(&gpt, 1);
         let (mut compute, mut comm_ns, mut bytes, mut loss) = (0u64, 0u64, 0u64, 0.0f32);
-        for step in 0..steps as u64 {
-            let s = train_step_data_parallel(comm, &mut gpt, &mut adam, &split.train, cfg, step, &mut grads, &mut ws)
-                .map_err(|e| e.to_string())?;
-            compute += s.compute_nanos;
-            comm_ns += s.comm_nanos;
-            bytes += s.comm_bytes;
-            loss = s.metrics.loss;
+        let state_bytes;
+        if shard {
+            let mut adam = shard_adam(layout, comm.rank(), run.learning_rate);
+            state_bytes = adam.state_vector_bytes();
+            for step in 0..steps as u64 {
+                let s = train_step_sharded(comm, layout, &mut gpt, &mut adam, &split.train, cfg, step, &mut grads, &mut ws)
+                    .map_err(|e| e.to_string())?;
+                compute += s.compute_nanos;
+                comm_ns += s.comm_nanos;
+                bytes += s.comm_bytes;
+                loss = s.metrics.loss;
+            }
+        } else {
+            let mut adam = Adam::new(n, run.learning_rate);
+            state_bytes = adam.state_vector_bytes();
+            for step in 0..steps as u64 {
+                let s = train_step_data_parallel(comm, &mut gpt, &mut adam, &split.train, cfg, step, &mut grads, &mut ws)
+                    .map_err(|e| e.to_string())?;
+                compute += s.compute_nanos;
+                comm_ns += s.comm_nanos;
+                bytes += s.comm_bytes;
+                loss = s.metrics.loss;
+            }
         }
-        Ok::<_, String>((gpt.collect_params(), compute, comm_ns, bytes, loss))
+        Ok::<_, String>((gpt.collect_params(), compute, comm_ns, bytes, loss, state_bytes))
     })
     .map_err(|e| e.to_string())?;
     let dp_s = start.elapsed().as_secs_f64();
@@ -1535,14 +1558,15 @@ fn run_dp_smoke(args: &[String]) -> Result<(), String> {
         max_rel = max_rel.max(err / w.abs().max(1e-6));
         within &= err <= 1e-4 * w.abs() + 1e-6;
     }
-    for (rank, (_, compute, comm_ns, bytes, _)) in ranks.iter().enumerate() {
+    for (rank, (_, compute, comm_ns, bytes, _, state_bytes)) in ranks.iter().enumerate() {
         let total = (*compute + *comm_ns).max(1) as f64;
         println!(
-            "dp_rank | rank={rank} compute_ms={:.1} comm_ms={:.1} comm_share={:.3} bytes_per_step={}",
+            "dp_rank | rank={rank} compute_ms={:.1} comm_ms={:.1} comm_share={:.3} bytes_per_step={} optimizer_state_bytes={state_bytes} unsharded_state_bytes={}",
             *compute as f64 / 1e6,
             *comm_ns as f64 / 1e6,
             *comm_ns as f64 / total,
-            bytes / steps as u64
+            bytes / steps as u64,
+            8 * n
         );
     }
     let speedup = single_s / dp_s;
@@ -1562,7 +1586,7 @@ fn run_dp_smoke(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE]\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard]\n  auralis check\n  auralis bpe"
     );
 }
 
