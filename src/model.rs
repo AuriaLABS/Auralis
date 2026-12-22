@@ -2448,7 +2448,7 @@ fn matmul_grad_b_add_reference(
     cols: usize,
     db: &mut [f32],
 ) {
-    crate::kernels::matmul_grad_b_reference(a, rows, inner, dy, cols, db);
+    crate::kernels::matmul_grad_b_rowwise_add(a, rows, inner, dy, cols, db);
 }
 
 fn matmul_b_t_into(
@@ -2462,7 +2462,7 @@ fn matmul_b_t_into(
     assert_eq!(dy.len(), rows * out_cols);
     assert_eq!(b.len(), result_cols * out_cols);
     assert_eq!(out.len(), rows * result_cols);
-    crate::kernels::matmul_b_t_row_slices_into(dy, rows, out_cols, b, result_cols, out);
+    crate::kernels::matmul_b_t_axpy_into(dy, rows, out_cols, b, result_cols, out);
 }
 
 fn matmul_b_t_add_into(
@@ -2473,7 +2473,7 @@ fn matmul_b_t_add_into(
     result_cols: usize,
     out: &mut [f32],
 ) {
-    crate::kernels::matmul_b_t_row_slices_add_into(dy, rows, out_cols, b, result_cols, out);
+    crate::kernels::matmul_b_t_axpy_add_into(dy, rows, out_cols, b, result_cols, out);
 }
 
 fn normalization_eval(
