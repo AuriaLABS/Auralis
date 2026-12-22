@@ -1,0 +1,38 @@
+name: Scale Recovery
+
+on:
+  pull_request:
+    paths:
+      - "src/recovery.rs"
+      - "src/dist_checkpoint.rs"
+      - "src/sharding.rs"
+      - "src/data_parallel.rs"
+      - "src/collectives.rs"
+      - "src/lib.rs"
+      - "src/docs_check.rs"
+      - "docs/recovery.md"
+      - "docs/versions.md"
+      - ".github/workflows/scale_recovery.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  recovery:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Recovery contracts
+        run: cargo test --lib recovery::tests -- --nocapture
+
+      - name: Recovery contracts, repeated (timing)
+        run: for i in 1 2 3; do cargo test -q --lib recovery::tests || exit 1; done
+
+      - name: Documentation contract
+        run: cargo test --lib docs_check::tests::recovery_doc_matches_contract -- --nocapture
+
+      - name: Full suite
+        run: cargo test --lib

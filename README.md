@@ -140,6 +140,7 @@ El objetivo no es copiar indefinidamente arquitecturas existentes. Primero const
 - [docs/data-parallel.md](docs/data-parallel.md) — data parallel determinista sobre collectives y `dp-smoke` #69.
 - [docs/sharding.md](docs/sharding.md) — sharding del estado de Adam, exacto frente a data parallel #70.
 - [docs/dist-checkpoint.md](docs/dist-checkpoint.md) — checkpoint distribuido con manifest, commit en dos fases y reanudación exacta #71.
+- [docs/recovery.md](docs/recovery.md) — recuperación ante fallo de rank con rollback al último checkpoint completo #72.
 - [docs/search.md](docs/search.md) — búsqueda arquitectónica bajo presupuesto #78.
 - [docs/compat.md](docs/compat.md) — freeze v1 de formatos y compatibilidad fail-closed #80.
 - [docs/soak.md](docs/soak.md) — soak de release, resume y cota de RSS #82.
