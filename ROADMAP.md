@@ -58,7 +58,7 @@ los baselines n-grama que ya imprime `train`, con al menos 3 semillas.
 
 - **Modelo:** del orden de 5M parámetros (referencia: 6×256, contexto 128).
 - **Datos:** corpus de dominio público en castellano de al menos 20 MB,
-  versionado con dataset manifest v2 ([dataset.md](docs/dataset.md)).
+  versionado con dataset manifest v2 (#123).
 - **Entrenamiento:** del orden de 100M tokens.
 - **Listón:** pérdida en test al menos 0.25 nats/token por debajo del
   trigrama interpolado, con la dispersión entre semillas publicada (#106);
