@@ -9,6 +9,7 @@ pub mod audio;
 pub mod audio_preprocess;
 pub mod batch;
 pub mod backend;
+pub mod data_parallel;
 pub mod device;
 pub mod gpu;
 pub mod bench;

@@ -205,6 +205,7 @@ mod tests {
             "provenance.md",
             "device.md",
             "collectives.md",
+            "data-parallel.md",
         ] {
             let path = root().join("docs").join(name);
             assert!(path.is_file(), "missing docs/{name}");
@@ -1399,6 +1400,24 @@ mod tests {
         }
         assert!(readme().contains("docs/pareto.md"));
         assert_eq!(crate::pareto::PARETO_SCHEMA_VERSION, 1);
+    }
+
+    #[test]
+    fn data_parallel_doc_matches_contract() {
+        let text = docs("data-parallel.md");
+        for needle in [
+            "DATA_PARALLEL_SCHEMA_VERSION = 1",
+            "idéntico bit a bit",
+            "1e-4 relativo + 1e-6 absoluto",
+            "no hay paso de optimizador",
+            "auralis dp-smoke",
+            "Does **not** implement multi-GPU or multi-process training",
+        ] {
+            assert!(text.contains(needle), "data-parallel.md missing {needle}");
+        }
+        assert!(readme().contains("docs/data-parallel.md"));
+        assert!(docs("cli.md").contains("auralis dp-smoke"));
+        assert_eq!(crate::data_parallel::DATA_PARALLEL_SCHEMA_VERSION, 1);
     }
 
     #[test]

@@ -1435,9 +1435,134 @@ fn parse_train_args(
     ))
 }
 
+/// `auralis dp-smoke`: el mismo entrenamiento en single-device y en N ranks
+/// data parallel simulados (#69 sobre los collectives mock de #103).
+fn run_dp_smoke(args: &[String]) -> Result<(), String> {
+    use auralis::collectives::run_mock;
+    use auralis::data_parallel::{params_fingerprint, train_step_data_parallel};
+    use std::time::Duration;
+
+    let mut positional = Vec::new();
+    let mut corpus: Option<PathBuf> = None;
+    let mut architecture: Option<ArchitectureConfig> = None;
+    let mut i = 2;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--corpus" => {
+                corpus = Some(PathBuf::from(args.get(i + 1).ok_or("--corpus requires a path")?));
+                i += 2;
+            }
+            "--model-config" => {
+                let path = args.get(i + 1).ok_or("--model-config requires a path")?;
+                architecture = Some(ArchitectureConfig::load(Path::new(path))?);
+                i += 2;
+            }
+            other if other.starts_with("--") => return Err(format!("dp-smoke: unknown flag {other}")),
+            other => {
+                positional.push(other.parse::<usize>().map_err(|_| format!("dp-smoke: expected a number, got {other:?}"))?);
+                i += 1;
+            }
+        }
+    }
+    let steps = *positional.first().unwrap_or(&20);
+    let world = *positional.get(1).unwrap_or(&2);
+    let batch = *positional.get(2).unwrap_or(&4);
+    let accum = *positional.get(3).unwrap_or(&world);
+    if positional.len() > 4 {
+        return Err("dp-smoke takes at most [steps] [world] [batch] [accum]".into());
+    }
+    if steps == 0 {
+        return Err("dp-smoke: steps must be positive".into());
+    }
+
+    let run = RunConfig { batch_size: batch, gradient_accumulation_steps: accum, ..RunConfig::default() };
+    run.validate()?;
+    let text = match corpus.as_deref() {
+        Some(path) => load_corpus_file(path)?,
+        None => load_corpus(),
+    };
+    let raw_split = split_text(&text, run.split_config()).map_err(|e| e.to_string())?;
+    let (gpt0, tok) = new_model(&raw_split.train, &run, architecture.unwrap_or_default())?;
+    let split = encode_split(&tok, &raw_split);
+    let cfg = run.train_config();
+    let n = gpt0.collect_params().len();
+    println!(
+        "dp_smoke | world={world} steps={steps} batch={batch} accum={accum} effective_batch={} params={n} train_tokens={} transport=mock",
+        batch * accum,
+        split.train.len()
+    );
+
+    let start = Instant::now();
+    let mut single = gpt0.clone();
+    let mut adam = Adam::new(n, run.learning_rate);
+    let mut grads = vec![0.0f32; n];
+    let mut ws = TrainWorkspace::with_threads(&single, 1);
+    let mut single_loss = 0.0f32;
+    for step in 0..steps as u64 {
+        single_loss = train_step_reuse(&mut single, &mut adam, &split.train, cfg, step, &mut grads, &mut ws)?.loss;
+    }
+    let single_s = start.elapsed().as_secs_f64();
+    let want = single.collect_params();
+
+    let start = Instant::now();
+    let ranks = run_mock(world, Duration::from_secs(120), &[], |comm| {
+        let mut gpt = gpt0.clone();
+        let mut adam = Adam::new(n, run.learning_rate);
+        let mut grads = vec![0.0f32; n];
+        let mut ws = TrainWorkspace::with_threads(&gpt, 1);
+        let (mut compute, mut comm_ns, mut bytes, mut loss) = (0u64, 0u64, 0u64, 0.0f32);
+        for step in 0..steps as u64 {
+            let s = train_step_data_parallel(comm, &mut gpt, &mut adam, &split.train, cfg, step, &mut grads, &mut ws)
+                .map_err(|e| e.to_string())?;
+            compute += s.compute_nanos;
+            comm_ns += s.comm_nanos;
+            bytes += s.comm_bytes;
+            loss = s.metrics.loss;
+        }
+        Ok::<_, String>((gpt.collect_params(), compute, comm_ns, bytes, loss))
+    })
+    .map_err(|e| e.to_string())?;
+    let dp_s = start.elapsed().as_secs_f64();
+    let ranks: Vec<_> = ranks.into_iter().collect::<Result<_, _>>()?;
+
+    let reference = &ranks[0].0;
+    let replicas_identical = ranks.iter().all(|r| params_fingerprint(&r.0) == params_fingerprint(reference));
+    let bitwise = reference.iter().zip(&want).all(|(a, b)| a.to_bits() == b.to_bits());
+    let (mut max_abs, mut max_rel, mut within) = (0.0f32, 0.0f32, true);
+    for (g, w) in reference.iter().zip(&want) {
+        let err = (g - w).abs();
+        max_abs = max_abs.max(err);
+        max_rel = max_rel.max(err / w.abs().max(1e-6));
+        within &= err <= 1e-4 * w.abs() + 1e-6;
+    }
+    for (rank, (_, compute, comm_ns, bytes, _)) in ranks.iter().enumerate() {
+        let total = (*compute + *comm_ns).max(1) as f64;
+        println!(
+            "dp_rank | rank={rank} compute_ms={:.1} comm_ms={:.1} comm_share={:.3} bytes_per_step={}",
+            *compute as f64 / 1e6,
+            *comm_ns as f64 / 1e6,
+            *comm_ns as f64 / total,
+            bytes / steps as u64
+        );
+    }
+    let speedup = single_s / dp_s;
+    println!(
+        "dp_smoke_result | bitwise={bitwise} within_tolerance={within} max_abs_diff={max_abs:.3e} max_rel_diff={max_rel:.3e} replicas_identical={replicas_identical} single_loss={single_loss:.6} dp_loss={:.6} single_s={single_s:.3} dp_s={dp_s:.3} speedup={speedup:.2} scaling_efficiency={:.2}",
+        ranks[0].4,
+        speedup / world as f64
+    );
+    if !replicas_identical || !within {
+        return Err("dp-smoke: data parallel diverged from single-device".into());
+    }
+    if accum == world && !bitwise {
+        return Err("dp-smoke: one microbatch per rank must be bitwise identical".into());
+    }
+    Ok(())
+}
+
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE]\n  auralis check\n  auralis bpe"
     );
 }
 
@@ -1489,6 +1614,12 @@ fn main() {
         Some("bench") => run_bench(&args),
         Some("numeric") => run_numeric(&args),
         Some("chat") => chat(args.get(2).map(Path::new).unwrap_or(ckpt_default)),
+        Some("dp-smoke") => {
+            if let Err(e) = run_dp_smoke(&args) {
+                eprintln!("error: {e}");
+                std::process::exit(2);
+            }
+        }
         Some("check") => run_check(),
         Some("bpe") => run_bpe(),
         Some("eval") => eval_ckpt(args.get(2).map(Path::new).unwrap_or(ckpt_default)),

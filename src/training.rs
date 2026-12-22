@@ -132,7 +132,7 @@ impl TrainWorkspace {
 
     /// Gradiente medio de un microbatch en `micro_grads`. Idéntico bit a bit
     /// con 1 o N workers.
-    fn backward_micro(
+    pub(crate) fn backward_micro(
         &mut self,
         gpt: &Gpt,
         train_tokens: &[usize],
@@ -172,11 +172,20 @@ impl TrainWorkspace {
         self.micro_grads.len()
     }
 
+    /// Gradiente del último `backward_micro`.
+    pub(crate) fn micro_grads(&self) -> &[f32] {
+        &self.micro_grads
+    }
+
+    pub(crate) fn params_mut(&mut self) -> &mut [f32] {
+        &mut self.params
+    }
+
     pub fn is_empty(&self) -> bool {
         self.micro_grads.is_empty()
     }
 
-    fn matches(&self, gpt: &Gpt, param_count: usize) -> bool {
+    pub(crate) fn matches(&self, gpt: &Gpt, param_count: usize) -> bool {
         self.micro_grads.len() == param_count
             && self.sample_grads.len() == param_count
             && self.params.len() == param_count
@@ -615,7 +624,7 @@ fn finish_step(
     )
 }
 
-fn finish_step_with_params(
+pub(crate) fn finish_step_with_params(
     gpt: &mut Gpt,
     optimizer: &mut dyn Optimizer,
     cfg: TrainConfig,
