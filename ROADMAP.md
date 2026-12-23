@@ -81,8 +81,15 @@ los baselines n-grama que ya imprime `train`, con al menos 3 semillas.
   (`examples/scheduler-c1-cosine-49000.cfg`). Entrena por tramos de 2 000
   pasos que se reanudan exactamente (dos tramos dan el mismo checkpoint, byte
   a byte, que una tirada continua), así que se puede parar y volver a lanzar.
-  Tras cada tramo añade validación y test, con su error estándar, a
-  `runs/c1/seed-N/curve.tsv`.
+  Tras cada tramo añade la validación, con su error estándar, a
+  `runs/c1/seed-N/curve.tsv`. El test y el trigrama solo se calculan en el
+  último tramo (`--skip-test` en los anteriores), así que el test se lee una
+  sola vez.
+- **Evidencia:** `scripts/c1_report.sh > docs/c1-evidence.md` junta las
+  semillas. Da el test y la validación finales de cada una con su error
+  estándar, la media y la desviación entre semillas, el margen frente al
+  trigrama y el veredicto contra el listón. Añade la curva de validación y
+  muestras reproducibles (`auralis sample`), con el sha256 de cada checkpoint.
 
 ## C2 — Escribe párrafos
 

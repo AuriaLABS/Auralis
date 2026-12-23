@@ -13,9 +13,9 @@
 #
 # Each segment resumes the previous checkpoint exactly (weights, Adam state,
 # scheduler), so stopping the script and running it again continues from the
-# last finished segment. The model and the trigram baseline are evaluated on
-# validation and test after every segment; choose checkpoints on validation
-# only and read test once, at the end.
+# last finished segment. Every segment evaluates validation; only the last one
+# also evaluates test and the trigram baseline (--skip-test before it), so
+# test is read once, at the end.
 #
 # Bar (ROADMAP C1): final test loss <= 3.630 nats/token (trigram 3.880 - 0.25).
 set -euo pipefail
@@ -54,15 +54,18 @@ echo "c1 | seed=$SEED out=$OUT done=$DONE total=$TOTAL seg=$SEG threads=$AURALIS
 while (( DONE < TOTAL )); do
   steps=$(( TOTAL - DONE < SEG ? TOTAL - DONE : SEG ))
   log=$OUT/segment-$(printf '%05d' $((DONE + steps))).log
+  holdout=(--skip-test)
+  (( DONE + steps >= TOTAL )) && holdout=()
   if (( DONE == 0 )); then
-    "$BIN" train-fresh "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" > "$log" 2>&1
+    "$BIN" train-fresh "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" "${holdout[@]}" > "$log" 2>&1
   else
-    "$BIN" train "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" > "$log" 2>&1
+    "$BIN" train "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" "${holdout[@]}" > "$log" 2>&1
   fi
   DONE=$((DONE + steps))
   echo "$DONE" > "$OUT/progress.tmp" && mv "$OUT/progress.tmp" "$OUT/progress"
   val=$(sed -n 's/^validation | loss=\([0-9.]*\).*stderr=\([0-9.]*\).*/\1\t\2/p' "$log")
   tst=$(sed -n 's/^test | loss=\([0-9.]*\).*stderr=\([0-9.]*\).*/\1\t\2/p' "$log")
+  [[ -n "$tst" ]] || tst=$'\t'
   tps=$(sed -n 's/.*tok_per_s=\([0-9.]*\).*/\1/p' "$log" | tail -1)
   printf '%s\t%s\t%s\t%s\n' "$DONE" "$val" "$tst" "$tps" >> "$OUT/curve.tsv"
   echo "c1 | steps=$DONE/$TOTAL $(tail -1 "$OUT/curve.tsv" | cut -f2-6 | tr '\t' ' ')"

@@ -306,7 +306,7 @@ fn train(
     requested_scheduler: Option<SchedulerConfig>,
     corpus: Option<&Path>,
     dataset: Option<&Path>,
-    eval_windows: Option<usize>,
+    holdout: HoldoutOptions,
 ) -> Result<(), String> {
     let mut run = run;
     let verified = match dataset {
@@ -546,16 +546,24 @@ fn train(
         adam.global_step()
     );
 
-    let validation = evaluate_holdout("validation", &gpt, &split.validation, eval_windows)?;
-    let test = evaluate_holdout("test", &gpt, &split.test, eval_windows)?;
-    let ngram = auralis::ngram::baseline_report(
-        &split.train,
-        &split.validation,
-        &split.test,
-        tok.vocab_size(),
-    )
-    .map_err(|e| format!("baseline n-grama no evaluable: {e}"))?;
-    println!("{}", ngram.line());
+    let validation = evaluate_holdout("validation", &gpt, &split.validation, holdout.eval_windows)?;
+    let test = if holdout.skip_test {
+        println!("test | skipped (--skip-test)");
+        println!("ngram_baseline | skipped (--skip-test)");
+        None
+    } else {
+        let test = evaluate_holdout("test", &gpt, &split.test, holdout.eval_windows)?;
+        let ngram = auralis::ngram::baseline_report(
+            &split.train,
+            &split.validation,
+            &split.test,
+            tok.vocab_size(),
+        )
+        .map_err(|e| format!("baseline n-grama no evaluable: {e}"))?;
+        println!("{}", ngram.line());
+        Some(test)
+    };
+    let fmt6 = |v: Option<f32>| v.map_or_else(|| "skipped".to_string(), |v| format!("{v:.6}"));
 
     checkpoint::save_full(ckpt, &gpt, &tok, Some(&adam))
         .map_err(|e| format!("no se pudo guardar {ckpt:?}: {e}"))?;
@@ -608,7 +616,7 @@ fn train(
     }
     println!("{}", adam.state_identity().line());
     println!(
-        "run_summary | params={} optimizer_steps={} normalization={} architecture_fingerprint={:016x} clip_enabled={} clip_threshold={} batch={} accum={} effective_batch={} train_tokens={} train_seconds={:.6} tok_per_s={:.3} validation_loss={:.6} validation_ppl={:.6} test_loss={:.6} test_ppl={:.6} checkpoint_bytes={} manifest_bytes={}",
+        "run_summary | params={} optimizer_steps={} normalization={} architecture_fingerprint={:016x} clip_enabled={} clip_threshold={} batch={} accum={} effective_batch={} train_tokens={} train_seconds={:.6} tok_per_s={:.3} validation_loss={:.6} validation_ppl={:.6} test_loss={} test_ppl={} checkpoint_bytes={} manifest_bytes={}",
         n_params,
         adam.global_step(),
         selected_architecture.normalization.as_str(),
@@ -623,8 +631,8 @@ fn train(
         throughput.tokens_per_second,
         validation.mean_loss,
         validation.perplexity,
-        test.mean_loss,
-        test.perplexity,
+        fmt6(test.map(|t| t.mean_loss)),
+        fmt6(test.map(|t| t.perplexity)),
         checkpoint_bytes,
         manifest_bytes,
     );
@@ -641,7 +649,7 @@ fn run_train_or_exit(
     scheduler: Option<SchedulerConfig>,
     corpus: Option<&Path>,
     dataset: Option<&Path>,
-    eval_windows: Option<usize>,
+    holdout: HoldoutOptions,
 ) {
     if let Err(e) = train(
         steps,
@@ -653,7 +661,7 @@ fn run_train_or_exit(
         scheduler,
         corpus,
         dataset,
-        eval_windows,
+        holdout,
     ) {
         eprintln!("error: {e}");
         std::process::exit(2);
@@ -676,6 +684,96 @@ fn eval_ckpt(ckpt: &Path) {
             println!("T={temp:.1}  {s}");
         }
     }
+}
+
+/// Prompts of `auralis sample` when none is given: openings that fit the
+/// 19th-century Spanish prose of the C1 corpus.
+const SAMPLE_DEFAULT_PROMPTS: [&str; 4] =
+    ["En un lugar de", "La señora", "Dijo el cura", "Cuando llegó la noche"];
+
+#[derive(Debug, PartialEq)]
+struct SampleOptions {
+    ckpt: PathBuf,
+    seed: u64,
+    tokens: usize,
+    temperatures: Vec<f32>,
+    prompts: Vec<String>,
+}
+
+/// `auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...`
+fn parse_sample_args(args: &[String]) -> Result<SampleOptions, String> {
+    let ckpt = args
+        .get(2)
+        .filter(|a| !a.starts_with("--"))
+        .ok_or("sample requires a checkpoint path")?;
+    let mut opts = SampleOptions {
+        ckpt: PathBuf::from(ckpt),
+        seed: 0,
+        tokens: 60,
+        temperatures: Vec::new(),
+        prompts: Vec::new(),
+    };
+    let mut i = 3;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let value = args.get(i + 1).ok_or_else(|| format!("{flag} requires a value"))?;
+        match flag {
+            "--seed" => {
+                opts.seed = value.parse().map_err(|_| format!("--seed expects a number, got {value:?}"))?;
+            }
+            "--tokens" => {
+                opts.tokens = value
+                    .parse()
+                    .ok()
+                    .filter(|&n: &usize| n >= 1)
+                    .ok_or_else(|| format!("--tokens expects a positive number, got {value:?}"))?;
+            }
+            "--temperature" => {
+                let t: f32 = value
+                    .parse()
+                    .ok()
+                    .filter(|t: &f32| t.is_finite() && *t > 0.0)
+                    .ok_or_else(|| format!("--temperature expects a positive number, got {value:?}"))?;
+                opts.temperatures.push(t);
+            }
+            "--prompt" => opts.prompts.push(value.clone()),
+            other => return Err(format!("unknown sample option {other:?}")),
+        }
+        i += 2;
+    }
+    if opts.temperatures.is_empty() {
+        opts.temperatures = vec![0.7];
+    }
+    if opts.prompts.is_empty() {
+        opts.prompts = SAMPLE_DEFAULT_PROMPTS.iter().map(|p| p.to_string()).collect();
+    }
+    Ok(opts)
+}
+
+/// Reproducible samples: every (prompt, temperature) pair draws from its own
+/// generator seeded from `--seed` and its position, so the same checkpoint
+/// and arguments give the same text on the same build, whatever the order.
+fn run_sample(opts: &SampleOptions) -> Result<(), String> {
+    let (gpt, tok) = load_checkpoint_with_architecture(&opts.ckpt)
+        .map_err(|e| format!("carga {:?}: {e}", opts.ckpt))?;
+    println!(
+        "sample | ckpt={} seed={} tokens={} temperatures={} prompts={}",
+        opts.ckpt.display(),
+        opts.seed,
+        opts.tokens,
+        opts.temperatures.iter().map(|t| format!("{t}")).collect::<Vec<_>>().join(","),
+        opts.prompts.len()
+    );
+    for (pi, prompt) in opts.prompts.iter().enumerate() {
+        for (ti, &temp) in opts.temperatures.iter().enumerate() {
+            let stream = opts.seed ^ ((pi as u64) << 32 | ti as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut rng = StdRng::seed_from_u64(stream);
+            let text = sample_prompt(&gpt, &tok, prompt, opts.tokens, temp, &mut rng);
+            println!("-- prompt={prompt:?} temperature={temp} --");
+            println!("{text}");
+        }
+    }
+    Ok(())
 }
 
 fn chat(ckpt: &Path) {
@@ -1289,8 +1387,18 @@ struct TrainCliOptions {
     scheduler: Option<SchedulerConfig>,
     corpus: Option<PathBuf>,
     dataset: Option<PathBuf>,
+    /// `--eval-windows N` and `--skip-test`.
+    holdout: HoldoutOptions,
+}
+
+/// How the holdout splits are read after a training run.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct HoldoutOptions {
     /// `--eval-windows N`: bound each holdout evaluation to N windows.
     eval_windows: Option<usize>,
+    /// `--skip-test`: evaluate validation only, and skip the n-gram baseline
+    /// (which reads test), so intermediate runs never look at test.
+    skip_test: bool,
 }
 
 fn parse_token_ids(spec: &str) -> Result<Vec<usize>, String> {
@@ -1412,6 +1520,7 @@ fn parse_train_args(
     let mut corpus_path: Option<&str> = None;
     let mut dataset_path: Option<&str> = None;
     let mut eval_windows: Option<usize> = None;
+    let mut skip_test = false;
     let mut diagnostics = false;
     let mut positional: Vec<&str> = Vec::new();
     let mut i = 2;
@@ -1444,6 +1553,11 @@ fn parse_train_args(
             let path = args.get(i + 1).ok_or("--corpus requires a path")?;
             corpus_path = Some(path.as_str());
             i += 2;
+            continue;
+        }
+        if args[i] == "--skip-test" {
+            skip_test = true;
+            i += 1;
             continue;
         }
         if args[i] == "--eval-windows" {
@@ -1518,7 +1632,7 @@ fn parse_train_args(
             scheduler,
             corpus: corpus_path.map(PathBuf::from),
             dataset: dataset_path.map(PathBuf::from),
-            eval_windows,
+            holdout: HoldoutOptions { eval_windows, skip_test },
         },
     ))
 }
@@ -1817,7 +1931,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
     );
 }
 
@@ -1844,7 +1958,7 @@ fn main() {
                     options.scheduler,
                     options.corpus.as_deref(),
                     options.dataset.as_deref(),
-                    options.eval_windows,
+                    options.holdout,
                 )
             },
             Err(e) => {
@@ -1864,7 +1978,7 @@ fn main() {
                     options.scheduler,
                     options.corpus.as_deref(),
                     options.dataset.as_deref(),
-                    options.eval_windows,
+                    options.holdout,
                 )
             },
             Err(e) => {
@@ -1901,6 +2015,18 @@ fn main() {
         Some("check") => run_check(),
         Some("bpe") => run_bpe(),
         Some("eval") => eval_ckpt(args.get(2).map(Path::new).unwrap_or(ckpt_default)),
+        Some("sample") => match parse_sample_args(&args) {
+            Ok(opts) => {
+                if let Err(e) = run_sample(&opts) {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(2);
+            }
+        },
         Some("-h" | "--help" | "help") => usage(),
         Some(n) if n.chars().all(|c| c.is_ascii_digit()) => run_train_or_exit(
             n.parse().unwrap(),
@@ -1912,7 +2038,7 @@ fn main() {
             None,
             None,
             None,
-            None,
+            HoldoutOptions::default(),
         ),
         None => run_train_or_exit(
             80,
@@ -1924,7 +2050,7 @@ fn main() {
             None,
             None,
             None,
-            None,
+            HoldoutOptions::default(),
         ),
         _ => usage(),
     }
@@ -1991,13 +2117,44 @@ mod cli_tests {
     }
 
     #[test]
+    fn sample_args_have_defaults_and_reject_bad_values() {
+        let opts = parse_sample_args(&strings(&["auralis", "sample", "c1.bin"])).unwrap();
+        assert_eq!(opts.ckpt, PathBuf::from("c1.bin"));
+        assert_eq!((opts.seed, opts.tokens), (0, 60));
+        assert_eq!(opts.temperatures, vec![0.7]);
+        assert_eq!(opts.prompts.len(), SAMPLE_DEFAULT_PROMPTS.len());
+        let opts = parse_sample_args(&strings(&[
+            "auralis", "sample", "c1.bin", "--seed", "9", "--tokens", "20", "--temperature", "0.5",
+            "--temperature", "1", "--prompt", "Hola", "--prompt", "Adiós",
+        ]))
+        .unwrap();
+        assert_eq!((opts.seed, opts.tokens), (9, 20));
+        assert_eq!(opts.temperatures, vec![0.5, 1.0]);
+        assert_eq!(opts.prompts, vec!["Hola".to_string(), "Adiós".to_string()]);
+        for bad in [
+            &["--tokens", "0"][..],
+            &["--temperature", "0"],
+            &["--temperature", "x"],
+            &["--seed"],
+            &["--bogus", "1"],
+        ] {
+            let mut args = strings(&["auralis", "sample", "c1.bin"]);
+            args.extend(bad.iter().map(|s| s.to_string()));
+            assert!(parse_sample_args(&args).is_err(), "{bad:?}");
+        }
+        assert!(parse_sample_args(&strings(&["auralis", "sample"])).is_err());
+    }
+
+    #[test]
     fn eval_windows_flag_takes_a_positive_count() {
         let args = strings(&["auralis", "train-fresh", "5", "out.bin", "--eval-windows", "256", "7"]);
         let (_, _, run, options) = parse_train_args(&args).unwrap();
-        assert_eq!(options.eval_windows, Some(256));
+        assert_eq!(options.holdout.eval_windows, Some(256));
         assert_eq!(run.seed, 7);
         let none = parse_train_args(&strings(&["auralis", "train", "3", "out.bin"])).unwrap();
-        assert_eq!(none.3.eval_windows, None);
+        assert_eq!(none.3.holdout, HoldoutOptions::default());
+        let skip = parse_train_args(&strings(&["auralis", "train", "3", "out.bin", "--skip-test"])).unwrap();
+        assert!(skip.3.holdout.skip_test);
         for bad in [&["--eval-windows"][..], &["--eval-windows", "0"], &["--eval-windows", "x"]] {
             let mut args = strings(&["auralis", "train", "3", "out.bin"]);
             args.extend(bad.iter().map(|s| s.to_string()));

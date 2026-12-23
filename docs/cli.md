@@ -6,8 +6,8 @@ Fuente de verdad del texto de ayuda: `fn usage()` en `src/main.rs`.
 ## Verbos
 
 ```
-auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--diagnostics]
-auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--diagnostics]
+auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]
+auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]
 auralis config [FILE]
 auralis inspect [checkpoint] [--json]
 auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]
@@ -21,6 +21,7 @@ auralis sec-audit [SRC_ROOT]
 auralis bench list [--json|--csv]
 auralis bench describe ID [--json|--csv]
 auralis eval [checkpoint]
+auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...
 auralis chat [checkpoint]
 auralis check
 auralis bpe
@@ -30,12 +31,14 @@ Binario auxiliar (no está en `fn usage()`): `cargo run --release --bin auralis_
 
 ## Flags reconocidos
 
-`--config`, `--model-config`, `--scheduler-config`, `--corpus`, `--dataset`, `--eval-windows`, `--diagnostics`, `--json`, `--csv`, `--out`, `--verify`, `--help`/`-h`/`help`.
+`--config`, `--model-config`, `--scheduler-config`, `--corpus`, `--dataset`, `--eval-windows`, `--skip-test`, `--diagnostics`, `--json`, `--csv`, `--out`, `--verify`, `--help`/`-h`/`help`.
 
 `AURALIS_THREADS=N` (1..=8, por defecto 1) reparte los ejemplos de cada
 batch entre N threads. El resultado es idéntico bit a bit; con N > 1 `train`
 imprime una línea `threads | workers=N`. Diseño y medidas:
 [e3-cpu-parallelism.md](e3-cpu-parallelism.md).
+
+`sample` genera muestras reproducibles de un checkpoint, para publicarlas junto a las métricas: cada par (prompt, temperatura) usa su propio generador sembrado con `--seed` y su posición, así que el mismo checkpoint con los mismos argumentos da el mismo texto en el mismo build. Por defecto: semilla 0, 60 tokens, temperatura 0.7 y cuatro aperturas en el registro del corpus C1. `eval` sigue generando muestras no reproducibles para echar un vistazo rápido.
 
 `AURALIS_KERNELS` elige el modo numérico de los kernels ([ADR 0002](adr/0002-kernel-numeric-contract.md)).
 Sin definir, `exact` o `reference`: todos los kernels son idénticos bit a bit a su
@@ -64,3 +67,5 @@ Gradient clipping policy (RunConfig schema 2): [gradient-clipping.md](gradient-c
 `--dataset FILE` entrena sobre un dataset manifest v2 verificado; fija splits y merges y es excluyente con `--corpus`. `auralis dataset build` crea el manifest y `auralis dataset verify` lo comprueba contra los ficheros ([dataset.md](dataset.md)).
 
 `--eval-windows N` acota cada evaluación de holdout (validación y test) a N ventanas repartidas uniformemente entre las de la evaluación completa (`floor(j · total / N)`), deterministas e independientes del modelo. La línea de cada split añade `total_windows` y `stderr`, el error estándar de la media de las pérdidas por ventana. Sin la opción, o con N mayor o igual que el total, la evaluación es completa y su salida no cambia. En ambos casos las ventanas se evalúan en `AURALIS_THREADS` threads y se acumulan en orden, así que el resultado no depende del número de threads. El baseline n-grama sigue usando los splits completos.
+
+`--skip-test` evalúa solo validación y no calcula el baseline n-grama (que lee el test): imprime `test | skipped (--skip-test)` y `ngram_baseline | skipped (--skip-test)`, y `run_summary` da `test_loss=skipped test_ppl=skipped`. Sirve para los tramos intermedios de un entrenamiento largo, que así no miran el test hasta el final y se ahorran esa evaluación.

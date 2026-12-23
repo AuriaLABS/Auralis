@@ -1900,7 +1900,7 @@ mod tests {
             assert!(usage.contains(line), "fn usage() missing {line}");
             assert!(cli.contains(line.trim()), "docs/cli.md missing {line}");
         }
-        for flag in ["--config", "--model-config", "--scheduler-config", "--corpus", "--dataset", "--eval-windows", "--diagnostics", "--json", "--csv", "--out", "--verify"] {
+        for flag in ["--config", "--model-config", "--scheduler-config", "--corpus", "--dataset", "--eval-windows", "--skip-test", "--diagnostics", "--json", "--csv", "--out", "--verify"] {
             assert!(usage.contains(flag), "fn usage() missing {flag}");
             assert!(cli.contains(flag), "docs/cli.md missing {flag}");
         }
