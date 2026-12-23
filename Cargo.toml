@@ -10,14 +10,23 @@ license = "MIT"
 [features]
 default = []
 alloc-profile = []
+gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 
 [dependencies]
+bytemuck = { version = "1", optional = true }
+pollster = { version = "1", optional = true }
 rand = "0.8"
+wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan", "dx12", "metal"], optional = true }
 
 [[bin]]
 name = "auralis-profile"
 path = "src/bin/auralis_profile.rs"
 required-features = ["alloc-profile"]
+
+[[bin]]
+name = "auralis-gpu"
+path = "src/bin/auralis_gpu.rs"
+required-features = ["gpu"]
 
 [profile.release]
 opt-level = 3
