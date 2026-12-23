@@ -5,7 +5,7 @@ use auralis::bench_format::{self, CatalogFormat};
 use auralis::bench_runner::{self, BenchProtocol};
 use auralis::bpe::BpeTokenizer;
 use auralis::checkpoint;
-use auralis::eval::{evaluate_tokens_reference, EvalMetrics};
+use auralis::eval::{evaluate_tokens, EvalMetrics};
 use auralis::experiment::{fingerprint_bytes, split_text, ExperimentIdentity, TokenSplit};
 use auralis::gradcheck;
 use auralis::inspect::inspect_checkpoint;
@@ -201,11 +201,26 @@ fn encode_split(tok: &AnyTok, raw: &auralis::experiment::TextSplit) -> TokenSpli
     }
 }
 
-fn evaluate_holdout(name: &str, gpt: &Gpt, tokens: &[usize]) -> Result<EvalMetrics, String> {
-    let m = evaluate_tokens_reference(gpt, tokens)
+/// Holdout evaluation. Window losses run on `AURALIS_THREADS` threads and
+/// are accumulated in order, so the result does not depend on the thread
+/// count. With `--eval-windows N` only N evenly spread windows are evaluated
+/// and the line adds the window total and the standard error of the mean.
+fn evaluate_holdout(
+    name: &str,
+    gpt: &Gpt,
+    tokens: &[usize],
+    eval_windows: Option<usize>,
+) -> Result<EvalMetrics, String> {
+    let threads = auralis::threads::effective_threads(None);
+    let m = evaluate_tokens(gpt, tokens, eval_windows, threads)
         .map_err(|e| format!("{name} no evaluable: {e}"))?;
+    let bounded = if m.windows < m.total_windows {
+        format!(" total_windows={} stderr={:.4}", m.total_windows, m.window_loss_stderr)
+    } else {
+        String::new()
+    };
     println!(
-        "{name} | loss={:.4} ppl={:.3} predictions={} windows={}",
+        "{name} | loss={:.4} ppl={:.3} predictions={} windows={}{bounded}",
         m.mean_loss, m.perplexity, m.predicted_tokens, m.windows
     );
     Ok(m)
@@ -291,6 +306,7 @@ fn train(
     requested_scheduler: Option<SchedulerConfig>,
     corpus: Option<&Path>,
     dataset: Option<&Path>,
+    eval_windows: Option<usize>,
 ) -> Result<(), String> {
     let mut run = run;
     let verified = match dataset {
@@ -530,8 +546,8 @@ fn train(
         adam.global_step()
     );
 
-    let validation = evaluate_holdout("validation", &gpt, &split.validation)?;
-    let test = evaluate_holdout("test", &gpt, &split.test)?;
+    let validation = evaluate_holdout("validation", &gpt, &split.validation, eval_windows)?;
+    let test = evaluate_holdout("test", &gpt, &split.test, eval_windows)?;
     let ngram = auralis::ngram::baseline_report(
         &split.train,
         &split.validation,
@@ -625,6 +641,7 @@ fn run_train_or_exit(
     scheduler: Option<SchedulerConfig>,
     corpus: Option<&Path>,
     dataset: Option<&Path>,
+    eval_windows: Option<usize>,
 ) {
     if let Err(e) = train(
         steps,
@@ -636,6 +653,7 @@ fn run_train_or_exit(
         scheduler,
         corpus,
         dataset,
+        eval_windows,
     ) {
         eprintln!("error: {e}");
         std::process::exit(2);
@@ -1271,6 +1289,8 @@ struct TrainCliOptions {
     scheduler: Option<SchedulerConfig>,
     corpus: Option<PathBuf>,
     dataset: Option<PathBuf>,
+    /// `--eval-windows N`: bound each holdout evaluation to N windows.
+    eval_windows: Option<usize>,
 }
 
 fn parse_token_ids(spec: &str) -> Result<Vec<usize>, String> {
@@ -1391,6 +1411,7 @@ fn parse_train_args(
     let mut scheduler_config_path: Option<&str> = None;
     let mut corpus_path: Option<&str> = None;
     let mut dataset_path: Option<&str> = None;
+    let mut eval_windows: Option<usize> = None;
     let mut diagnostics = false;
     let mut positional: Vec<&str> = Vec::new();
     let mut i = 2;
@@ -1422,6 +1443,18 @@ fn parse_train_args(
         if args[i] == "--corpus" {
             let path = args.get(i + 1).ok_or("--corpus requires a path")?;
             corpus_path = Some(path.as_str());
+            i += 2;
+            continue;
+        }
+        if args[i] == "--eval-windows" {
+            let raw = args.get(i + 1).ok_or("--eval-windows requires a number")?;
+            let n: usize = raw
+                .parse()
+                .map_err(|_| format!("--eval-windows expects a positive number, got {raw:?}"))?;
+            if n == 0 {
+                return Err("--eval-windows must be at least 1".into());
+            }
+            eval_windows = Some(n);
             i += 2;
             continue;
         }
@@ -1485,6 +1518,7 @@ fn parse_train_args(
             scheduler,
             corpus: corpus_path.map(PathBuf::from),
             dataset: dataset_path.map(PathBuf::from),
+            eval_windows,
         },
     ))
 }
@@ -1783,7 +1817,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
     );
 }
 
@@ -1810,6 +1844,7 @@ fn main() {
                     options.scheduler,
                     options.corpus.as_deref(),
                     options.dataset.as_deref(),
+                    options.eval_windows,
                 )
             },
             Err(e) => {
@@ -1829,6 +1864,7 @@ fn main() {
                     options.scheduler,
                     options.corpus.as_deref(),
                     options.dataset.as_deref(),
+                    options.eval_windows,
                 )
             },
             Err(e) => {
@@ -1876,6 +1912,7 @@ fn main() {
             None,
             None,
             None,
+            None,
         ),
         None => run_train_or_exit(
             80,
@@ -1883,6 +1920,7 @@ fn main() {
             false,
             RunConfig::default(),
             false,
+            None,
             None,
             None,
             None,
@@ -1950,6 +1988,21 @@ mod cli_tests {
         assert_eq!(ckpt, PathBuf::from("out.bin"));
         assert_eq!(run.seed, 7);
         assert_eq!(options.corpus, Some(PathBuf::from("data/quijote-i-x.txt")));
+    }
+
+    #[test]
+    fn eval_windows_flag_takes_a_positive_count() {
+        let args = strings(&["auralis", "train-fresh", "5", "out.bin", "--eval-windows", "256", "7"]);
+        let (_, _, run, options) = parse_train_args(&args).unwrap();
+        assert_eq!(options.eval_windows, Some(256));
+        assert_eq!(run.seed, 7);
+        let none = parse_train_args(&strings(&["auralis", "train", "3", "out.bin"])).unwrap();
+        assert_eq!(none.3.eval_windows, None);
+        for bad in [&["--eval-windows"][..], &["--eval-windows", "0"], &["--eval-windows", "x"]] {
+            let mut args = strings(&["auralis", "train", "3", "out.bin"]);
+            args.extend(bad.iter().map(|s| s.to_string()));
+            assert!(parse_train_args(&args).is_err(), "{bad:?}");
+        }
     }
 
     #[test]
