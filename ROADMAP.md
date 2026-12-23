@@ -83,6 +83,11 @@ los baselines n-grama que ya imprime `train`, con al menos 3 semillas.
   a byte, que una tirada continua), así que se puede parar y volver a lanzar.
   Tras cada tramo añade validación y test, con su error estándar, a
   `runs/c1/seed-N/curve.tsv`.
+- **Evidencia:** `scripts/c1_report.sh > docs/c1-evidence.md` junta las
+  semillas. Da el test y la validación finales de cada una con su error
+  estándar, la media y la desviación entre semillas, el margen frente al
+  trigrama y el veredicto contra el listón. Añade la curva de validación y
+  muestras reproducibles (`auralis sample`), con el sha256 de cada checkpoint.
 
 ## C2 — Escribe párrafos
 

@@ -21,6 +21,7 @@ auralis sec-audit [SRC_ROOT]
 auralis bench list [--json|--csv]
 auralis bench describe ID [--json|--csv]
 auralis eval [checkpoint]
+auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...
 auralis chat [checkpoint]
 auralis check
 auralis bpe
@@ -36,6 +37,8 @@ Binario auxiliar (no está en `fn usage()`): `cargo run --release --bin auralis_
 batch entre N threads. El resultado es idéntico bit a bit; con N > 1 `train`
 imprime una línea `threads | workers=N`. Diseño y medidas:
 [e3-cpu-parallelism.md](e3-cpu-parallelism.md).
+
+`sample` genera muestras reproducibles de un checkpoint, para publicarlas junto a las métricas: cada par (prompt, temperatura) usa su propio generador sembrado con `--seed` y su posición, así que el mismo checkpoint con los mismos argumentos da el mismo texto en el mismo build. Por defecto: semilla 0, 60 tokens, temperatura 0.7 y cuatro aperturas en el registro del corpus C1. `eval` sigue generando muestras no reproducibles para echar un vistazo rápido.
 
 `AURALIS_KERNELS` elige el modo numérico de los kernels ([ADR 0002](adr/0002-kernel-numeric-contract.md)).
 Sin definir, `exact` o `reference`: todos los kernels son idénticos bit a bit a su

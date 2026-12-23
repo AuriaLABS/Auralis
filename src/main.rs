@@ -678,6 +678,96 @@ fn eval_ckpt(ckpt: &Path) {
     }
 }
 
+/// Prompts of `auralis sample` when none is given: openings that fit the
+/// 19th-century Spanish prose of the C1 corpus.
+const SAMPLE_DEFAULT_PROMPTS: [&str; 4] =
+    ["En un lugar de", "La señora", "Dijo el cura", "Cuando llegó la noche"];
+
+#[derive(Debug, PartialEq)]
+struct SampleOptions {
+    ckpt: PathBuf,
+    seed: u64,
+    tokens: usize,
+    temperatures: Vec<f32>,
+    prompts: Vec<String>,
+}
+
+/// `auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...`
+fn parse_sample_args(args: &[String]) -> Result<SampleOptions, String> {
+    let ckpt = args
+        .get(2)
+        .filter(|a| !a.starts_with("--"))
+        .ok_or("sample requires a checkpoint path")?;
+    let mut opts = SampleOptions {
+        ckpt: PathBuf::from(ckpt),
+        seed: 0,
+        tokens: 60,
+        temperatures: Vec::new(),
+        prompts: Vec::new(),
+    };
+    let mut i = 3;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let value = args.get(i + 1).ok_or_else(|| format!("{flag} requires a value"))?;
+        match flag {
+            "--seed" => {
+                opts.seed = value.parse().map_err(|_| format!("--seed expects a number, got {value:?}"))?;
+            }
+            "--tokens" => {
+                opts.tokens = value
+                    .parse()
+                    .ok()
+                    .filter(|&n: &usize| n >= 1)
+                    .ok_or_else(|| format!("--tokens expects a positive number, got {value:?}"))?;
+            }
+            "--temperature" => {
+                let t: f32 = value
+                    .parse()
+                    .ok()
+                    .filter(|t: &f32| t.is_finite() && *t > 0.0)
+                    .ok_or_else(|| format!("--temperature expects a positive number, got {value:?}"))?;
+                opts.temperatures.push(t);
+            }
+            "--prompt" => opts.prompts.push(value.clone()),
+            other => return Err(format!("unknown sample option {other:?}")),
+        }
+        i += 2;
+    }
+    if opts.temperatures.is_empty() {
+        opts.temperatures = vec![0.7];
+    }
+    if opts.prompts.is_empty() {
+        opts.prompts = SAMPLE_DEFAULT_PROMPTS.iter().map(|p| p.to_string()).collect();
+    }
+    Ok(opts)
+}
+
+/// Reproducible samples: every (prompt, temperature) pair draws from its own
+/// generator seeded from `--seed` and its position, so the same checkpoint
+/// and arguments give the same text on the same build, whatever the order.
+fn run_sample(opts: &SampleOptions) -> Result<(), String> {
+    let (gpt, tok) = load_checkpoint_with_architecture(&opts.ckpt)
+        .map_err(|e| format!("carga {:?}: {e}", opts.ckpt))?;
+    println!(
+        "sample | ckpt={} seed={} tokens={} temperatures={} prompts={}",
+        opts.ckpt.display(),
+        opts.seed,
+        opts.tokens,
+        opts.temperatures.iter().map(|t| format!("{t}")).collect::<Vec<_>>().join(","),
+        opts.prompts.len()
+    );
+    for (pi, prompt) in opts.prompts.iter().enumerate() {
+        for (ti, &temp) in opts.temperatures.iter().enumerate() {
+            let stream = opts.seed ^ ((pi as u64) << 32 | ti as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+            let mut rng = StdRng::seed_from_u64(stream);
+            let text = sample_prompt(&gpt, &tok, prompt, opts.tokens, temp, &mut rng);
+            println!("-- prompt={prompt:?} temperature={temp} --");
+            println!("{text}");
+        }
+    }
+    Ok(())
+}
+
 fn chat(ckpt: &Path) {
     let (gpt, tok) = match load_checkpoint_with_architecture(ckpt) {
         Ok(v) => v,
@@ -1817,7 +1907,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
     );
 }
 
@@ -1901,6 +1991,18 @@ fn main() {
         Some("check") => run_check(),
         Some("bpe") => run_bpe(),
         Some("eval") => eval_ckpt(args.get(2).map(Path::new).unwrap_or(ckpt_default)),
+        Some("sample") => match parse_sample_args(&args) {
+            Ok(opts) => {
+                if let Err(e) = run_sample(&opts) {
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
+                }
+            }
+            Err(e) => {
+                eprintln!("error: {e}");
+                std::process::exit(2);
+            }
+        },
         Some("-h" | "--help" | "help") => usage(),
         Some(n) if n.chars().all(|c| c.is_ascii_digit()) => run_train_or_exit(
             n.parse().unwrap(),
@@ -1988,6 +2090,35 @@ mod cli_tests {
         assert_eq!(ckpt, PathBuf::from("out.bin"));
         assert_eq!(run.seed, 7);
         assert_eq!(options.corpus, Some(PathBuf::from("data/quijote-i-x.txt")));
+    }
+
+    #[test]
+    fn sample_args_have_defaults_and_reject_bad_values() {
+        let opts = parse_sample_args(&strings(&["auralis", "sample", "c1.bin"])).unwrap();
+        assert_eq!(opts.ckpt, PathBuf::from("c1.bin"));
+        assert_eq!((opts.seed, opts.tokens), (0, 60));
+        assert_eq!(opts.temperatures, vec![0.7]);
+        assert_eq!(opts.prompts.len(), SAMPLE_DEFAULT_PROMPTS.len());
+        let opts = parse_sample_args(&strings(&[
+            "auralis", "sample", "c1.bin", "--seed", "9", "--tokens", "20", "--temperature", "0.5",
+            "--temperature", "1", "--prompt", "Hola", "--prompt", "Adiós",
+        ]))
+        .unwrap();
+        assert_eq!((opts.seed, opts.tokens), (9, 20));
+        assert_eq!(opts.temperatures, vec![0.5, 1.0]);
+        assert_eq!(opts.prompts, vec!["Hola".to_string(), "Adiós".to_string()]);
+        for bad in [
+            &["--tokens", "0"][..],
+            &["--temperature", "0"],
+            &["--temperature", "x"],
+            &["--seed"],
+            &["--bogus", "1"],
+        ] {
+            let mut args = strings(&["auralis", "sample", "c1.bin"]);
+            args.extend(bad.iter().map(|s| s.to_string()));
+            assert!(parse_sample_args(&args).is_err(), "{bad:?}");
+        }
+        assert!(parse_sample_args(&strings(&["auralis", "sample"])).is_err());
     }
 
     #[test]
