@@ -105,8 +105,11 @@ conserva como referencia en los tests, y el checkpoint de entrenamiento con
 (77 M caracteres, 1 024 merges): ajuste 19 s, codificación 15 s, 1,8 GB de pico,
 2,85 caracteres por token y vocabulario de 1 299.
 
-**Todavía falta** acotar la evaluación del holdout, que recorre el split
-completo.
+**Entrenar con él.** Con `--eval-windows N` (#401) la evaluación del holdout usa
+N ventanas repartidas por el split. De punta a punta sobre el corpus completo
+(modelo de referencia, build `x86-64-v3`, 2 threads, 20 pasos,
+`--eval-windows 256`): 80 s y 2,1 GB de pico; 27,0 M tokens; trigrama
+interpolado en test 3,880 nats/token (validación 3,822).
 
 ## Migración desde v1
 

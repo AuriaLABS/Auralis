@@ -65,6 +65,16 @@ los baselines n-grama que ya imprime `train`, con al menos 3 semillas.
   muestras publicadas junto a las métricas.
 - **Requiere:** motor ≥ 1 500 tokens/s en el modelo de referencia con 2
   núcleos (hito E1), para que un entrenamiento quepa en horas y no en días.
+- **Listón concreto sobre `c1-es`:** el trigrama interpolado da 3,880 nats/token
+  en test (2,85 caracteres por token, vocabulario de 1 293), así que C1 exige
+  **≤ 3,630**. La evaluación del modelo usa `--eval-windows` con su error
+  estándar; el trigrama usa el split completo.
+- **Estado:** todo lo necesario está en `main`. Una ejecución corta de punta a
+  punta sobre el corpus completo (BPE, 20 pasos, evaluación acotada a 256
+  ventanas y baseline) tarda 80 s con 2,1 GB de pico. A 1 650 tok/s, 100M
+  tokens son unas 17 horas con 2 núcleos, más que el límite de 6 horas de un
+  job de GitHub; hay que entrenar por tramos reanudando el checkpoint, que es
+  exacto, o en una máquina propia.
 
 ## C2 — Escribe párrafos
 
@@ -107,8 +117,7 @@ silencio.
   (`scripts/fetch_c1_corpus.sh`, [dataset.md](docs/dataset.md)).
 - BPE incremental, exacto respecto a la definición directa: el corpus
   completo se ajusta en 19 s y se codifica en 15 s.
-- **Pendiente para entrenar C1 con él:** evaluación del holdout acotada (hoy
-  recorre el split completo).
+- Evaluación del holdout acotada y paralela (`--eval-windows N`, #401).
 - #124: lectura sharded con reanudación exacta, cuando el corpus deje de
   caber cómodo en memoria.
 - #138: cache de tokenización.
