@@ -31,8 +31,12 @@ field() { sed -n "s/.*[ |]$2=\([^ ]*\).*/\1/p" "$1" | tail -1; }
 
 first=${seeds[0]}
 base_log=$(last_log "$first")
-tri_val=$(field "$base_log" trigram_validation_loss)
-tri_test=$(field "$base_log" trigram_test_loss)
+# The baseline is printed only by segments that read test (the last one of a
+# run); take it from any log that has it.
+baseline=$(cat "$RUNS"/seed-*/segment-*.log | grep '^ngram_baseline | unigram' | tail -1 || true)
+[[ -n "$baseline" ]] || { echo "no ngram_baseline line yet under $RUNS" >&2; exit 1; }
+tri_val=$(sed -n 's/.*trigram_validation_loss=\([^ ]*\).*/\1/p' <<< "$baseline")
+tri_test=$(sed -n 's/.*trigram_test_loss=\([^ ]*\).*/\1/p' <<< "$baseline")
 bar=$(awk -v t="$tri_test" -v m="$MARGIN" 'BEGIN { printf "%.4f", t - m }')
 dataset=$(sed -n 's/^dataset | \(verified=true \)\{0,1\}id=\([^ ]*\).*/\2/p' "$base_log" | tail -1)
 params=$(field "$base_log" params)
@@ -56,7 +60,13 @@ for s in "${seeds[@]}"; do
   tst=$(cut -f4 <<< "$row"); tse=$(cut -f5 <<< "$row")
   tps=$(awk -F'\t' 'NR > 1 { s += $6; n++ } END { if (n) printf "%.0f", s / n }' "$RUNS/$s/curve.tsv")
   sum=$(sha256sum "$RUNS/$s/c1.bin" | cut -c1-16)
-  delta=$(awk -v a="$tst" -v b="$tri_test" 'BEGIN { printf "%+.4f", a - b }')
+  if [[ -n "$tst" ]]; then
+    delta=$(awk -v a="$tst" -v b="$tri_test" 'BEGIN { printf "%+.4f", a - b }')
+    test_cell="$tst ± $tse"
+  else
+    delta="—"
+    test_cell="— (se lee al final)"
+  fi
   if [[ "$steps" -ge "$TOTAL" ]]; then
     state=$(awk -v t="$tst" -v b="$bar" 'BEGIN { print (t <= b) ? "cumple" : "no cumple" }')
     [[ "$state" == "cumple" ]] || pass=false
@@ -64,7 +74,7 @@ for s in "${seeds[@]}"; do
   else
     state="en curso"
   fi
-  echo "| ${s#seed-} | $steps | $val ± $vse | $tst ± $tse | $delta | $tps | \`$sum\` | $state |"
+  echo "| ${s#seed-} | $steps | $val ± $vse | $test_cell | $delta | $tps | \`$sum\` | $state |"
 done
 echo
 
