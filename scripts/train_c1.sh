@@ -6,6 +6,8 @@
 #   SEED     default 659918; C1 needs at least three seeds (run once per seed)
 #   OUT_DIR  default runs/c1
 # Environment:
+#   AURALIS_DEVICE   cpu (default) or gpu: gradients on the GPU (#68, docs/gpu.md);
+#                    builds with --features gpu and defaults OUT_DIR to runs/c1-gpu
 #   AURALIS_THREADS  worker threads (default: all cores, at most 8)
 #   SEG              steps per segment (default 2000, ~4M tokens)
 #   TOTAL            total steps (default 49000; must match the scheduler)
@@ -20,7 +22,9 @@
 # Bar (ROADMAP C1): final test loss <= 3.630 nats/token (trigram 3.880 - 0.25).
 set -euo pipefail
 SEED=${1:-659918}
-OUT=${2:-runs/c1}/seed-$SEED
+DEVICE=${AURALIS_DEVICE:-cpu}
+if [[ "$DEVICE" == gpu ]]; then DEFAULT_OUT=runs/c1-gpu; else DEFAULT_OUT=runs/c1; fi
+OUT=${2:-$DEFAULT_OUT}/seed-$SEED
 SEG=${SEG:-2000}
 TOTAL=${TOTAL:-49000}
 EVAL_WINDOWS=${EVAL_WINDOWS:-1024}
@@ -36,8 +40,12 @@ mkdir -p "$OUT"
 if ! ./target/release/auralis dataset verify data/c1-es.dataset > /dev/null 2>&1; then
   scripts/fetch_c1_corpus.sh
 fi
-# AVX2 build when the CPU has it (exact kernels, ADR 0002); portable otherwise.
-if grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
+# GPU build when asked; else AVX2 when the CPU has it (exact kernels, ADR 0002);
+# portable otherwise.
+if [[ "$DEVICE" == gpu ]]; then
+  cargo build --release --quiet --features gpu
+  BIN=target/release/auralis
+elif grep -qw avx2 /proc/cpuinfo 2>/dev/null; then
   scripts/build_fast.sh > /dev/null
   BIN=target/x86-64-v3/release/auralis
 else
@@ -48,7 +56,7 @@ fi
 
 DONE=0
 [[ -f "$OUT/progress" ]] && DONE=$(cat "$OUT/progress")
-echo "c1 | seed=$SEED out=$OUT done=$DONE total=$TOTAL seg=$SEG threads=$AURALIS_THREADS bin=$BIN"
+echo "c1 | device=$DEVICE seed=$SEED out=$OUT done=$DONE total=$TOTAL seg=$SEG threads=$AURALIS_THREADS bin=$BIN"
 [[ -f "$OUT/curve.tsv" ]] || printf 'steps\tvalidation_loss\tvalidation_stderr\ttest_loss\ttest_stderr\ttok_per_s\n' > "$OUT/curve.tsv"
 
 while (( DONE < TOTAL )); do

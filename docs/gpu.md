@@ -62,4 +62,25 @@ minibatch que `batch::backward_batch_into`.
 - `auralis-gpu train-bench [batch]` compara un paso de C1 con la CPU y mide
   tokens/s del forward+backward con el batch de entrenamiento (16).
 
-Falta Adam en GPU y `train --device gpu`.
+## Entrenar en GPU: `AURALIS_DEVICE=gpu`
+
+`train` y `train-fresh` calculan el gradiente de cada microbatch en la GPU si
+el binario se compiló con `--features gpu` y se pide con `AURALIS_DEVICE=gpu`
+(`cpu` es el valor por defecto; otro valor es un error). Sin GPU, o con un
+modelo no soportado, `train` falla al arrancar; nunca vuelve a la CPU en
+silencio. La salida lo declara con una línea
+`device | gpu name=... numeric=tolerant`.
+
+- Las mismas ventanas del corpus, en el mismo orden, que la ruta de CPU.
+- Clipping, scheduler, Adam y checkpoints siguen en CPU y no cambian: un
+  checkpoint de GPU tiene el mismo formato y se reanuda igual. Adam sobre
+  4,8M parámetros es una fracción pequeña del paso; no merece la GPU todavía.
+- Curva de pérdida (ADR 0002, punto 3): `tests/gpu_train_curve.rs` entrena 60
+  pasos en CPU y en GPU y exige `|Δ| / pérdida ≤ 1e-3` en cada paso
+  (medido: 2,3e-7).
+- Las ejecuciones de GPU no son iguales bit a bit a las de CPU: no mezcles
+  dispositivos al reanudar si quieres comparar fingerprints.
+
+Para C1: `AURALIS_DEVICE=gpu scripts/train_c1.sh SEED`, que compila con la
+feature y escribe en `runs/c1-gpu/` para no mezclarse con las ejecuciones de
+CPU.
