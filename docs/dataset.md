@@ -95,10 +95,18 @@ español de Project Gutenberg, 77,2 M caracteres (79 MB)**, con el manifest
 Autores con más texto: Pérez Galdós (13,1 MB), Blasco Ibáñez (12,2), Palacio
 Valdés (11,3), Pereda (7,7), Valera (6,4), Pardo Bazán (6,1), Cervantes (4,1).
 
-**Todavía no se puede entrenar con él en un tiempo razonable.** El ajuste de BPE
-actual recorre el texto entero en cada merge y la evaluación del holdout
-recorre el split completo. Con 74 M caracteres de train, cada una tarda horas.
-Los dos son el siguiente trabajo del motor.
+**BPE a esta escala.** `BpeTokenizer::fit` y `encode` (`src/bpe.rs`) llevan los
+tokens en una lista enlazada con cadenas internadas y cuentan los pares de forma
+incremental, así que cada merge cuesta las apariciones que fusiona y no una pasada
+por el texto. Dan exactamente los mismos merges, vocabulario y tokens que la
+definición directa (recontar y reescribir la secuencia en cada merge), que se
+conserva como referencia en los tests, y el checkpoint de entrenamiento con
+`data/quijote-i-x.dataset` es idéntico byte a byte. Con el corpus completo
+(77 M caracteres, 1 024 merges): ajuste 19 s, codificación 15 s, 1,8 GB de pico,
+2,85 caracteres por token y vocabulario de 1 299.
+
+**Todavía falta** acotar la evaluación del holdout, que recorre el split
+completo.
 
 ## Migración desde v1
 
