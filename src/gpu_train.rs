@@ -1,0 +1,898 @@
+//! #68 second slice: the full training step of the reference model (the C1
+//! configuration) on the GPU — forward, mean cross-entropy and backward —
+//! producing the same mean minibatch loss and gradient as
+//! [`crate::batch::backward_batch_into`], within a declared tolerance.
+//!
+//! Supported model: LayerNorm, learned absolute positions, dense multi-head
+//! attention (`n_kv_head == n_head`, no window), no recurrence or memory. Any
+//! other configuration is refused, never approximated.
+//!
+//! Layout: every f32 lives in one storage buffer — parameters (in
+//! [`Gpt::collect_params`] order), gradients in the same order, then the
+//! activations of the step. Token ids and the per-token row lists for the
+//! embedding gradient live in a u32 buffer. The step is a fixed list of
+//! dispatches recorded once; a training step uploads the batch, replays it in
+//! one submission and reads the gradient back.
+//!
+//! Numerics (ADR 0002): every value is computed by one GPU thread that sums in
+//! a fixed order, so a step is deterministic for a given GPU and driver. The
+//! sums are ordered differently from the CPU path (the batch is one matrix,
+//! not sequence by sequence), so this path is *tolerant*: `tests/gpu_train.rs`
+//! compares loss and every gradient against the exact CPU path with
+//! [`GPU_TRAIN_LOSS_REL_TOL`] and [`GPU_TRAIN_GRAD_TOL`].
+
+use crate::gpu_wgpu::{GpuContext, GpuError};
+use crate::model::{Gpt, NormalizationKind};
+use crate::position::PositionKind;
+
+/// Declared relative tolerance of the GPU minibatch loss against the CPU one.
+pub const GPU_TRAIN_LOSS_REL_TOL: f32 = 1e-5;
+
+/// Declared gradient tolerance: per element,
+/// `|gpu - cpu| <= GPU_TRAIN_GRAD_TOL * (|cpu| + max_abs(cpu tensor))`.
+pub const GPU_TRAIN_GRAD_TOL: f32 = 1e-4;
+
+const NONE: u32 = u32::MAX;
+const WG: u32 = 64;
+
+const TRAIN_WGSL: &str = r#"
+struct U { a: vec4<u32>, b: vec4<u32>, c: vec4<u32>, d: vec4<u32> }
+
+@group(0) @binding(0) var<storage, read_write> m: array<f32>;
+@group(0) @binding(1) var<storage, read> ints: array<u32>;
+@group(0) @binding(2) var<uniform> u: U;
+
+const NONE: u32 = 0xffffffffu;
+const T: u32 = 16u;
+var<workgroup> ta: array<array<f32, 16>, 16>;
+var<workgroup> tb: array<array<f32, 16>, 16>;
+
+fn flat(g: vec3<u32>, n: vec3<u32>) -> u32 { return g.x + g.y * n.x * 64u; }
+
+// ---- matmul: out = [add +] (A·B [+ bias]) [+ out]
+// a = (rows, inner, cols, form) b = (a_off, b_off, o_off, bias_off) c = (add_off, accumulate)
+fn mm_a(i: u32, k: u32) -> f32 {
+    if (i >= u.a.x || k >= u.a.y) { return 0.0; }
+    if (u.a.w == 2u) { return m[u.b.x + k * u.a.x + i]; }
+    return m[u.b.x + i * u.a.y + k];
+}
+fn mm_b(k: u32, j: u32) -> f32 {
+    if (k >= u.a.y || j >= u.a.z) { return 0.0; }
+    if (u.a.w == 1u) { return m[u.b.y + j * u.a.y + k]; }
+    return m[u.b.y + k * u.a.z + j];
+}
+@compute @workgroup_size(16, 16)
+fn matmul(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let i = g.y;
+    let j = g.x;
+    var acc = 0.0;
+    let tiles = (u.a.y + T - 1u) / T;
+    for (var t = 0u; t < tiles; t = t + 1u) {
+        ta[l.y][l.x] = mm_a(i, t * T + l.x);
+        tb[l.y][l.x] = mm_b(t * T + l.y, j);
+        workgroupBarrier();
+        for (var kk = 0u; kk < T; kk = kk + 1u) { acc = acc + ta[l.y][kk] * tb[kk][l.x]; }
+        workgroupBarrier();
+    }
+    if (i < u.a.x && j < u.a.z) {
+        let o = u.b.z + i * u.a.z + j;
+        var v = acc;
+        if (u.b.w != NONE) { v = v + m[u.b.w + j]; }
+        if (u.c.x != NONE) { v = m[u.c.x + i * u.a.z + j] + v; }
+        if (u.c.y == 1u) { v = m[o] + v; }
+        m[o] = v;
+    }
+}
+
+// ---- embed: a = (rows, t, d, x_ints) b = (tok_emb, pos_emb, out)
+@compute @workgroup_size(64)
+fn embed(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let d = u.a.z;
+    if (k >= u.a.x * d) { return; }
+    let r = k / d;
+    let j = k % d;
+    let tok = ints[u.a.w + r];
+    m[u.b.z + k] = m[u.b.x + tok * d + j] + m[u.b.y + (r % u.a.y) * d + j];
+}
+
+// ---- layernorm forward, one thread per row: a = (rows, d) b = (x, gamma, beta, y) c = (xhat, inv)
+@compute @workgroup_size(64)
+fn ln_fwd(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let r = flat(g, n);
+    let d = u.a.y;
+    if (r >= u.a.x) { return; }
+    let x = u.b.x + r * d;
+    var s = 0.0;
+    for (var j = 0u; j < d; j = j + 1u) { s = s + m[x + j]; }
+    let mean = s / f32(d);
+    var vs = 0.0;
+    for (var j = 0u; j < d; j = j + 1u) { let z = m[x + j] - mean; vs = vs + z * z; }
+    let inv = 1.0 / sqrt(vs / f32(d) + 1e-5);
+    m[u.c.y + r] = inv;
+    for (var j = 0u; j < d; j = j + 1u) {
+        let h = (m[x + j] - mean) * inv;
+        m[u.c.x + r * d + j] = h;
+        m[u.b.w + r * d + j] = h * m[u.b.y + j] + m[u.b.z + j];
+    }
+}
+
+// ---- layernorm backward to the input: a = (rows, d) b = (dy, xhat, inv, gamma) c = (dx)
+@compute @workgroup_size(64)
+fn ln_bwd_x(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let r = flat(g, n);
+    let d = u.a.y;
+    if (r >= u.a.x) { return; }
+    var sg = 0.0;
+    var sgx = 0.0;
+    for (var j = 0u; j < d; j = j + 1u) {
+        let z = m[u.b.x + r * d + j] * m[u.b.w + j];
+        sg = sg + z;
+        sgx = sgx + z * m[u.b.y + r * d + j];
+    }
+    let scale = m[u.b.z + r] / f32(d);
+    for (var j = 0u; j < d; j = j + 1u) {
+        let z = m[u.b.x + r * d + j] * m[u.b.w + j];
+        m[u.c.x + r * d + j] = scale * (f32(d) * z - sg - m[u.b.y + r * d + j] * sgx);
+    }
+}
+
+// ---- layernorm parameter gradients, one thread per column: a = (rows, d) b = (dy, xhat, dgamma, dbeta)
+@compute @workgroup_size(64)
+fn ln_bwd_params(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let j = flat(g, n);
+    let d = u.a.y;
+    if (j >= d) { return; }
+    var sg = 0.0;
+    var sb = 0.0;
+    for (var r = 0u; r < u.a.x; r = r + 1u) {
+        let dy = m[u.b.x + r * d + j];
+        sg = sg + dy * m[u.b.y + r * d + j];
+        sb = sb + dy;
+    }
+    m[u.b.z + j] = m[u.b.z + j] + sg;
+    m[u.b.w + j] = m[u.b.w + j] + sb;
+}
+
+// ---- column sum into a gradient: a = (rows, cols) b = (x, out)
+@compute @workgroup_size(64)
+fn colsum(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let j = flat(g, n);
+    if (j >= u.a.y) { return; }
+    var s = 0.0;
+    for (var r = 0u; r < u.a.x; r = r + 1u) { s = s + m[u.b.x + r * u.a.y + j]; }
+    m[u.b.y + j] = m[u.b.y + j] + s;
+}
+
+// ---- attention. a = (batch, t, heads, hd) b = (q, k, v, out_or_dout) c = (probs, ds, dq_or_dk, dv) d.x = scale bits
+fn row_off(b: u32, i: u32, h: u32) -> u32 { return (b * u.a.y + i) * (u.a.z * u.a.w) + h * u.a.w; }
+fn p_off(b: u32, h: u32, i: u32) -> u32 { return ((b * u.a.z + h) * u.a.y + i) * u.a.y; }
+
+@compute @workgroup_size(64)
+fn attn_fwd(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let t = u.a.y;
+    let heads = u.a.z;
+    let hd = u.a.w;
+    if (k >= u.a.x * heads * t) { return; }
+    let b = k / (heads * t);
+    let h = (k / t) % heads;
+    let i = k % t;
+    let scale = bitcast<f32>(u.d.x);
+    let qo = row_off(b, i, h);
+    let po = p_off(b, h, i);
+    var mx = -3.4028235e38;
+    for (var j = 0u; j <= i; j = j + 1u) {
+        let ko = row_off(b, j, h);
+        var s = 0.0;
+        for (var z = 0u; z < hd; z = z + 1u) { s = s + m[u.b.x + qo + z] * m[u.b.y + ko + z]; }
+        s = s * scale;
+        m[u.c.x + po + j] = s;
+        mx = max(mx, s);
+    }
+    var sum = 0.0;
+    for (var j = 0u; j <= i; j = j + 1u) {
+        let e = exp(m[u.c.x + po + j] - mx);
+        m[u.c.x + po + j] = e;
+        sum = sum + e;
+    }
+    let inv = 1.0 / max(sum, 1e-20);
+    for (var j = 0u; j < t; j = j + 1u) {
+        if (j <= i) { m[u.c.x + po + j] = m[u.c.x + po + j] * inv; } else { m[u.c.x + po + j] = 0.0; }
+    }
+    for (var z = 0u; z < hd; z = z + 1u) {
+        var acc = 0.0;
+        for (var j = 0u; j <= i; j = j + 1u) { acc = acc + m[u.c.x + po + j] * m[u.b.z + row_off(b, j, h) + z]; }
+        m[u.b.w + qo + z] = acc;
+    }
+}
+
+// dS and dQ, one thread per (batch, head, query row i).
+@compute @workgroup_size(64)
+fn attn_bwd_q(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let t = u.a.y;
+    let heads = u.a.z;
+    let hd = u.a.w;
+    if (k >= u.a.x * heads * t) { return; }
+    let b = k / (heads * t);
+    let h = (k / t) % heads;
+    let i = k % t;
+    let scale = bitcast<f32>(u.d.x);
+    let io = row_off(b, i, h);
+    let po = p_off(b, h, i);
+    var dot = 0.0;
+    for (var j = 0u; j <= i; j = j + 1u) {
+        let jo = row_off(b, j, h);
+        var dp = 0.0;
+        for (var z = 0u; z < hd; z = z + 1u) { dp = dp + m[u.b.w + io + z] * m[u.b.z + jo + z]; }
+        m[u.c.y + po + j] = dp;
+        dot = dot + dp * m[u.c.x + po + j];
+    }
+    for (var j = 0u; j < t; j = j + 1u) {
+        if (j <= i) {
+            m[u.c.y + po + j] = m[u.c.x + po + j] * (m[u.c.y + po + j] - dot) * scale;
+        } else {
+            m[u.c.y + po + j] = 0.0;
+        }
+    }
+    for (var z = 0u; z < hd; z = z + 1u) {
+        var acc = 0.0;
+        for (var j = 0u; j <= i; j = j + 1u) { acc = acc + m[u.c.y + po + j] * m[u.b.y + row_off(b, j, h) + z]; }
+        m[u.c.z + io + z] = acc;
+    }
+}
+
+// dK and dV, one thread per (batch, head, key row j).
+@compute @workgroup_size(64)
+fn attn_bwd_kv(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let t = u.a.y;
+    let heads = u.a.z;
+    let hd = u.a.w;
+    if (k >= u.a.x * heads * t) { return; }
+    let b = k / (heads * t);
+    let h = (k / t) % heads;
+    let j = k % t;
+    let jo = row_off(b, j, h);
+    for (var z = 0u; z < hd; z = z + 1u) {
+        var dk = 0.0;
+        var dv = 0.0;
+        for (var i = j; i < t; i = i + 1u) {
+            let io = row_off(b, i, h);
+            let pi = p_off(b, h, i) + j;
+            dk = dk + m[u.c.y + pi] * m[u.b.x + io + z];
+            dv = dv + m[u.c.x + pi] * m[u.b.w + io + z];
+        }
+        m[u.c.z + jo + z] = dk;
+        m[u.c.w + jo + z] = dv;
+    }
+}
+
+// ---- GELU (tanh form): a = (n) b = (pre -> derivative, act)
+@compute @workgroup_size(64)
+fn gelu(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    if (k >= u.a.x) { return; }
+    let x = m[u.b.x + k];
+    let c = 0.7978846;
+    let uu = c * (x + 0.044715 * x * x * x);
+    let th = tanh(clamp(uu, -15.0, 15.0));
+    m[u.b.y + k] = 0.5 * x * (1.0 + th);
+    let du = c * (1.0 + 3.0 * 0.044715 * x * x);
+    m[u.b.x + k] = 0.5 * (1.0 + th) + 0.5 * x * (1.0 - th * th) * du;
+}
+
+// ---- elementwise: a = (n, op) b = (x, y, out); op 0: out = x + y, op 1: out = x * y
+@compute @workgroup_size(64)
+fn elementwise(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    if (k >= u.a.x) { return; }
+    let x = m[u.b.x + k];
+    let y = m[u.b.y + k];
+    if (u.a.y == 0u) { m[u.b.z + k] = x + y; } else { m[u.b.z + k] = x * y; }
+}
+
+// ---- softmax cross-entropy, one thread per row: a = (rows, vocab, y_ints) b = (logits -> dlogits, loss) d.x = scale bits
+@compute @workgroup_size(64)
+fn xent(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let r = flat(g, n);
+    if (r >= u.a.x) { return; }
+    let v = u.a.y;
+    let o = u.b.x + r * v;
+    var mx = -3.4028235e38;
+    for (var j = 0u; j < v; j = j + 1u) { mx = max(mx, m[o + j]); }
+    var sum = 0.0;
+    for (var j = 0u; j < v; j = j + 1u) { let e = exp(m[o + j] - mx); m[o + j] = e; sum = sum + e; }
+    let inv = 1.0 / max(sum, 1e-20);
+    for (var j = 0u; j < v; j = j + 1u) { m[o + j] = m[o + j] * inv; }
+    let y = ints[u.a.z + r];
+    m[u.b.y + r] = -log(max(m[o + y], 1e-20));
+    m[o + y] = m[o + y] - 1.0;
+    let s = bitcast<f32>(u.d.x);
+    for (var j = 0u; j < v; j = j + 1u) { m[o + j] = m[o + j] * s; }
+}
+
+// ---- token embedding gradient: a = (vocab, d, csr_ints, rows_ints) b = (dx, gtok)
+@compute @workgroup_size(64)
+fn emb_tok(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let d = u.a.y;
+    if (k >= u.a.x * d) { return; }
+    let v = k / d;
+    let j = k % d;
+    var acc = 0.0;
+    for (var e = ints[u.a.z + v]; e < ints[u.a.z + v + 1u]; e = e + 1u) {
+        acc = acc + m[u.b.x + ints[u.a.w + e] * d + j];
+    }
+    m[u.b.y + k] = m[u.b.y + k] + acc;
+}
+
+// ---- position embedding gradient: a = (batch, t, d) b = (dx, gpos)
+@compute @workgroup_size(64)
+fn emb_pos(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let d = u.a.z;
+    let t = u.a.y;
+    if (k >= t * d) { return; }
+    let p = k / d;
+    let j = k % d;
+    var acc = 0.0;
+    for (var b = 0u; b < u.a.x; b = b + 1u) { acc = acc + m[u.b.x + (b * t + p) * d + j]; }
+    m[u.b.y + k] = m[u.b.y + k] + acc;
+}
+"#;
+
+#[derive(Clone, Copy, Debug)]
+enum Kernel {
+    Matmul,
+    Embed,
+    LnFwd,
+    LnBwdX,
+    LnBwdParams,
+    Colsum,
+    AttnFwd,
+    AttnBwdQ,
+    AttnBwdKv,
+    Gelu,
+    Elementwise,
+    Xent,
+    EmbTok,
+    EmbPos,
+}
+
+const KERNELS: [(Kernel, &str); 14] = [
+    (Kernel::Matmul, "matmul"),
+    (Kernel::Embed, "embed"),
+    (Kernel::LnFwd, "ln_fwd"),
+    (Kernel::LnBwdX, "ln_bwd_x"),
+    (Kernel::LnBwdParams, "ln_bwd_params"),
+    (Kernel::Colsum, "colsum"),
+    (Kernel::AttnFwd, "attn_fwd"),
+    (Kernel::AttnBwdQ, "attn_bwd_q"),
+    (Kernel::AttnBwdKv, "attn_bwd_kv"),
+    (Kernel::Gelu, "gelu"),
+    (Kernel::Elementwise, "elementwise"),
+    (Kernel::Xent, "xent"),
+    (Kernel::EmbTok, "emb_tok"),
+    (Kernel::EmbPos, "emb_pos"),
+];
+
+struct Op {
+    kernel: Kernel,
+    uniform: [u32; 16],
+    /// Workgroups in x and y.
+    groups: (u32, u32),
+}
+
+/// Offsets of one block's parameters (and, shifted by the parameter count,
+/// of its gradients) in the shared buffer.
+#[derive(Clone, Copy)]
+struct BlockOffsets {
+    ln1_g: u32,
+    ln1_b: u32,
+    wq: u32,
+    wk: u32,
+    wv: u32,
+    wo: u32,
+    ln2_g: u32,
+    ln2_b: u32,
+    w1: u32,
+    b1: u32,
+    w2: u32,
+    b2: u32,
+}
+
+struct LayerActs {
+    x_in: u32,
+    xhat1: u32,
+    inv1: u32,
+    h1: u32,
+    q: u32,
+    k: u32,
+    v: u32,
+    probs: u32,
+    att: u32,
+    r1: u32,
+    xhat2: u32,
+    inv2: u32,
+    h2: u32,
+    ff_pre: u32,
+    ff_act: u32,
+}
+
+/// Bump allocator over f32 slots of the shared buffer.
+struct Arena(u64);
+
+impl Arena {
+    fn take(&mut self, n: usize) -> Result<u32, GpuError> {
+        let at = self.0;
+        self.0 += n as u64;
+        u32::try_from(at).map_err(|_| GpuError::Shape)
+    }
+}
+
+/// Training step of the reference model on the GPU.
+pub struct GpuTrainer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    mem: wgpu::Buffer,
+    ints: wgpu::Buffer,
+    readback: wgpu::Buffer,
+    bind_groups: Vec<wgpu::BindGroup>,
+    pipelines: Vec<wgpu::ComputePipeline>,
+    ops: Vec<Op>,
+    params: usize,
+    vocab: usize,
+    batch: usize,
+    t: usize,
+    loss_off: u32,
+}
+
+fn uni(a: [u32; 4], b: [u32; 4], c: [u32; 4], d: [u32; 4]) -> [u32; 16] {
+    let mut out = [0u32; 16];
+    out[..4].copy_from_slice(&a);
+    out[4..8].copy_from_slice(&b);
+    out[8..12].copy_from_slice(&c);
+    out[12..].copy_from_slice(&d);
+    out
+}
+
+fn groups_1d(n: usize) -> (u32, u32) {
+    let wgs = (n as u32).div_ceil(WG).max(1);
+    // `flat()` in the shader maps (x, y) back to one index with x * 64 lanes.
+    if wgs <= 65_535 {
+        (wgs, 1)
+    } else {
+        (65_535, wgs.div_ceil(65_535))
+    }
+}
+
+impl GpuTrainer {
+    /// Checks that `gpt` is the supported configuration, lays out the buffer
+    /// for `batch` sequences of `t` tokens and uploads the parameters.
+    pub fn new(ctx: &GpuContext, gpt: &Gpt, batch: usize, t: usize) -> Result<Self, GpuError> {
+        let cfg = gpt.cfg;
+        let unsupported = |what: &str| GpuError::Device(format!("modelo no soportado en GPU: {what}"));
+        if gpt.normalization() != NormalizationKind::LayerNorm {
+            return Err(unsupported("solo LayerNorm"));
+        }
+        if gpt.position_kind() != PositionKind::LearnedAbsolute {
+            return Err(unsupported("solo posiciones aprendidas absolutas"));
+        }
+        if gpt.n_kv_head() != cfg.n_head || gpt.attention_window() != 0 {
+            return Err(unsupported("solo atención densa multi-cabeza"));
+        }
+        if batch == 0 || t == 0 || t > cfg.block {
+            return Err(GpuError::Shape);
+        }
+        let (d, ff, vocab, heads) = (cfg.n_embd, cfg.n_ff, cfg.vocab, cfg.n_head);
+        let hd = d / heads;
+        let rows = batch * t;
+
+        // Parameters, in collect_params order.
+        let mut a = Arena(0);
+        let tok_emb = a.take(vocab * d)?;
+        let pos_emb = a.take(cfg.block * d)?;
+        let mut blocks = Vec::with_capacity(cfg.n_layer);
+        for _ in 0..cfg.n_layer {
+            blocks.push(BlockOffsets {
+                ln1_g: a.take(d)?,
+                ln1_b: a.take(d)?,
+                wq: a.take(d * d)?,
+                wk: a.take(d * d)?,
+                wv: a.take(d * d)?,
+                wo: a.take(d * d)?,
+                ln2_g: a.take(d)?,
+                ln2_b: a.take(d)?,
+                w1: a.take(d * ff)?,
+                b1: a.take(ff)?,
+                w2: a.take(ff * d)?,
+                b2: a.take(d)?,
+            });
+        }
+        let ln_f_g = a.take(d)?;
+        let ln_f_b = a.take(d)?;
+        let w_out = a.take(d * vocab)?;
+        let b_out = a.take(vocab)?;
+        let params = a.0 as usize;
+        let host_params = gpt.collect_params();
+        if host_params.len() != params {
+            return Err(unsupported("la disposición de parámetros no coincide"));
+        }
+        let gp = params as u32; // gradient of slot s is at s + gp
+        a.take(params)?;
+
+        // Activations.
+        let x0 = a.take(rows * d)?;
+        let mut layers = Vec::with_capacity(cfg.n_layer);
+        let mut x_in = x0;
+        for _ in 0..cfg.n_layer {
+            let l = LayerActs {
+                x_in,
+                xhat1: a.take(rows * d)?,
+                inv1: a.take(rows)?,
+                h1: a.take(rows * d)?,
+                q: a.take(rows * d)?,
+                k: a.take(rows * d)?,
+                v: a.take(rows * d)?,
+                probs: a.take(batch * heads * t * t)?,
+                att: a.take(rows * d)?,
+                r1: a.take(rows * d)?,
+                xhat2: a.take(rows * d)?,
+                inv2: a.take(rows)?,
+                h2: a.take(rows * d)?,
+                ff_pre: a.take(rows * ff)?,
+                ff_act: a.take(rows * ff)?,
+            };
+            x_in = a.take(rows * d)?; // this layer's output, next layer's input
+            layers.push(l);
+        }
+        let x_last = x_in;
+        let xhat_f = a.take(rows * d)?;
+        let inv_f = a.take(rows)?;
+        let h_f = a.take(rows * d)?;
+        let logits = a.take(rows * vocab)?;
+        let loss_off = a.take(rows)?;
+        let dx = a.take(rows * d)?;
+        let res = a.take(rows * d)?;
+        let tmp = a.take(rows * d)?;
+        let dff = a.take(rows * ff)?;
+        let dq = a.take(rows * d)?;
+        let dk = a.take(rows * d)?;
+        let dv = a.take(rows * d)?;
+        let ds = a.take(batch * heads * t * t)?;
+        let total_bytes = a.0 * 4;
+
+        let limits = ctx.device().limits();
+        if total_bytes > limits.max_storage_buffer_binding_size as u64
+            || total_bytes > limits.max_buffer_size
+        {
+            return Err(GpuError::Device(format!(
+                "el paso necesita {} MiB en un buffer y la GPU admite {} MiB",
+                total_bytes >> 20,
+                (limits.max_storage_buffer_binding_size as u64).min(limits.max_buffer_size) >> 20
+            )));
+        }
+
+        // Ints: x[rows], y[rows], csr[vocab + 1], rows list[rows].
+        let x_i = 0u32;
+        let y_i = rows as u32;
+        let csr_i = 2 * rows as u32;
+        let list_i = csr_i + vocab as u32 + 1;
+        let ints_len = list_i as usize + rows;
+
+        let (r, d32, ff32, v32) = (rows as u32, d as u32, ff as u32, vocab as u32);
+        let scale_att = (1.0 / (hd as f32).sqrt()).to_bits();
+        let mut ops: Vec<Op> = Vec::new();
+        let mm = |ops: &mut Vec<Op>,
+                  rows: u32,
+                  inner: u32,
+                  cols: u32,
+                  form: u32,
+                  (a_off, b_off, o_off): (u32, u32, u32),
+                  bias: u32,
+                  add: u32,
+                  acc: bool| {
+            ops.push(Op {
+                kernel: Kernel::Matmul,
+                uniform: uni(
+                    [rows, inner, cols, form],
+                    [a_off, b_off, o_off, bias],
+                    [add, acc as u32, 0, 0],
+                    [0; 4],
+                ),
+                groups: (cols.div_ceil(16), rows.div_ceil(16)),
+            });
+        };
+        let one = |ops: &mut Vec<Op>, kernel: Kernel, n: usize, u: [u32; 16]| {
+            ops.push(Op { kernel, uniform: u, groups: groups_1d(n) });
+        };
+        let (ab, abt, atb) = (0u32, 1u32, 2u32);
+
+        // ---------------- forward ----------------
+        one(&mut ops, Kernel::Embed, rows * d, uni([r, t as u32, d32, x_i], [tok_emb, pos_emb, x0, 0], [0; 4], [0; 4]));
+        for (li, (l, b)) in layers.iter().zip(&blocks).enumerate() {
+            let out = if li + 1 < cfg.n_layer { layers[li + 1].x_in } else { x_last };
+            one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [l.x_in, b.ln1_g, b.ln1_b, l.h1], [l.xhat1, l.inv1, 0, 0], [0; 4]));
+            mm(&mut ops, r, d32, d32, ab, (l.h1, b.wq, l.q), NONE, NONE, false);
+            mm(&mut ops, r, d32, d32, ab, (l.h1, b.wk, l.k), NONE, NONE, false);
+            mm(&mut ops, r, d32, d32, ab, (l.h1, b.wv, l.v), NONE, NONE, false);
+            one(&mut ops, Kernel::AttnFwd, batch * heads * t, uni([batch as u32, t as u32, heads as u32, hd as u32], [l.q, l.k, l.v, l.att], [l.probs, 0, 0, 0], [scale_att, 0, 0, 0]));
+            mm(&mut ops, r, d32, d32, ab, (l.att, b.wo, l.r1), NONE, l.x_in, false);
+            one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [l.r1, b.ln2_g, b.ln2_b, l.h2], [l.xhat2, l.inv2, 0, 0], [0; 4]));
+            mm(&mut ops, r, d32, ff32, ab, (l.h2, b.w1, l.ff_pre), b.b1, NONE, false);
+            one(&mut ops, Kernel::Gelu, rows * ff, uni([r * ff32, 0, 0, 0], [l.ff_pre, l.ff_act, 0, 0], [0; 4], [0; 4]));
+            mm(&mut ops, r, ff32, d32, ab, (l.ff_act, b.w2, out), b.b2, l.r1, false);
+        }
+        one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [x_last, ln_f_g, ln_f_b, h_f], [xhat_f, inv_f, 0, 0], [0; 4]));
+        mm(&mut ops, r, d32, v32, ab, (h_f, w_out, logits), b_out, NONE, false);
+        let inv_rows = (1.0 / rows as f32).to_bits();
+        one(&mut ops, Kernel::Xent, rows, uni([r, v32, y_i, 0], [logits, loss_off, 0, 0], [0; 4], [inv_rows, 0, 0, 0]));
+
+        // ---------------- backward ----------------
+        let dlogits = logits;
+        mm(&mut ops, d32, r, v32, atb, (h_f, dlogits, w_out + gp), NONE, NONE, true);
+        one(&mut ops, Kernel::Colsum, vocab, uni([r, v32, 0, 0], [dlogits, b_out + gp, 0, 0], [0; 4], [0; 4]));
+        mm(&mut ops, r, v32, d32, abt, (dlogits, w_out, tmp), NONE, NONE, false);
+        one(&mut ops, Kernel::LnBwdX, rows, uni([r, d32, 0, 0], [tmp, xhat_f, inv_f, ln_f_g], [dx, 0, 0, 0], [0; 4]));
+        one(&mut ops, Kernel::LnBwdParams, d, uni([r, d32, 0, 0], [tmp, xhat_f, ln_f_g + gp, ln_f_b + gp], [0; 4], [0; 4]));
+
+        for li in (0..cfg.n_layer).rev() {
+            let l = &layers[li];
+            let b = &blocks[li];
+            // FF: dx is the gradient of the layer output.
+            mm(&mut ops, ff32, r, d32, atb, (l.ff_act, dx, b.w2 + gp), NONE, NONE, true);
+            one(&mut ops, Kernel::Colsum, d, uni([r, d32, 0, 0], [dx, b.b2 + gp, 0, 0], [0; 4], [0; 4]));
+            mm(&mut ops, r, d32, ff32, abt, (dx, b.w2, dff), NONE, NONE, false);
+            one(&mut ops, Kernel::Elementwise, rows * ff, uni([r * ff32, 1, 0, 0], [dff, l.ff_pre, dff, 0], [0; 4], [0; 4]));
+            mm(&mut ops, d32, r, ff32, atb, (l.h2, dff, b.w1 + gp), NONE, NONE, true);
+            one(&mut ops, Kernel::Colsum, ff, uni([r, ff32, 0, 0], [dff, b.b1 + gp, 0, 0], [0; 4], [0; 4]));
+            mm(&mut ops, r, ff32, d32, abt, (dff, b.w1, tmp), NONE, NONE, false);
+            // LN2, then res = dx + dLN2 (gradient of r1).
+            one(&mut ops, Kernel::LnBwdX, rows, uni([r, d32, 0, 0], [tmp, l.xhat2, l.inv2, b.ln2_g], [res, 0, 0, 0], [0; 4]));
+            one(&mut ops, Kernel::LnBwdParams, d, uni([r, d32, 0, 0], [tmp, l.xhat2, b.ln2_g + gp, b.ln2_b + gp], [0; 4], [0; 4]));
+            one(&mut ops, Kernel::Elementwise, rows * d, uni([r * d32, 0, 0, 0], [dx, res, res, 0], [0; 4], [0; 4]));
+            // Output projection of attention.
+            mm(&mut ops, d32, r, d32, atb, (l.att, res, b.wo + gp), NONE, NONE, true);
+            mm(&mut ops, r, d32, d32, abt, (res, b.wo, tmp), NONE, NONE, false);
+            // Attention.
+            let au = [batch as u32, t as u32, heads as u32, hd as u32];
+            one(&mut ops, Kernel::AttnBwdQ, batch * heads * t, uni(au, [l.q, l.k, l.v, tmp], [l.probs, ds, dq, 0], [scale_att, 0, 0, 0]));
+            one(&mut ops, Kernel::AttnBwdKv, batch * heads * t, uni(au, [l.q, l.k, l.v, tmp], [l.probs, ds, dk, dv], [scale_att, 0, 0, 0]));
+            mm(&mut ops, d32, r, d32, atb, (l.h1, dq, b.wq + gp), NONE, NONE, true);
+            mm(&mut ops, d32, r, d32, atb, (l.h1, dk, b.wk + gp), NONE, NONE, true);
+            mm(&mut ops, d32, r, d32, atb, (l.h1, dv, b.wv + gp), NONE, NONE, true);
+            mm(&mut ops, r, d32, d32, abt, (dq, b.wq, tmp), NONE, NONE, false);
+            mm(&mut ops, r, d32, d32, abt, (dk, b.wk, tmp), NONE, NONE, true);
+            mm(&mut ops, r, d32, d32, abt, (dv, b.wv, tmp), NONE, NONE, true);
+            // LN1, then dx = res + dLN1 (gradient of the layer input).
+            one(&mut ops, Kernel::LnBwdX, rows, uni([r, d32, 0, 0], [tmp, l.xhat1, l.inv1, b.ln1_g], [dx, 0, 0, 0], [0; 4]));
+            one(&mut ops, Kernel::LnBwdParams, d, uni([r, d32, 0, 0], [tmp, l.xhat1, b.ln1_g + gp, b.ln1_b + gp], [0; 4], [0; 4]));
+            one(&mut ops, Kernel::Elementwise, rows * d, uni([r * d32, 0, 0, 0], [res, dx, dx, 0], [0; 4], [0; 4]));
+        }
+        one(&mut ops, Kernel::EmbTok, vocab * d, uni([v32, d32, csr_i, list_i], [dx, tok_emb + gp, 0, 0], [0; 4], [0; 4]));
+        one(&mut ops, Kernel::EmbPos, t * d, uni([batch as u32, t as u32, d32, 0], [dx, pos_emb + gp, 0, 0], [0; 4], [0; 4]));
+
+        // ---------------- device objects ----------------
+        let device = ctx.device().clone();
+        let queue = ctx.queue().clone();
+        let mem = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("auralis-train"),
+            size: total_bytes,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+            mapped_at_creation: false,
+        });
+        queue.write_buffer(&mem, 0, bytemuck::cast_slice(&host_params));
+        let ints = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("auralis-ints"),
+            size: (ints_len * 4) as u64,
+            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("auralis-readback"),
+            size: ((params + rows) * 4) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+            label: Some("train"),
+            source: wgpu::ShaderSource::Wgsl(TRAIN_WGSL.into()),
+        });
+        let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
+            binding,
+            visibility: wgpu::ShaderStages::COMPUTE,
+            ty: wgpu::BindingType::Buffer { ty, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        };
+        let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("train"),
+            entries: &[
+                entry(0, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(2, wgpu::BufferBindingType::Uniform),
+            ],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("train"),
+            bind_group_layouts: &[Some(&layout)],
+            ..Default::default()
+        });
+        let pipelines = KERNELS
+            .iter()
+            .map(|(_, name)| {
+                device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some(name),
+                    layout: Some(&pipeline_layout),
+                    module: &module,
+                    entry_point: Some(name),
+                    compilation_options: Default::default(),
+                    cache: None,
+                })
+            })
+            .collect();
+        let bind_groups = ops
+            .iter()
+            .map(|op| {
+                let ub = device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("op"),
+                    size: 64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                });
+                queue.write_buffer(&ub, 0, bytemuck::cast_slice(&op.uniform));
+                device.create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("op"),
+                    layout: &layout,
+                    entries: &[
+                        wgpu::BindGroupEntry { binding: 0, resource: mem.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 1, resource: ints.as_entire_binding() },
+                        wgpu::BindGroupEntry { binding: 2, resource: ub.as_entire_binding() },
+                    ],
+                })
+            })
+            .collect();
+
+        Ok(Self {
+            device,
+            queue,
+            mem,
+            ints,
+            readback,
+            bind_groups,
+            pipelines,
+            ops,
+            params,
+            vocab,
+            batch,
+            t,
+            loss_off,
+        })
+    }
+
+    /// Number of dispatches in one step.
+    pub fn dispatches(&self) -> usize {
+        self.ops.len()
+    }
+
+    /// Replaces the parameters on the GPU (in [`Gpt::collect_params`] order).
+    pub fn upload_params(&self, params: &[f32]) -> Result<(), GpuError> {
+        if params.len() != self.params {
+            return Err(GpuError::Shape);
+        }
+        self.queue.write_buffer(&self.mem, 0, bytemuck::cast_slice(params));
+        Ok(())
+    }
+
+    fn upload_batch(&self, inputs: &[Vec<usize>], targets: &[Vec<usize>]) -> Result<(), GpuError> {
+        if inputs.len() != self.batch
+            || targets.len() != self.batch
+            || inputs.iter().chain(targets).any(|s| s.len() != self.t)
+            || inputs.iter().chain(targets).flatten().any(|&tok| tok >= self.vocab)
+        {
+            return Err(GpuError::Shape);
+        }
+        let rows = self.batch * self.t;
+        let mut ints: Vec<u32> = Vec::with_capacity(3 * rows + self.vocab + 1);
+        ints.extend(inputs.iter().flatten().map(|&x| x as u32));
+        ints.extend(targets.iter().flatten().map(|&y| y as u32));
+        // Rows of each input token, ascending, as CSR: a fixed summation
+        // order for the token-embedding gradient.
+        let mut counts = vec![0u32; self.vocab + 1];
+        for &x in &ints[..rows] {
+            counts[x as usize + 1] += 1;
+        }
+        for v in 0..self.vocab {
+            counts[v + 1] += counts[v];
+        }
+        let mut fill = counts.clone();
+        let mut list = vec![0u32; rows];
+        for (row, &x) in ints[..rows].iter().enumerate() {
+            list[fill[x as usize] as usize] = row as u32;
+            fill[x as usize] += 1;
+        }
+        ints.extend(&counts);
+        ints.extend(&list);
+        self.queue.write_buffer(&self.ints, 0, bytemuck::cast_slice(&ints));
+        Ok(())
+    }
+
+    fn encode_step(&self, enc: &mut wgpu::CommandEncoder) {
+        // Gradients are accumulated with +=, so they start at zero.
+        enc.clear_buffer(&self.mem, (self.params * 4) as u64, Some((self.params * 4) as u64));
+        let mut pass = enc.begin_compute_pass(&Default::default());
+        for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
+            pass.set_pipeline(&self.pipelines[op.kernel as usize]);
+            pass.set_bind_group(0, bg, &[]);
+            pass.dispatch_workgroups(op.groups.0, op.groups.1, 1);
+        }
+    }
+
+    /// Mean minibatch loss and mean parameter gradient, as
+    /// [`crate::batch::backward_batch_into`] defines them, computed on the GPU.
+    pub fn loss_and_grads(
+        &self,
+        inputs: &[Vec<usize>],
+        targets: &[Vec<usize>],
+    ) -> Result<(f32, Vec<f32>), GpuError> {
+        self.upload_batch(inputs, targets)?;
+        let rows = self.batch * self.t;
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.encode_step(&mut enc);
+        enc.copy_buffer_to_buffer(&self.mem, (self.params * 4) as u64, &self.readback, 0, (self.params * 4) as u64);
+        enc.copy_buffer_to_buffer(
+            &self.mem,
+            self.loss_off as u64 * 4,
+            &self.readback,
+            (self.params * 4) as u64,
+            (rows * 4) as u64,
+        );
+        self.queue.submit([enc.finish()]);
+        let data = read_back(&self.device, &self.readback)?;
+        let grads = data[..self.params].to_vec();
+        // Per-sequence means, then the batch mean: the CPU definition.
+        let mut loss = 0.0f32;
+        for s in 0..self.batch {
+            let seq: f32 = data[self.params + s * self.t..self.params + (s + 1) * self.t].iter().sum();
+            loss += seq / self.t as f32;
+        }
+        Ok((loss / self.batch as f32, grads))
+    }
+
+    /// Runs `steps` training steps' worth of forward+backward without reading
+    /// anything back, then waits: the GPU-side cost of the step, for benches.
+    pub fn time_steps(&self, inputs: &[Vec<usize>], targets: &[Vec<usize>], steps: u32) -> Result<f64, GpuError> {
+        self.upload_batch(inputs, targets)?;
+        let start = std::time::Instant::now();
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        for _ in 0..steps {
+            self.encode_step(&mut enc);
+        }
+        self.queue.submit([enc.finish()]);
+        self.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .map_err(|e| GpuError::Readback(e.to_string()))?;
+        Ok(start.elapsed().as_secs_f64())
+    }
+}
+
+fn read_back(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<f32>, GpuError> {
+    let slice = buf.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .map_err(|e| GpuError::Readback(e.to_string()))?;
+    rx.recv()
+        .map_err(|e| GpuError::Readback(e.to_string()))?
+        .map_err(|e| GpuError::Readback(e.to_string()))?;
+    let out = {
+        let view = slice.get_mapped_range().map_err(|e| GpuError::Readback(e.to_string()))?;
+        bytemuck::cast_slice::<u8, f32>(&view).to_vec()
+    };
+    buf.unmap();
+    Ok(out)
+}

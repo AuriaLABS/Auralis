@@ -14,6 +14,8 @@ pub mod dataset;
 pub mod device;
 pub mod gpu;
 #[cfg(feature = "gpu")]
+pub mod gpu_train;
+#[cfg(feature = "gpu")]
 pub mod gpu_wgpu;
 pub mod bench;
 pub mod bench_format;

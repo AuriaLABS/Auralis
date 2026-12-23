@@ -2,10 +2,10 @@ name: gpu
 
 on:
   pull_request:
-    paths: ["src/gpu_wgpu.rs", "src/bin/auralis_gpu.rs", "tests/gpu_*.rs", "Cargo.toml", ".github/workflows/gpu.yml"]
+    paths: ["src/gpu_wgpu.rs", "src/gpu_train.rs", "src/bin/auralis_gpu.rs", "tests/gpu_*.rs", "Cargo.toml", ".github/workflows/gpu.yml"]
   push:
     branches: [main]
-    paths: ["src/gpu_wgpu.rs", "src/bin/auralis_gpu.rs", "tests/gpu_*.rs", "Cargo.toml", ".github/workflows/gpu.yml"]
+    paths: ["src/gpu_wgpu.rs", "src/gpu_train.rs", "src/bin/auralis_gpu.rs", "tests/gpu_*.rs", "Cargo.toml", ".github/workflows/gpu.yml"]
 
 jobs:
   lavapipe:
@@ -17,4 +17,4 @@ jobs:
       - name: Tests GPU contra la referencia CPU
         env:
           AURALIS_GPU_REQUIRED: "1"
-        run: cargo test --release --features gpu --test gpu_matmul
+        run: cargo test --release --features gpu --test gpu_matmul --test gpu_train

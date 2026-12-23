@@ -1,0 +1,107 @@
+//! GPU training step against the exact CPU minibatch gradient, within the
+//! declared tolerances (ADR 0002). Runs only with `--features gpu`; without
+//! an adapter it is skipped unless `AURALIS_GPU_REQUIRED=1`.
+#![cfg(feature = "gpu")]
+
+use auralis::batch::{backward_batch_into, SequenceBatch};
+use auralis::gpu_train::{GpuTrainer, GPU_TRAIN_GRAD_TOL, GPU_TRAIN_LOSS_REL_TOL};
+use auralis::gpu_wgpu::GpuContext;
+use auralis::model::{Config, Gpt, NormalizationKind};
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
+
+fn context() -> Option<GpuContext> {
+    std::env::set_var("AURALIS_GPU_ALLOW_SOFTWARE", "1");
+    match GpuContext::new() {
+        Ok(c) => Some(c),
+        Err(e) => {
+            if std::env::var("AURALIS_GPU_REQUIRED").as_deref() == Ok("1") {
+                panic!("AURALIS_GPU_REQUIRED=1 y no hay GPU: {e}");
+            }
+            eprintln!("skip: {e}");
+            None
+        }
+    }
+}
+
+fn batch(cfg: Config, n: usize, t: usize, seed: u64) -> SequenceBatch {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let mut inputs = Vec::new();
+    let mut targets = Vec::new();
+    for _ in 0..n {
+        // Repeated tokens exercise the summed token-embedding gradient.
+        let seq: Vec<usize> = (0..=t).map(|_| rng.gen_range(0..cfg.vocab.min(7))).collect();
+        inputs.push(seq[..t].to_vec());
+        targets.push(seq[1..].to_vec());
+    }
+    SequenceBatch { inputs, targets }
+}
+
+fn compare(cfg: Config, n: usize, t: usize) {
+    let Some(ctx) = context() else { return };
+    let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
+    let b = batch(cfg, n, t, 7);
+    let mut cpu_grads = vec![0.0f32; gpt.collect_params().len()];
+    let cpu_loss = backward_batch_into(&gpt, &b, &mut cpu_grads).unwrap();
+
+    let trainer = GpuTrainer::new(&ctx, &gpt, n, t).unwrap();
+    let (gpu_loss, gpu_grads) = trainer.loss_and_grads(&b.inputs, &b.targets).unwrap();
+
+    let rel = ((gpu_loss - cpu_loss) / cpu_loss).abs();
+    assert!(rel <= GPU_TRAIN_LOSS_REL_TOL, "pérdida cpu={cpu_loss} gpu={gpu_loss} rel={rel}");
+
+    let max_abs = cpu_grads.iter().fold(0.0f32, |m, g| m.max(g.abs()));
+    assert!(max_abs > 0.0);
+    let mut worst = 0.0f32;
+    for (i, (&g, &c)) in gpu_grads.iter().zip(&cpu_grads).enumerate() {
+        assert!(g.is_finite(), "gradiente {i} no finito");
+        let bound = GPU_TRAIN_GRAD_TOL * (c.abs() + max_abs);
+        let d = (g - c).abs();
+        assert!(d <= bound, "gradiente {i}: cpu={c} gpu={g} |Δ|={d} > {bound}");
+        worst = worst.max(d / bound);
+    }
+    eprintln!(
+        "{cfg:?} batch={n} t={t}: pérdida cpu={cpu_loss} gpu={gpu_loss}, peor gradiente = {worst:.3} del límite, {} dispatches",
+        trainer.dispatches()
+    );
+
+    // Deterministic: the same batch twice gives the same bits.
+    let (again_loss, again) = trainer.loss_and_grads(&b.inputs, &b.targets).unwrap();
+    assert_eq!(again_loss.to_bits(), gpu_loss.to_bits());
+    assert!(again.iter().zip(&gpu_grads).all(|(a, b)| a.to_bits() == b.to_bits()));
+}
+
+#[test]
+fn gpu_step_matches_cpu_tiny() {
+    compare(Config::tiny(23), 3, 9);
+}
+
+#[test]
+fn gpu_step_matches_cpu_full_context_odd_shapes() {
+    // Widths that do not divide the 16-wide tile, several heads and layers.
+    let cfg = Config { vocab: 37, n_embd: 40, n_head: 5, n_layer: 3, block: 24, n_ff: 72 };
+    compare(cfg, 4, 24);
+}
+
+#[test]
+fn gpu_step_refuses_unsupported_models() {
+    let Some(ctx) = context() else { return };
+    let cfg = Config::tiny(11);
+    let rms = Gpt::new_with_normalization(cfg, NormalizationKind::RmsNorm, &mut StdRng::seed_from_u64(1));
+    assert!(GpuTrainer::new(&ctx, &rms, 2, 8).is_err());
+    let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(1));
+    assert!(GpuTrainer::new(&ctx, &gpt, 2, cfg.block + 1).is_err());
+    let trainer = GpuTrainer::new(&ctx, &gpt, 2, 8).unwrap();
+    let short = vec![vec![0usize; 7]; 2];
+    assert!(trainer.loss_and_grads(&short, &short).is_err());
+}
+
+/// The C1 reference shape (6×256, 8 heads, context 128, ff 1024, vocab of
+/// `c1-es`). Slow on a software adapter, so not in the default run:
+/// `cargo test --release --features gpu --test gpu_train -- --ignored`.
+#[test]
+#[ignore]
+fn gpu_step_matches_cpu_c1_reference_shape() {
+    let cfg = Config { vocab: 1293, n_embd: 256, n_head: 8, n_layer: 6, block: 128, n_ff: 1024 };
+    compare(cfg, 2, 128);
+}
