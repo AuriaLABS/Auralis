@@ -105,10 +105,10 @@ silencio.
 - **Corpus C1:** hecho. `c1-es`: 173 libros, 77 M caracteres, dominio público
   también en España y la UE, desde commits fijados
   (`scripts/fetch_c1_corpus.sh`, [dataset.md](docs/dataset.md)).
-- **Pendiente para entrenar C1 con él:** ajuste y codificación BPE
-  incrementales (hoy recorren el texto entero en cada merge) y evaluación
-  del holdout acotada (hoy recorre el split completo); exactos respecto a los
-  actuales.
+- BPE incremental, exacto respecto a la definición directa: el corpus
+  completo se ajusta en 19 s y se codifica en 15 s.
+- **Pendiente para entrenar C1 con él:** evaluación del holdout acotada (hoy
+  recorre el split completo).
 - #124: lectura sharded con reanudación exacta, cuando el corpus deje de
   caber cómodo en memoria.
 - #138: cache de tokenización.
