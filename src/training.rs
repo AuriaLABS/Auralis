@@ -99,6 +99,26 @@ pub struct TrainWorkspace {
     /// de siempre; con más, cada worker tiene su buffer y su workspace.
     parallel_grads: Vec<Vec<f32>>,
     parallel_backward: Vec<BackwardWorkspace>,
+    /// Backward en GPU (#68), si se pidió con [`TrainWorkspace::use_gpu`].
+    #[cfg(feature = "gpu")]
+    gpu: Option<GpuBackward>,
+}
+
+/// GPU backward attached to a [`TrainWorkspace`]: same windows, same mean
+/// minibatch gradient, computed by [`crate::gpu_train::GpuTrainer`] within its
+/// declared tolerance. Clipping, the scheduler, the optimizer and checkpoints
+/// stay on the CPU and are unchanged.
+#[cfg(feature = "gpu")]
+pub struct GpuBackward {
+    ctx: crate::gpu_wgpu::GpuContext,
+    trainer: Option<(usize, crate::gpu_train::GpuTrainer)>,
+}
+
+#[cfg(feature = "gpu")]
+impl std::fmt::Debug for GpuBackward {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "GpuBackward({:?})", self.ctx.info().name)
+    }
 }
 
 impl TrainWorkspace {
@@ -122,7 +142,84 @@ impl TrainWorkspace {
             backward: BackwardWorkspace::new(gpt),
             parallel_grads: (0..extra).map(|_| vec![0.0; param_count]).collect(),
             parallel_backward: (0..extra).map(|_| BackwardWorkspace::new(gpt)).collect(),
+            #[cfg(feature = "gpu")]
+            gpu: None,
         }
+    }
+
+    /// Computes every microbatch gradient on the GPU from now on (#68).
+    /// Returns the adapter's description. Fails, without changing anything,
+    /// if there is no GPU or the model is not the supported configuration.
+    #[cfg(feature = "gpu")]
+    pub fn use_gpu(&mut self, gpt: &Gpt) -> Result<crate::gpu_wgpu::GpuInfo, String> {
+        let ctx = crate::gpu_wgpu::GpuContext::new().map_err(|e| e.to_string())?;
+        // Builds once to refuse an unsupported model now, not at the first step.
+        crate::gpu_train::GpuTrainer::new(&ctx, gpt, 1, gpt.cfg.block).map_err(|e| e.to_string())?;
+        let info = ctx.info().clone();
+        self.gpu = Some(GpuBackward { ctx, trainer: None });
+        Ok(info)
+    }
+
+    /// `true` once [`TrainWorkspace::use_gpu`] succeeded.
+    pub fn on_gpu(&self) -> bool {
+        #[cfg(feature = "gpu")]
+        {
+            self.gpu.is_some()
+        }
+        #[cfg(not(feature = "gpu"))]
+        {
+            false
+        }
+    }
+
+    #[cfg(feature = "gpu")]
+    fn backward_micro_gpu(
+        &mut self,
+        gpt: &Gpt,
+        train_tokens: &[usize],
+        cfg: TrainConfig,
+        global_step: u64,
+        stream_offset: u64,
+    ) -> Result<f32, &'static str> {
+        let block = gpt.cfg.block;
+        let batch = cfg.batch_size;
+        if batch == 0 {
+            return Err("block and batch_size must be positive");
+        }
+        if train_tokens.len() <= block {
+            return Err("not enough tokens for one next-token sequence");
+        }
+        let gpu = self.gpu.as_mut().ok_or("gpu backward not attached")?;
+        if gpu.trainer.as_ref().map(|(b, _)| *b) != Some(batch) {
+            let trainer = crate::gpu_train::GpuTrainer::new(&gpu.ctx, gpt, batch, block).map_err(|e| {
+                eprintln!("gpu | {e}");
+                "gpu backward setup failed"
+            })?;
+            gpu.trainer = Some((batch, trainer));
+        }
+        let (_, trainer) = gpu.trainer.as_ref().expect("trainer just set");
+        // Same windows, in the same order, as the CPU path.
+        let n_starts = train_tokens.len() - block;
+        let mut inputs = Vec::with_capacity(batch);
+        let mut targets = Vec::with_capacity(batch);
+        for sample in 0..batch {
+            let stream = stream_offset
+                .checked_add(sample as u64)
+                .ok_or("batch stream overflow")?;
+            let start = crate::experiment::deterministic_index(cfg.seed, global_step, stream, n_starts);
+            inputs.push(train_tokens[start..start + block].to_vec());
+            targets.push(train_tokens[start + 1..start + block + 1].to_vec());
+        }
+        trainer.upload_params(&gpt.collect_params()).map_err(|e| {
+            eprintln!("gpu | {e}");
+            "gpu parameter upload failed"
+        })?;
+        let (loss, grads) = trainer.loss_and_grads(&inputs, &targets).map_err(|e| {
+            eprintln!("gpu | {e}");
+            "gpu backward failed"
+        })?;
+        self.micro_grads.copy_from_slice(&grads);
+        Ok(loss)
     }
 
     /// Workers que usa el backward de cada microbatch.
@@ -140,6 +237,10 @@ impl TrainWorkspace {
         global_step: u64,
         stream_offset: u64,
     ) -> Result<f32, &'static str> {
+        #[cfg(feature = "gpu")]
+        if self.gpu.is_some() {
+            return self.backward_micro_gpu(gpt, train_tokens, cfg, global_step, stream_offset);
+        }
         if self.parallel_backward.is_empty() {
             return backward_deterministic_batch_from_stream_into(
                 gpt,

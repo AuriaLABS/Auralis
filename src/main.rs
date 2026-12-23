@@ -440,6 +440,28 @@ fn train(
         .validate()
         .map_err(|e| format!("configuración de step inválida: {e}"))?;
     let mut workspace = TrainWorkspace::new(&gpt);
+    match std::env::var("AURALIS_DEVICE").as_deref() {
+        Err(_) | Ok("") | Ok("cpu") => {}
+        Ok("gpu") => {
+            #[cfg(feature = "gpu")]
+            {
+                let info = workspace
+                    .use_gpu(&gpt)
+                    .map_err(|e| format!("AURALIS_DEVICE=gpu: {e}"))?;
+                println!(
+                    "device | gpu name={:?} backend={} numeric=tolerant (docs/gpu.md)",
+                    info.name, info.backend
+                );
+            }
+            #[cfg(not(feature = "gpu"))]
+            {
+                return Err("AURALIS_DEVICE=gpu: este binario se compiló sin --features gpu".into());
+            }
+        }
+        Ok(other) => {
+            return Err(format!("AURALIS_DEVICE={other:?} no es válido; usa cpu o gpu"));
+        }
+    }
     let kernel_mode = auralis::kernels::kernel_mode();
     if kernel_mode != auralis::kernels::KernelMode::Exact {
         println!(
