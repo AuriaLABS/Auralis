@@ -38,5 +38,28 @@ target/release/auralis-gpu info
 target/release/auralis-gpu bench
 ```
 
-`train` sigue en CPU: el forward/backward del modelo y Adam en GPU son los
-siguientes tramos.
+## Paso de entrenamiento en GPU (`src/gpu_train.rs`)
+
+`GpuTrainer` hace en la GPU el paso completo del modelo de referencia:
+embeddings, LayerNorm, atención causal multi-cabeza, GELU, cross-entropy y
+todo el backward, con la misma pérdida y el mismo gradiente medio del
+minibatch que `batch::backward_batch_into`.
+
+- **Modelo soportado:** LayerNorm, posiciones aprendidas absolutas, atención
+  densa (`n_kv_head = n_head`, sin ventana), sin recurrencia ni memoria.
+  Cualquier otra configuración se rechaza; no se aproxima.
+- **Disposición:** parámetros, gradientes y activaciones en un solo buffer;
+  el paso es una lista fija de dispatches (209 en C1) que se graba una vez y
+  se repite en una sola submission.
+- **Numérica (ADR 0002): tolerante y determinista.** Cada valor lo calcula un
+  hilo sumando en orden fijo, así que el mismo lote da los mismos bits. El
+  orden de las sumas difiere del de CPU (el lote es una matriz, no secuencia a
+  secuencia), así que declara `GPU_TRAIN_LOSS_REL_TOL = 1e-5` en la pérdida y
+  `|gpu − cpu| ≤ GPU_TRAIN_GRAD_TOL · (|cpu| + max|cpu|)` con
+  `GPU_TRAIN_GRAD_TOL = 1e-4` en cada gradiente. `tests/gpu_train.rs` lo
+  comprueba en formas pequeñas e impares; la forma completa de C1 está como
+  test `--ignored` (medido: 0,3 % del límite).
+- `auralis-gpu train-bench [batch]` compara un paso de C1 con la CPU y mide
+  tokens/s del forward+backward con el batch de entrenamiento (16).
+
+Falta Adam en GPU y `train --device gpu`.
