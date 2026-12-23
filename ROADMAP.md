@@ -75,6 +75,14 @@ los baselines n-grama que ya imprime `train`, con al menos 3 semillas.
   tokens son unas 17 horas con 2 núcleos, más que el límite de 6 horas de un
   job de GitHub; hay que entrenar por tramos reanudando el checkpoint, que es
   exacto, o en una máquina propia.
+- **Cómo lanzarlo:** `scripts/train_c1.sh [SEED]`, una vez por semilla (C1 pide
+  al menos tres). 49 000 pasos × batch 16 × contexto 128 ≈ 100 M tokens, con
+  500 pasos de warmup y coseno hasta el 10 %
+  (`examples/scheduler-c1-cosine-49000.cfg`). Entrena por tramos de 2 000
+  pasos que se reanudan exactamente (dos tramos dan el mismo checkpoint, byte
+  a byte, que una tirada continua), así que se puede parar y volver a lanzar.
+  Tras cada tramo añade validación y test, con su error estándar, a
+  `runs/c1/seed-N/curve.tsv`.
 
 ## C2 — Escribe párrafos
 
