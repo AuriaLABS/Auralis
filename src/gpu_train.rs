@@ -861,19 +861,27 @@ impl GpuTrainer {
     }
 
     /// Runs `steps` training steps' worth of forward+backward without reading
-    /// anything back, then waits: the GPU-side cost of the step, for benches.
-    pub fn time_steps(&self, inputs: &[Vec<usize>], targets: &[Vec<usize>], steps: u32) -> Result<f64, GpuError> {
+    /// anything back, one submission per step, and returns the wall time of
+    /// each step: the GPU-side cost of the step, for benches.
+    ///
+    /// One step per submission keeps every submission short. Windows resets a
+    /// GPU whose submission runs longer than about two seconds (TDR), which
+    /// wgpu reports as a lost device; batching all steps into one submission
+    /// hit it on an RTX 3060.
+    pub fn time_steps(&self, inputs: &[Vec<usize>], targets: &[Vec<usize>], steps: u32) -> Result<Vec<f64>, GpuError> {
         self.upload_batch(inputs, targets)?;
-        let start = std::time::Instant::now();
-        let mut enc = self.device.create_command_encoder(&Default::default());
+        let mut times = Vec::with_capacity(steps as usize);
         for _ in 0..steps {
+            let start = std::time::Instant::now();
+            let mut enc = self.device.create_command_encoder(&Default::default());
             self.encode_step(&mut enc);
+            self.queue.submit([enc.finish()]);
+            self.device
+                .poll(wgpu::PollType::wait_indefinitely())
+                .map_err(|e| GpuError::Readback(e.to_string()))?;
+            times.push(start.elapsed().as_secs_f64());
         }
-        self.queue.submit([enc.finish()]);
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| GpuError::Readback(e.to_string()))?;
-        Ok(start.elapsed().as_secs_f64())
+        Ok(times)
     }
 }
 

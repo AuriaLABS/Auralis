@@ -142,28 +142,39 @@ fn train_bench(ctx: &GpuContext) -> ExitCode {
     println!("train | check vs cpu: loss cpu={cpu_loss} gpu={gpu_loss} loss_ok={loss_ok} grads_ok={grads_ok}");
     drop(one);
 
-    let trainer = match GpuTrainer::new(ctx, &gpt, batch, t) {
-        Ok(tr) => tr,
-        Err(e) => {
-            eprintln!("auralis-gpu | batch={batch}: {e}");
+    // Small batches first: if one step is too long for the OS watchdog, the
+    // smaller ones still report.
+    let mut sizes: Vec<usize> = [1, 4].into_iter().filter(|&b| b < batch).collect();
+    sizes.push(batch);
+    for b in sizes {
+        let trainer = match GpuTrainer::new(ctx, &gpt, b, t) {
+            Ok(tr) => tr,
+            Err(e) => {
+                eprintln!("auralis-gpu | batch={b}: {e}");
+                return ExitCode::from(3);
+            }
+        };
+        let data = seqs(b);
+        if let Err(e) = trainer.time_steps(&data.inputs, &data.targets, 2) {
+            eprintln!("auralis-gpu | warm-up batch={b}: {e}");
             return ExitCode::from(3);
         }
-    };
-    let b = seqs(batch);
-    let _ = trainer.time_steps(&b.inputs, &b.targets, 2); // warm-up
-    let steps = 20;
-    match trainer.time_steps(&b.inputs, &b.targets, steps) {
-        Ok(secs) => {
-            let tokens = (steps as usize * batch * t) as f64;
-            println!(
-                "train | C1 6x256 ctx128 batch={batch}: {:.1} ms/paso, {:.0} tok/s (forward+backward, sin Adam)",
-                secs * 1000.0 / steps as f64,
-                tokens / secs
-            );
-        }
-        Err(e) => {
-            eprintln!("auralis-gpu | {e}");
-            return ExitCode::from(3);
+        match trainer.time_steps(&data.inputs, &data.targets, 10) {
+            Ok(mut times) => {
+                times.sort_by(f64::total_cmp);
+                let median = times[times.len() / 2];
+                println!(
+                    "train | C1 6x256 ctx128 batch={b}: mediana {:.1} ms/paso (min {:.1}, max {:.1}), {:.0} tok/s (forward+backward, sin Adam)",
+                    median * 1000.0,
+                    times[0] * 1000.0,
+                    times[times.len() - 1] * 1000.0,
+                    (b * t) as f64 / median
+                );
+            }
+            Err(e) => {
+                eprintln!("auralis-gpu | batch={b}: {e}");
+                return ExitCode::from(3);
+            }
         }
     }
     if loss_ok && grads_ok {

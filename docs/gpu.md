@@ -60,7 +60,25 @@ minibatch que `batch::backward_batch_into`.
   comprueba en formas pequeñas e impares; la forma completa de C1 está como
   test `--ignored` (medido: 0,3 % del límite).
 - `auralis-gpu train-bench [batch]` compara un paso de C1 con la CPU y mide
-  tokens/s del forward+backward con el batch de entrenamiento (16).
+  tokens/s del forward+backward con batch 1, 4 y el pedido (16 por defecto).
+  Cada paso va en su propio envío: Windows reinicia una GPU cuyo envío dura
+  más de unos 2 s (TDR) y wgpu lo da como dispositivo perdido. Medir 20 pasos
+  en un solo envío lo provocó en una RTX 3060.
+
+### Primera medición en hardware real
+
+NVIDIA GeForce RTX 3060 (Vulkan, driver 621.47, Windows), modelo de referencia
+de C1:
+
+| | batch 1 | batch 4 | batch 16 |
+|---|---:|---:|---:|
+| ms por paso (mediana de 10) | 28,4 | 57,1 | 254,9 |
+| tok/s, forward+backward | 4 499 | 8 974 | 8 033 |
+
+El paso completo de C1 coincide con la CPU dentro de las tolerancias
+declaradas. El matmul da 170–520 GFLOP/s en las formas del paso, todas dentro
+de `GPU_MATMUL_REL_BOUND`. La CPU del mismo PC (Ryzen 7 2700X, 8 threads,
+`x86-64-v3`) entrena C1 a unos 2 350 tok/s, contando Adam.
 
 ## Entrenar en GPU: `AURALIS_DEVICE=gpu`
 
