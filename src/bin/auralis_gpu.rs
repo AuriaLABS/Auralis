@@ -256,5 +256,25 @@ fn full_step_bench(gpt: &Gpt, batch: usize) -> Result<(), String> {
         med(&|t| t.optimizer_ns),
         med(&|t| t.writeback_ns)
     );
+
+    // Resident: parameters, clipping and Adam on the GPU.
+    use auralis::training::train_step_gpu_resident;
+    let mut times = Vec::new();
+    for step in 13..26u64 {
+        let start = Instant::now();
+        train_step_gpu_resident(&gpt, &mut adam, &tokens, cfg, step, &mut ws)?;
+        if step >= 16 {
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    let resident = times[times.len() / 2];
+    println!(
+        "step | C1 batch={batch} paso residente (pesos, clipping y Adam en GPU): mediana {resident:.1} ms, {:.0} tok/s",
+        (batch * gpt.cfg.block) as f64 / (resident / 1000.0)
+    );
+    let start = Instant::now();
+    ws.sync_gpu_resident(&mut gpt, &mut adam)?;
+    println!("step | batch={batch} sincronizar GPU -> CPU: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
     Ok(())
 }

@@ -117,10 +117,23 @@ silencio. La salida lo declara con una línea
 `device | gpu name=... numeric=tolerant`.
 
 - Las mismas ventanas del corpus, en el mismo orden, que la ruta de CPU.
-- Clipping, scheduler, Adam y checkpoints siguen en CPU y no cambian: un
-  checkpoint de GPU tiene el mismo formato y se reanuda igual. Con el paso a
-  unos 65 ms, bajar los gradientes y aplicar Adam en CPU pesa cada vez más:
-  pasar Adam a la GPU es el siguiente paso de E4.
+- **Entrenamiento residente (por defecto en GPU, E4).** Con
+  `gradient_accumulation_steps = 1` y sin `--diagnostics`, los parámetros y
+  los momentos de Adam viven en la GPU: cada paso sube solo el batch, calcula
+  en la GPU la norma global del gradiente (suma f32 en dos etapas de orden
+  fijo), el clipping y Adam (la misma fórmula que `Adam::update`, con la tasa
+  de aprendizaje del scheduler y las correcciones de sesgo calculadas en CPU),
+  y baja solo las pérdidas y la norma. La salida lo declara con
+  `device | resident=on`. Los pesos y los momentos vuelven a la CPU para cada
+  muestra del log (cada 20 pasos) y al final, antes de evaluar y guardar: el
+  checkpoint tiene el mismo formato y se reanuda igual. `grad_post` es
+  `grad_pre · clip_scale`, no una segunda norma. `AURALIS_GPU_RESIDENT=0`
+  devuelve Adam a la CPU (`train_step_reuse`); la acumulación de gradientes y
+  `--diagnostics` también usan esa ruta.
+- `tests/gpu_train_curve.rs` comprueba la ruta residente contra la CPU: la
+  misma curva de pérdida y la misma norma (`≤ 1e-3` relativo), las mismas
+  decisiones de clipping, y tras sincronizar, parámetros y momentos dentro de
+  `1e-3` del máximo de cada vector.
 - Curva de pérdida (ADR 0002, punto 3): `tests/gpu_train_curve.rs` entrena 60
   pasos en CPU y en GPU y exige `|Δ| / pérdida ≤ 1e-3` en cada paso
   (medido: 2,3e-7).

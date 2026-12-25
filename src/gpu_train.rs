@@ -33,6 +33,9 @@ pub const GPU_TRAIN_LOSS_REL_TOL: f32 = 1e-5;
 pub const GPU_TRAIN_GRAD_TOL: f32 = 1e-4;
 
 const NONE: u32 = u32::MAX;
+/// Workgroups of the first stage of the gradient norm.
+const NORM_PARTS: u32 = 512;
+
 /// Products whose output takes fewer 64×64 workgroups than this split `k`
 /// into chunks (split-K), so long-`k` gradient products still fill the GPU.
 const SPLIT_K_BELOW: u32 = 256;
@@ -171,6 +174,62 @@ fn matmul_reduce(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workg
     var acc = 0.0;
     for (var z = 0u; z < u.d.x; z = z + 1u) { acc = acc + m[u.c.w + z * cells + k]; }
     mm_store(k / u.a.z, k % u.a.z, acc);
+}
+
+// ---- optimizer on the GPU (resident training) ----
+// Gradient norm in two fixed-order stages: workgroup w sums the squares of
+// grads[w·chunk, (w+1)·chunk) (lane l takes every 256th, then a tree), and
+// one workgroup adds the partial sums the same way.
+var<workgroup> red: array<f32, 256>;
+fn tree(l: u32) {
+    for (var st = 128u; st > 0u; st = st >> 1u) {
+        if (l < st) { red[l] = red[l] + red[l + st]; }
+        workgroupBarrier();
+    }
+}
+// a = (n, grads, parts, chunk)
+@compute @workgroup_size(256)
+fn sumsq_part(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let start = w.x * u.a.w;
+    let end = min(u.a.x, start + u.a.w);
+    var s = 0.0;
+    for (var i = start + l.x; i < end; i = i + 256u) { let g = m[u.a.y + i]; s = s + g * g; }
+    red[l.x] = s;
+    workgroupBarrier();
+    tree(l.x);
+    if (l.x == 0u) { m[u.a.z + w.x] = red[0]; }
+}
+// a = (parts_count, parts, out)
+@compute @workgroup_size(256)
+fn sumsq_final(@builtin(local_invocation_id) l: vec3<u32>) {
+    var s = 0.0;
+    for (var i = l.x; i < u.a.x; i = i + 256u) { s = s + m[u.a.y + i]; }
+    red[l.x] = s;
+    workgroupBarrier();
+    tree(l.x);
+    if (l.x == 0u) { m[u.a.z] = red[0]; }
+}
+// Clipping and Adam, as crate::optim::Adam::update on clipped gradients.
+// Parameters at 0. a = (n, m, v, norm²) b.x = grads c = (lr, β1, β2, ε) d = (1−β1ᵗ, 1−β2ᵗ, clip)
+@compute @workgroup_size(64)
+fn adam(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let i = flat(g, n);
+    if (i >= u.a.x) { return; }
+    let norm = sqrt(m[u.a.w]);
+    let clip = bitcast<f32>(u.d.z);
+    var gi = m[u.b.x + i];
+    if (norm > clip) { gi = gi * (clip / norm); }
+    let lr = bitcast<f32>(u.c.x);
+    let b1 = bitcast<f32>(u.c.y);
+    let b2 = bitcast<f32>(u.c.z);
+    let eps = bitcast<f32>(u.c.w);
+    let mi = b1 * m[u.a.y + i] + (1.0 - b1) * gi;
+    let vi = b2 * m[u.a.z + i] + (1.0 - b2) * gi * gi;
+    m[u.a.y + i] = mi;
+    m[u.a.z + i] = vi;
+    let mhat = mi / bitcast<f32>(u.d.x);
+    let vhat = vi / bitcast<f32>(u.d.y);
+    m[i] = m[i] - lr * mhat / (sqrt(vhat) + eps);
 }
 
 // ---- embed: a = (rows, t, d, x_ints) b = (tok_emb, pos_emb, out)
@@ -488,9 +547,12 @@ enum Kernel {
     Xent,
     EmbTok,
     EmbPos,
+    SumsqPart,
+    SumsqFinal,
+    Adam,
 }
 
-const KERNELS: [(Kernel, &str); 17] = [
+const KERNELS: [(Kernel, &str); 20] = [
     (Kernel::Matmul, "matmul"),
     (Kernel::MatmulReduce, "matmul_reduce"),
     (Kernel::Embed, "embed"),
@@ -508,6 +570,9 @@ const KERNELS: [(Kernel, &str); 17] = [
     (Kernel::Xent, "xent"),
     (Kernel::EmbTok, "emb_tok"),
     (Kernel::EmbPos, "emb_pos"),
+    (Kernel::SumsqPart, "sumsq_part"),
+    (Kernel::SumsqFinal, "sumsq_final"),
+    (Kernel::Adam, "adam"),
 ];
 
 struct Op {
@@ -579,6 +644,13 @@ pub struct GpuTrainer {
     batch: usize,
     t: usize,
     loss_off: u32,
+    opt_ops: Vec<Op>,
+    opt_bind_groups: Vec<wgpu::BindGroup>,
+    adam_uniform: wgpu::Buffer,
+    small_readback: wgpu::Buffer,
+    adam_m: u32,
+    adam_v: u32,
+    norm2: u32,
 }
 
 fn uni(a: [u32; 4], b: [u32; 4], c: [u32; 4], d: [u32; 4]) -> [u32; 16] {
@@ -695,6 +767,11 @@ impl GpuTrainer {
         let dv = a.take(rows * d)?;
         let ds = a.take(batch * heads * t * t)?;
         let scratch = a.take(SPLIT_K_SCRATCH as usize)?;
+        // Optimizer state for resident training (#68, E4).
+        let adam_m = a.take(params)?;
+        let adam_v = a.take(params)?;
+        let norm_parts = a.take(NORM_PARTS as usize)?;
+        let norm2 = a.take(1)?;
         let total_bytes = a.0 * 4;
 
         let limits = ctx.device().limits();
@@ -884,27 +961,54 @@ impl GpuTrainer {
                 })
             })
             .collect();
-        let bind_groups = ops
-            .iter()
-            .map(|op| {
-                let ub = device.create_buffer(&wgpu::BufferDescriptor {
-                    label: Some("op"),
-                    size: 64,
-                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-                    mapped_at_creation: false,
-                });
-                queue.write_buffer(&ub, 0, bytemuck::cast_slice(&op.uniform));
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("op"),
-                    layout: &layout,
-                    entries: &[
-                        wgpu::BindGroupEntry { binding: 0, resource: mem.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 1, resource: ints.as_entire_binding() },
-                        wgpu::BindGroupEntry { binding: 2, resource: ub.as_entire_binding() },
-                    ],
-                })
-            })
-            .collect();
+        let bind = |op: &Op| {
+            let ub = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("op"),
+                size: 64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            queue.write_buffer(&ub, 0, bytemuck::cast_slice(&op.uniform));
+            let bg = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("op"),
+                layout: &layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: mem.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: ints.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: ub.as_entire_binding() },
+                ],
+            });
+            (ub, bg)
+        };
+        let bind_groups = ops.iter().map(|op| bind(op).1).collect();
+
+        // Optimizer dispatches of a resident step: gradient norm, then
+        // clipping + Adam. Adam's uniform changes every step (LR, bias
+        // corrections), so its buffer is kept.
+        let p32 = params as u32;
+        let chunk = p32.div_ceil(NORM_PARTS);
+        let (ax, ay) = groups_1d(params);
+        let opt_ops = vec![
+            Op { kernel: Kernel::SumsqPart, uniform: uni([p32, gp, norm_parts, chunk], [0; 4], [0; 4], [0; 4]), groups: (NORM_PARTS, 1, 1) },
+            Op { kernel: Kernel::SumsqFinal, uniform: uni([NORM_PARTS, norm_parts, norm2, 0], [0; 4], [0; 4], [0; 4]), groups: (1, 1, 1) },
+            Op { kernel: Kernel::Adam, uniform: uni([p32, adam_m, adam_v, norm2], [gp, 0, 0, 0], [0; 4], [0; 4]), groups: (ax, ay, 1) },
+        ];
+        let mut opt_bind_groups = Vec::new();
+        let mut adam_uniform = None;
+        for op in &opt_ops {
+            let (ub, bg) = bind(op);
+            if matches!(op.kernel, Kernel::Adam) {
+                adam_uniform = Some(ub);
+            }
+            opt_bind_groups.push(bg);
+        }
+        let adam_uniform = adam_uniform.expect("adam op recorded");
+        let small_readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("auralis-loss-readback"),
+            size: ((rows + 1) * 4) as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
 
         Ok(Self {
             device,
@@ -920,6 +1024,13 @@ impl GpuTrainer {
             batch,
             t,
             loss_off,
+            opt_ops,
+            opt_bind_groups,
+            adam_uniform,
+            small_readback,
+            adam_m,
+            adam_v,
+            norm2,
         })
     }
 
@@ -1034,6 +1145,99 @@ impl GpuTrainer {
             times.push(start.elapsed().as_secs_f64());
         }
         Ok(times)
+    }
+}
+
+/// Parameters and Adam moments `(params, m, v)` of resident training.
+pub type ResidentState = (Vec<f32>, Vec<f32>, Vec<f32>);
+
+/// Hyperparameters of one resident Adam step, computed on the host exactly as
+/// [`crate::optim::Adam::update`] does.
+#[derive(Clone, Copy, Debug)]
+pub struct GpuAdamStep {
+    pub learning_rate: f32,
+    pub beta1: f32,
+    pub beta2: f32,
+    pub eps: f32,
+    /// `1 − β1ᵗ` for this step's `t`.
+    pub bias1: f32,
+    /// `1 − β2ᵗ`.
+    pub bias2: f32,
+    /// Global L2 clipping threshold.
+    pub clip: f32,
+}
+
+impl GpuTrainer {
+    /// Uploads Adam's moments for resident training.
+    pub fn upload_optimizer(&self, m: &[f32], v: &[f32]) -> Result<(), GpuError> {
+        if m.len() != self.params || v.len() != self.params {
+            return Err(GpuError::Shape);
+        }
+        self.queue.write_buffer(&self.mem, self.adam_m as u64 * 4, bytemuck::cast_slice(m));
+        self.queue.write_buffer(&self.mem, self.adam_v as u64 * 4, bytemuck::cast_slice(v));
+        Ok(())
+    }
+
+    /// One training step with parameters and Adam state resident on the GPU:
+    /// forward, backward, global gradient norm, clipping and Adam in one
+    /// submission. Only the batch goes up and only the per-token losses and
+    /// the squared norm come back. Returns the mean minibatch loss (as
+    /// [`Self::loss_and_grads`]) and the gradient norm before clipping.
+    ///
+    /// Tolerant (ADR 0002): the norm is an f32 sum in a fixed order (the CPU
+    /// sums in f64), so a step whose norm is within rounding of the threshold
+    /// can clip on one device and not on the other.
+    pub fn train_step_resident(
+        &self,
+        inputs: &[Vec<usize>],
+        targets: &[Vec<usize>],
+        step: GpuAdamStep,
+    ) -> Result<(f32, f32), GpuError> {
+        self.upload_batch(inputs, targets)?;
+        let mut u = self.opt_ops[2].uniform;
+        u[8..12].copy_from_slice(&[step.learning_rate, step.beta1, step.beta2, step.eps].map(f32::to_bits));
+        u[12..15].copy_from_slice(&[step.bias1, step.bias2, step.clip].map(f32::to_bits));
+        self.queue.write_buffer(&self.adam_uniform, 0, bytemuck::cast_slice(&u));
+        let rows = self.batch * self.t;
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        self.encode_step(&mut enc);
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            for (op, bg) in self.opt_ops.iter().zip(&self.opt_bind_groups) {
+                pass.set_pipeline(&self.pipelines[op.kernel as usize]);
+                pass.set_bind_group(0, bg, &[]);
+                pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
+            }
+        }
+        enc.copy_buffer_to_buffer(&self.mem, self.loss_off as u64 * 4, &self.small_readback, 0, (rows * 4) as u64);
+        enc.copy_buffer_to_buffer(&self.mem, self.norm2 as u64 * 4, &self.small_readback, (rows * 4) as u64, 4);
+        self.queue.submit([enc.finish()]);
+        let data = read_back(&self.device, &self.small_readback)?;
+        let mut loss = 0.0f32;
+        for s in 0..self.batch {
+            let seq: f32 = data[s * self.t..(s + 1) * self.t].iter().sum();
+            loss += seq / self.t as f32;
+        }
+        Ok((loss / self.batch as f32, data[rows].sqrt()))
+    }
+
+    /// Parameters and Adam moments `(params, m, v)` from the GPU.
+    pub fn download_state(&self) -> Result<ResidentState, GpuError> {
+        let n = self.params as u64 * 4;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("auralis-state-readback"),
+            size: 3 * n,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.mem, 0, &buf, 0, n);
+        enc.copy_buffer_to_buffer(&self.mem, self.adam_m as u64 * 4, &buf, n, n);
+        enc.copy_buffer_to_buffer(&self.mem, self.adam_v as u64 * 4, &buf, 2 * n, n);
+        self.queue.submit([enc.finish()]);
+        let data = read_back(&self.device, &buf)?;
+        let p = self.params;
+        Ok((data[..p].to_vec(), data[p..2 * p].to_vec(), data[2 * p..].to_vec()))
     }
 }
 

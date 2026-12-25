@@ -112,6 +112,10 @@ pub struct TrainWorkspace {
 pub struct GpuBackward {
     ctx: crate::gpu_wgpu::GpuContext,
     trainer: Option<(usize, crate::gpu_train::GpuTrainer)>,
+    /// The GPU holds the newer parameters and Adam moments (resident
+    /// training): the host copies are stale until
+    /// [`TrainWorkspace::sync_gpu_resident`].
+    resident: bool,
 }
 
 #[cfg(feature = "gpu")]
@@ -121,7 +125,159 @@ impl std::fmt::Debug for GpuBackward {
     }
 }
 
+/// The GPU trainer for `batch`, built on first use or when the batch changes.
+#[cfg(feature = "gpu")]
+fn gpu_trainer_for<'a>(
+    gpu: &'a mut GpuBackward,
+    gpt: &Gpt,
+    batch: usize,
+) -> Result<&'a crate::gpu_train::GpuTrainer, &'static str> {
+    if gpu.trainer.as_ref().map(|(b, _)| *b) != Some(batch) {
+        if gpu.resident {
+            return Err("gpu state is resident: sync it before changing the batch");
+        }
+        let trainer = crate::gpu_train::GpuTrainer::new(&gpu.ctx, gpt, batch, gpt.cfg.block).map_err(|e| {
+            eprintln!("gpu | {e}");
+            "gpu backward setup failed"
+        })?;
+        gpu.trainer = Some((batch, trainer));
+    }
+    Ok(&gpu.trainer.as_ref().expect("trainer just set").1)
+}
+
+/// Inputs and targets of a microbatch.
+#[cfg(feature = "gpu")]
+type Windows = (Vec<Vec<usize>>, Vec<Vec<usize>>);
+
+/// A microbatch's windows: the same windows, in the same order, as the CPU path.
+#[cfg(feature = "gpu")]
+fn gpu_windows(
+    gpt: &Gpt,
+    train_tokens: &[usize],
+    cfg: TrainConfig,
+    global_step: u64,
+    stream_offset: u64,
+) -> Result<Windows, &'static str> {
+    let block = gpt.cfg.block;
+    if cfg.batch_size == 0 {
+        return Err("block and batch_size must be positive");
+    }
+    if train_tokens.len() <= block {
+        return Err("not enough tokens for one next-token sequence");
+    }
+    let n_starts = train_tokens.len() - block;
+    let mut inputs = Vec::with_capacity(cfg.batch_size);
+    let mut targets = Vec::with_capacity(cfg.batch_size);
+    for sample in 0..cfg.batch_size {
+        let stream = stream_offset.checked_add(sample as u64).ok_or("batch stream overflow")?;
+        let start = crate::experiment::deterministic_index(cfg.seed, global_step, stream, n_starts);
+        inputs.push(train_tokens[start..start + block].to_vec());
+        targets.push(train_tokens[start + 1..start + block + 1].to_vec());
+    }
+    Ok((inputs, targets))
+}
+
+/// One optimizer step with the parameters and Adam state resident on the GPU
+/// (E4): the same windows, loss and clipping rule as [`train_step_reuse`],
+/// with the gradient norm, clipping and Adam computed on the GPU. Only the
+/// batch goes up and only the losses and the norm come back, so `gpt` and
+/// `adam`'s moments go stale until [`TrainWorkspace::sync_gpu_resident`];
+/// Adam's step counter and learning rate stay current on the host.
+///
+/// Requires [`TrainWorkspace::use_gpu`] and no gradient accumulation.
+/// `grad_norm_after_clip` is `grad_norm_before_clip · grad_scale` rather than
+/// a second norm. Tolerant like the GPU backward (docs/gpu.md).
+#[cfg(feature = "gpu")]
+pub fn train_step_gpu_resident(
+    gpt: &Gpt,
+    adam: &mut crate::optim::Adam,
+    train_tokens: &[usize],
+    cfg: TrainConfig,
+    global_step: u64,
+    workspace: &mut TrainWorkspace,
+) -> Result<StepMetrics, &'static str> {
+    cfg.validate()?;
+    if cfg.gradient_accumulation_steps != 1 {
+        return Err("resident gpu training needs gradient_accumulation_steps = 1");
+    }
+    let effective_batch_size = cfg.effective_batch_size()?;
+    let gpu = workspace.gpu.as_mut().ok_or("gpu backward not attached")?;
+    let first = !gpu.resident;
+    let trainer = gpu_trainer_for(gpu, gpt, cfg.batch_size)?;
+    if first {
+        let (_, _, m, v) = adam.export();
+        trainer.upload_params(&gpt.collect_params()).map_err(|e| {
+            eprintln!("gpu | {e}");
+            "gpu parameter upload failed"
+        })?;
+        trainer.upload_optimizer(m, v).map_err(|e| {
+            eprintln!("gpu | {e}");
+            "gpu optimizer upload failed"
+        })?;
+    }
+    let (inputs, targets) = gpu_windows(gpt, train_tokens, cfg, global_step, 0)?;
+    let lr = adam.learning_rate();
+    let config = adam.config();
+    let (bias1, bias2) = adam.begin_external_step()?;
+    let step = crate::gpu_train::GpuAdamStep {
+        learning_rate: lr,
+        beta1: config.beta1,
+        beta2: config.beta2,
+        eps: config.eps,
+        bias1,
+        bias2,
+        clip: cfg.grad_clip_norm,
+    };
+    let result = trainer.train_step_resident(&inputs, &targets, step);
+    // From the first submission on, the GPU holds the newer state.
+    gpu.resident = true;
+    let (loss, norm_before) = result.map_err(|e| {
+        eprintln!("gpu | {e}");
+        "gpu resident step failed"
+    })?;
+    if !loss.is_finite() || !norm_before.is_finite() {
+        return Err("non-finite training state");
+    }
+    let scale = if norm_before > cfg.grad_clip_norm { cfg.grad_clip_norm / norm_before } else { 1.0 };
+    make_metrics(
+        gpt,
+        cfg,
+        global_step,
+        effective_batch_size,
+        PreparedGrads {
+            loss,
+            norm_before,
+            norm_after: norm_before * scale,
+            scale,
+            clip_applied: scale < 1.0,
+        },
+    )
+}
+
 impl TrainWorkspace {
+    /// Copies the parameters and Adam moments of resident GPU training back
+    /// into `gpt`, `adam` and this workspace. A no-op when nothing is
+    /// resident. Training can go on resident afterwards.
+    #[cfg(feature = "gpu")]
+    pub fn sync_gpu_resident(&mut self, gpt: &mut Gpt, adam: &mut crate::optim::Adam) -> Result<(), &'static str> {
+        let Some(gpu) = self.gpu.as_ref() else { return Ok(()) };
+        if !gpu.resident {
+            return Ok(());
+        }
+        let (_, trainer) = gpu.trainer.as_ref().ok_or("resident gpu state without trainer")?;
+        let (params, m, v) = trainer.download_state().map_err(|e| {
+            eprintln!("gpu | {e}");
+            "gpu state download failed"
+        })?;
+        if params.iter().any(|x| !x.is_finite()) {
+            return Err("optimizer produced non-finite parameters");
+        }
+        adam.load_moments(&m, &v)?;
+        gpt.write_params(&params);
+        self.params.copy_from_slice(&params);
+        Ok(())
+    }
+
     /// Workers según `AURALIS_THREADS` (por defecto 1), recortados a los
     /// núcleos disponibles. El número de workers no cambia ningún resultado.
     pub fn new(gpt: &Gpt) -> Self {
@@ -156,7 +312,7 @@ impl TrainWorkspace {
         // Builds once to refuse an unsupported model now, not at the first step.
         crate::gpu_train::GpuTrainer::new(&ctx, gpt, 1, gpt.cfg.block).map_err(|e| e.to_string())?;
         let info = ctx.info().clone();
-        self.gpu = Some(GpuBackward { ctx, trainer: None });
+        self.gpu = Some(GpuBackward { ctx, trainer: None, resident: false });
         Ok(info)
     }
 
@@ -190,26 +346,11 @@ impl TrainWorkspace {
             return Err("not enough tokens for one next-token sequence");
         }
         let gpu = self.gpu.as_mut().ok_or("gpu backward not attached")?;
-        if gpu.trainer.as_ref().map(|(b, _)| *b) != Some(batch) {
-            let trainer = crate::gpu_train::GpuTrainer::new(&gpu.ctx, gpt, batch, block).map_err(|e| {
-                eprintln!("gpu | {e}");
-                "gpu backward setup failed"
-            })?;
-            gpu.trainer = Some((batch, trainer));
+        if gpu.resident {
+            return Err("gpu state is resident: sync it to the host first");
         }
-        let (_, trainer) = gpu.trainer.as_ref().expect("trainer just set");
-        // Same windows, in the same order, as the CPU path.
-        let n_starts = train_tokens.len() - block;
-        let mut inputs = Vec::with_capacity(batch);
-        let mut targets = Vec::with_capacity(batch);
-        for sample in 0..batch {
-            let stream = stream_offset
-                .checked_add(sample as u64)
-                .ok_or("batch stream overflow")?;
-            let start = crate::experiment::deterministic_index(cfg.seed, global_step, stream, n_starts);
-            inputs.push(train_tokens[start..start + block].to_vec());
-            targets.push(train_tokens[start + 1..start + block + 1].to_vec());
-        }
+        let trainer = gpu_trainer_for(gpu, gpt, batch)?;
+        let (inputs, targets) = gpu_windows(gpt, train_tokens, cfg, global_step, stream_offset)?;
         trainer.upload_params(&gpt.collect_params()).map_err(|e| {
             eprintln!("gpu | {e}");
             "gpu parameter upload failed"
