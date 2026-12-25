@@ -511,6 +511,30 @@ impl Adam {
     pub fn config(&self) -> AdamConfig {
         self.config
     }
+
+    /// For an update applied elsewhere (resident GPU training): advances the
+    /// step counter exactly as [`Optimizer::update`] does and returns the
+    /// bias corrections `(1 − β1ᵗ, 1 − β2ᵗ)` it would use. The moments here
+    /// go stale until [`Adam::load_moments`] brings back the updated ones.
+    pub fn begin_external_step(&mut self) -> Result<(f32, f32), &'static str> {
+        if self.t == i32::MAX {
+            return Err("optimizer global step overflow");
+        }
+        self.t += 1;
+        let t = self.t as f32;
+        Ok((1.0 - self.config.beta1.powf(t), 1.0 - self.config.beta2.powf(t)))
+    }
+
+    /// Replaces the moments with ones updated elsewhere (see
+    /// [`Adam::begin_external_step`]).
+    pub fn load_moments(&mut self, m: &[f32], v: &[f32]) -> Result<(), &'static str> {
+        if m.len() != self.m.len() || v.len() != self.v.len() {
+            return Err("optimizer parameter/gradient/state length mismatch");
+        }
+        self.m.copy_from_slice(m);
+        self.v.copy_from_slice(v);
+        Ok(())
+    }
 }
 
 impl Optimizer for Adam {

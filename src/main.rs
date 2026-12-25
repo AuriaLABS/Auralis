@@ -493,6 +493,16 @@ fn train(
     if diagnostics {
         println!("numeric | training_diagnostics=on");
     }
+    // Resident GPU training (E4): parameters, clipping and Adam stay on the
+    // GPU; the host copies are synced to sample and at the end.
+    // AURALIS_GPU_RESIDENT=0 keeps Adam on the CPU.
+    let resident = workspace.on_gpu()
+        && !diagnostics
+        && train_cfg.gradient_accumulation_steps == 1
+        && std::env::var("AURALIS_GPU_RESIDENT").as_deref() != Ok("0");
+    if resident {
+        println!("device | resident=on (parámetros, clipping y Adam en GPU)");
+    }
 
     for local_step in 1..=steps {
         let global_step = adam.global_step();
@@ -523,6 +533,9 @@ fn train(
                 );
             }
             metrics
+        } else if resident {
+            resident_step(&gpt, &mut adam, &split.train, train_cfg, global_step, &mut workspace)
+                .map_err(|e| format!("entrenamiento abortado en step {global_step}: {e}"))?
         } else {
             train_step_reuse(
                 &mut gpt,
@@ -538,6 +551,10 @@ fn train(
         processed_tokens += metrics.tokens as u64;
 
         if local_step == 1 || local_step % 20 == 0 || local_step == steps {
+            if resident {
+                sync_resident_params(&mut workspace, &mut gpt)
+                    .map_err(|e| format!("sincronizar GPU en step {global_step}: {e}"))?;
+            }
             let mut eval_rng = StdRng::seed_from_u64(
                 run.seed ^ metrics.global_step.wrapping_mul(0x9e3779b97f4a7c15),
             );
@@ -559,6 +576,9 @@ fn train(
         }
     }
 
+    if resident {
+        sync_resident(&mut workspace, &mut gpt, &mut adam).map_err(|e| format!("sincronizar GPU: {e}"))?;
+    }
     let throughput = Throughput::from_duration(processed_tokens, t0.elapsed());
     println!(
         "train | tiempo={:.3}s tokens={} {:.0} tok/s optimizer_step={}",
@@ -658,6 +678,50 @@ fn train(
         checkpoint_bytes,
         manifest_bytes,
     );
+    Ok(())
+}
+
+#[cfg(feature = "gpu")]
+fn resident_step(
+    gpt: &Gpt,
+    adam: &mut Adam,
+    tokens: &[usize],
+    cfg: auralis::training::TrainConfig,
+    global_step: u64,
+    workspace: &mut TrainWorkspace,
+) -> Result<auralis::training::StepMetrics, &'static str> {
+    auralis::training::train_step_gpu_resident(gpt, adam, tokens, cfg, global_step, workspace)
+}
+
+#[cfg(not(feature = "gpu"))]
+fn resident_step(
+    _: &Gpt,
+    _: &mut Adam,
+    _: &[usize],
+    _: auralis::training::TrainConfig,
+    _: u64,
+    _: &mut TrainWorkspace,
+) -> Result<auralis::training::StepMetrics, &'static str> {
+    Err("resident gpu training needs --features gpu")
+}
+
+#[cfg(feature = "gpu")]
+fn sync_resident(workspace: &mut TrainWorkspace, gpt: &mut Gpt, adam: &mut Adam) -> Result<(), &'static str> {
+    workspace.sync_gpu_resident(gpt, adam)
+}
+
+#[cfg(feature = "gpu")]
+fn sync_resident_params(workspace: &mut TrainWorkspace, gpt: &mut Gpt) -> Result<(), &'static str> {
+    workspace.sync_gpu_resident_params(gpt)
+}
+
+#[cfg(not(feature = "gpu"))]
+fn sync_resident_params(_: &mut TrainWorkspace, _: &mut Gpt) -> Result<(), &'static str> {
+    Ok(())
+}
+
+#[cfg(not(feature = "gpu"))]
+fn sync_resident(_: &mut TrainWorkspace, _: &mut Gpt, _: &mut Adam) -> Result<(), &'static str> {
     Ok(())
 }
 

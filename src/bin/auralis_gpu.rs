@@ -205,9 +205,79 @@ fn train_bench(ctx: &GpuContext) -> ExitCode {
             }
         }
     }
+    if let Err(e) = full_step_bench(&gpt, batch) {
+        eprintln!("auralis-gpu | paso completo: {e}");
+        return ExitCode::from(3);
+    }
     if loss_ok && grads_ok {
         ExitCode::SUCCESS
     } else {
         ExitCode::from(4)
     }
+}
+
+/// A whole training step as `train` runs it with `AURALIS_DEVICE=gpu`:
+/// parameter upload, GPU forward+backward, gradient read-back, clipping,
+/// Adam on the CPU and write-back. Medians of 10 steps after 3 of warm-up.
+fn full_step_bench(gpt: &Gpt, batch: usize) -> Result<(), String> {
+    use auralis::optim::Adam;
+    use auralis::training::{train_step_reuse_timed, TrainConfig, TrainWorkspace};
+
+    let mut gpt = gpt.clone();
+    let mut ws = TrainWorkspace::with_threads(&gpt, 1);
+    ws.use_gpu(&gpt)?;
+    let n = gpt.collect_params().len();
+    let mut adam = Adam::new(n, 3e-4);
+    let mut grads = vec![0.0f32; n];
+    let cfg = TrainConfig { seed: 659_918, batch_size: batch, gradient_accumulation_steps: 1, grad_clip_norm: 1.0 };
+    let vocab = gpt.cfg.vocab;
+    let tokens: Vec<usize> = (0..200_000).map(|i| (i * 37 + i / 7 + 11) % vocab).collect();
+    let mut rows = Vec::new();
+    for step in 0..13u64 {
+        let (_, t) = train_step_reuse_timed(&mut gpt, &mut adam, &tokens, cfg, step, &mut grads, &mut ws)?;
+        if step >= 3 {
+            rows.push(t);
+        }
+    }
+    let med = |f: &dyn Fn(&auralis::metrics::EngineStepTiming) -> u64| {
+        let mut v: Vec<u64> = rows.iter().map(f).collect();
+        v.sort_unstable();
+        v[v.len() / 2] as f64 / 1e6
+    };
+    let total = med(&|t| t.total_ns);
+    println!(
+        "step | C1 batch={batch} paso completo (subida, GPU, bajada, clipping, Adam en CPU): mediana {total:.1} ms, {:.0} tok/s",
+        (batch * gpt.cfg.block) as f64 / (total / 1000.0)
+    );
+    println!(
+        "step | batch={batch} backward+transferencias {:.1} ms, clipping {:.1} ms, Adam {:.1} ms, write-back {:.1} ms",
+        med(&|t| t.backward_accum_ns),
+        med(&|t| t.grad_process_ns),
+        med(&|t| t.optimizer_ns),
+        med(&|t| t.writeback_ns)
+    );
+
+    // Resident: parameters, clipping and Adam on the GPU.
+    use auralis::training::train_step_gpu_resident;
+    let mut times = Vec::new();
+    for step in 13..26u64 {
+        let start = Instant::now();
+        train_step_gpu_resident(&gpt, &mut adam, &tokens, cfg, step, &mut ws)?;
+        if step >= 16 {
+            times.push(start.elapsed().as_secs_f64() * 1000.0);
+        }
+    }
+    times.sort_by(f64::total_cmp);
+    let resident = times[times.len() / 2];
+    println!(
+        "step | C1 batch={batch} paso residente (pesos, clipping y Adam en GPU): mediana {resident:.1} ms, {:.0} tok/s",
+        (batch * gpt.cfg.block) as f64 / (resident / 1000.0)
+    );
+    let start = Instant::now();
+    ws.sync_gpu_resident_params(&mut gpt)?;
+    println!("step | batch={batch} bajar solo los pesos: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+    let start = Instant::now();
+    ws.sync_gpu_resident(&mut gpt, &mut adam)?;
+    println!("step | batch={batch} sincronizar GPU -> CPU: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+    Ok(())
 }
