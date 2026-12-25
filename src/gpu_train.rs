@@ -34,7 +34,7 @@ pub const GPU_TRAIN_GRAD_TOL: f32 = 1e-4;
 
 const NONE: u32 = u32::MAX;
 /// Products with at least this many 128×128 output tiles use `matmul_big`.
-const MATMUL_BIG_TILES: u32 = 96;
+const MATMUL_BIG_TILES: u32 = 8;
 
 /// Workgroups of the first stage of the gradient norm.
 const NORM_PARTS: u32 = 512;
