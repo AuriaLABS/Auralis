@@ -552,7 +552,7 @@ fn train(
 
         if local_step == 1 || local_step % 20 == 0 || local_step == steps {
             if resident {
-                sync_resident(&mut workspace, &mut gpt, &mut adam)
+                sync_resident_params(&mut workspace, &mut gpt)
                     .map_err(|e| format!("sincronizar GPU en step {global_step}: {e}"))?;
             }
             let mut eval_rng = StdRng::seed_from_u64(
@@ -708,6 +708,16 @@ fn resident_step(
 #[cfg(feature = "gpu")]
 fn sync_resident(workspace: &mut TrainWorkspace, gpt: &mut Gpt, adam: &mut Adam) -> Result<(), &'static str> {
     workspace.sync_gpu_resident(gpt, adam)
+}
+
+#[cfg(feature = "gpu")]
+fn sync_resident_params(workspace: &mut TrainWorkspace, gpt: &mut Gpt) -> Result<(), &'static str> {
+    workspace.sync_gpu_resident_params(gpt)
+}
+
+#[cfg(not(feature = "gpu"))]
+fn sync_resident_params(_: &mut TrainWorkspace, _: &mut Gpt) -> Result<(), &'static str> {
+    Ok(())
 }
 
 #[cfg(not(feature = "gpu"))]

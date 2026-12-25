@@ -102,6 +102,18 @@ puntuaciones de atención (12 %) y P·V (7 %). Cada valor se sigue calculando
 en un orden fijo, así que el paso es determinista para una GPU y un driver, y
 coincide con la CPU dentro de las mismas tolerancias.
 
+**Paso de entrenamiento completo** (`step |` de `train-bench`, batch 16,
+mediana de 10):
+
+| ruta | ms por paso | tok/s |
+|---|---:|---:|
+| Adam en CPU: subir pesos, GPU, bajar gradientes, clipping y Adam en CPU | 154,0 | 13 295 |
+| residente: pesos, clipping y Adam en GPU | **64,7** | **31 640** |
+
+Con Adam en CPU, 116 ms son backward y transferencias, y el clipping y Adam
+suman otros 30 ms. Bajar a la CPU pesos y momentos cuesta 123 ms; en un
+entrenamiento solo se bajan los pesos cada 20 pasos y todo al final.
+
 Un tile de 32×32 para salidas pequeñas se probó y se descartó: 932 GFLOP/s
 frente a 1 870 del de 64×64. Las salidas pequeñas con `k` largo (gradientes de
 pesos) usan split-K: `k` en trozos de al menos 256 que `matmul_reduce` suma en
@@ -124,8 +136,8 @@ silencio. La salida lo declara con una línea
   fijo), el clipping y Adam (la misma fórmula que `Adam::update`, con la tasa
   de aprendizaje del scheduler y las correcciones de sesgo calculadas en CPU),
   y baja solo las pérdidas y la norma. La salida lo declara con
-  `device | resident=on`. Los pesos y los momentos vuelven a la CPU para cada
-  muestra del log (cada 20 pasos) y al final, antes de evaluar y guardar: el
+  `device | resident=on`. Los pesos vuelven a la CPU para cada muestra del log
+  (cada 20 pasos); pesos y momentos, al final, antes de evaluar y guardar: el
   checkpoint tiene el mismo formato y se reanuda igual. `grad_post` es
   `grad_pre · clip_scale`, no una segunda norma. `AURALIS_GPU_RESIDENT=0`
   devuelve Adam a la CPU (`train_step_reuse`); la acumulación de gradientes y

@@ -278,6 +278,28 @@ impl TrainWorkspace {
         Ok(())
     }
 
+    /// Copies only the parameters of resident GPU training into `gpt` (to
+    /// sample or evaluate mid-run); Adam's moments stay on the GPU and the
+    /// state stays resident. A no-op when nothing is resident.
+    #[cfg(feature = "gpu")]
+    pub fn sync_gpu_resident_params(&mut self, gpt: &mut Gpt) -> Result<(), &'static str> {
+        let Some(gpu) = self.gpu.as_ref() else { return Ok(()) };
+        if !gpu.resident {
+            return Ok(());
+        }
+        let (_, trainer) = gpu.trainer.as_ref().ok_or("resident gpu state without trainer")?;
+        let params = trainer.download_params().map_err(|e| {
+            eprintln!("gpu | {e}");
+            "gpu parameter download failed"
+        })?;
+        if params.iter().any(|x| !x.is_finite()) {
+            return Err("optimizer produced non-finite parameters");
+        }
+        gpt.write_params(&params);
+        self.params.copy_from_slice(&params);
+        Ok(())
+    }
+
     /// Workers según `AURALIS_THREADS` (por defecto 1), recortados a los
     /// núcleos disponibles. El número de workers no cambia ningún resultado.
     pub fn new(gpt: &Gpt) -> Self {

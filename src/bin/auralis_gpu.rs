@@ -274,6 +274,9 @@ fn full_step_bench(gpt: &Gpt, batch: usize) -> Result<(), String> {
         (batch * gpt.cfg.block) as f64 / (resident / 1000.0)
     );
     let start = Instant::now();
+    ws.sync_gpu_resident_params(&mut gpt)?;
+    println!("step | batch={batch} bajar solo los pesos: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
+    let start = Instant::now();
     ws.sync_gpu_resident(&mut gpt, &mut adam)?;
     println!("step | batch={batch} sincronizar GPU -> CPU: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
     Ok(())

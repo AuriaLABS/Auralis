@@ -1221,6 +1221,21 @@ impl GpuTrainer {
         Ok((loss / self.batch as f32, data[rows].sqrt()))
     }
 
+    /// Parameters only, from the GPU.
+    pub fn download_params(&self) -> Result<Vec<f32>, GpuError> {
+        let n = self.params as u64 * 4;
+        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("auralis-params-readback"),
+            size: n,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_buffer_to_buffer(&self.mem, 0, &buf, 0, n);
+        self.queue.submit([enc.finish()]);
+        read_back(&self.device, &buf)
+    }
+
     /// Parameters and Adam moments `(params, m, v)` from the GPU.
     pub fn download_state(&self) -> Result<ResidentState, GpuError> {
         let n = self.params as u64 * 4;

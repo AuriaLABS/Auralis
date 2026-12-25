@@ -98,6 +98,9 @@ fn gpu_resident_training_matches_cpu_within_tolerance() {
         assert_eq!(a.clip_applied, b.clip_applied, "paso {step}: decisión de clipping");
         clipped += a.clip_applied as usize;
         assert_eq!(adam_gpu.global_step(), adam_cpu.global_step());
+        if step == 19 {
+            ws_gpu.sync_gpu_resident_params(&mut gpu).unwrap();
+        }
         if step == 29 {
             ws_gpu.sync_gpu_resident(&mut gpu, &mut adam_gpu).unwrap();
         }
