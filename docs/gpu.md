@@ -83,6 +83,30 @@ declaradas. El matmul da 170–520 GFLOP/s en las formas del paso, todas dentro
 de `GPU_MATMUL_REL_BOUND`. La CPU del mismo PC (Ryzen 7 2700X, 8 threads,
 `x86-64-v3`) entrena C1 a unos 2 350 tok/s, contando Adam.
 
+### E4: kernels del paso (2026-12-25)
+
+Misma GPU y driver. El perfil por kernel (`profile |` de `train-bench`) guió
+cada cambio:
+
+| cambio | ms por paso, batch 16 | tok/s |
+|---|---:|---:|
+| punto de partida | 254,9 | 8 033 |
+| matmul con tiles de 64×64 en registros | 187,8 | 10 907 |
+| dK/dV, P·V y dQ con un hilo por componente | 93,5 | 21 895 |
+| sumas por columna con 16 hilos por columna | 84,7 | 24 166 |
+| split-K determinista y puntuaciones de atención por (i, j) | **64,5** | **31 772** |
+
+Batch 1 y 4 quedan en 14,5 y 23,7 ms (8 807 y 21 639 tok/s). En el último
+perfil la matmul es el 51 % del paso a 1,6 TFLOP/s en conjunto; le siguen las
+puntuaciones de atención (12 %) y P·V (7 %). Cada valor se sigue calculando
+en un orden fijo, así que el paso es determinista para una GPU y un driver, y
+coincide con la CPU dentro de las mismas tolerancias.
+
+Un tile de 32×32 para salidas pequeñas se probó y se descartó: 932 GFLOP/s
+frente a 1 870 del de 64×64. Las salidas pequeñas con `k` largo (gradientes de
+pesos) usan split-K: `k` en trozos de al menos 256 que `matmul_reduce` suma en
+orden.
+
 ## Entrenar en GPU: `AURALIS_DEVICE=gpu`
 
 `train` y `train-fresh` calculan el gradiente de cada microbatch en la GPU si
@@ -94,8 +118,9 @@ silencio. La salida lo declara con una línea
 
 - Las mismas ventanas del corpus, en el mismo orden, que la ruta de CPU.
 - Clipping, scheduler, Adam y checkpoints siguen en CPU y no cambian: un
-  checkpoint de GPU tiene el mismo formato y se reanuda igual. Adam sobre
-  4,8M parámetros es una fracción pequeña del paso; no merece la GPU todavía.
+  checkpoint de GPU tiene el mismo formato y se reanuda igual. Con el paso a
+  unos 65 ms, bajar los gradientes y aplicar Adam en CPU pesa cada vez más:
+  pasar Adam a la GPU es el siguiente paso de E4.
 - Curva de pérdida (ADR 0002, punto 3): `tests/gpu_train_curve.rs` entrena 60
   pasos en CPU y en GPU y exige `|Δ| / pérdida ≤ 1e-3` en cada paso
   (medido: 2,3e-7).
