@@ -33,6 +33,9 @@ pub const GPU_TRAIN_LOSS_REL_TOL: f32 = 1e-5;
 pub const GPU_TRAIN_GRAD_TOL: f32 = 1e-4;
 
 const NONE: u32 = u32::MAX;
+/// Products whose output would take fewer 64×64 workgroups than this use the
+/// 32×32 kernel, so long-`k` gradient products still fill the GPU.
+const MATMUL_SMALL_BELOW: u32 = 256;
 const WG: u32 = 64;
 
 const TRAIN_WGSL: &str = r#"
@@ -54,6 +57,11 @@ const BM: u32 = 64u;
 const BK: u32 = 16u;
 var<workgroup> sa: array<f32, 1024>; // [BK][BM]
 var<workgroup> sb: array<f32, 1024>; // [BK][BM]
+// Column reductions (colsum, ln_bwd_params): a 16×16 workgroup owns 16
+// columns; lane l.y sums rows l.y, l.y + 16, … and lane 0 adds the 16
+// partial sums in order. Fixed order, so deterministic.
+var<workgroup> red_a: array<array<f32, 16>, 16>;
+var<workgroup> red_b: array<array<f32, 16>, 16>;
 
 fn mm_a(i: u32, k: u32) -> f32 {
     if (i >= u.a.x || k >= u.a.y) { return 0.0; }
@@ -120,6 +128,49 @@ fn matmul(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: 
     }
 }
 
+// Same product with 32×32 tiles (2×2 cells per thread), for outputs too
+// small to fill the GPU with 64×64 tiles. Same k order per cell.
+var<workgroup> sa2: array<f32, 512>; // [BK][32]
+var<workgroup> sb2: array<f32, 512>;
+@compute @workgroup_size(16, 16)
+fn matmul_small(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let tid = l.y * 16u + l.x;
+    let row0 = w.y * 32u;
+    let col0 = w.x * 32u;
+    var acc0 = vec2<f32>(0.0);
+    var acc1 = vec2<f32>(0.0);
+    let tiles = (u.a.y + BK - 1u) / BK;
+    for (var t = 0u; t < tiles; t = t + 1u) {
+        let k0 = t * BK;
+        for (var r = 0u; r < 2u; r = r + 1u) {
+            let e = tid + r * 256u;
+            var ii = e / BK;
+            var ka = e % BK;
+            if (u.a.w == 2u) { ii = e % 32u; ka = e / 32u; }
+            sa2[ka * 32u + ii] = mm_a(row0 + ii, k0 + ka);
+            var jj = e % 32u;
+            var kb = e / 32u;
+            if (u.a.w == 1u) { jj = e / BK; kb = e % BK; }
+            sb2[kb * 32u + jj] = mm_b(k0 + kb, col0 + jj);
+        }
+        workgroupBarrier();
+        for (var kk = 0u; kk < BK; kk = kk + 1u) {
+            let bo = kk * 32u + l.x;
+            let bv = vec2<f32>(sb2[bo], sb2[bo + 16u]);
+            let ao = kk * 32u + l.y;
+            acc0 = acc0 + sa2[ao] * bv;
+            acc1 = acc1 + sa2[ao + 16u] * bv;
+        }
+        workgroupBarrier();
+    }
+    let i = row0 + l.y;
+    let j = col0 + l.x;
+    mm_store(i, j, acc0.x);
+    mm_store(i, j + 16u, acc0.y);
+    mm_store(i + 16u, j, acc1.x);
+    mm_store(i + 16u, j + 16u, acc1.y);
+}
+
 // ---- embed: a = (rows, t, d, x_ints) b = (tok_emb, pos_emb, out)
 @compute @workgroup_size(64)
 fn embed(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
@@ -174,30 +225,46 @@ fn ln_bwd_x(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups
 }
 
 // ---- layernorm parameter gradients, one thread per column: a = (rows, d) b = (dy, xhat, dgamma, dbeta)
-@compute @workgroup_size(64)
-fn ln_bwd_params(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let j = flat(g, n);
+@compute @workgroup_size(16, 16)
+fn ln_bwd_params(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let j = w.x * 16u + l.x;
     let d = u.a.y;
-    if (j >= d) { return; }
     var sg = 0.0;
     var sb = 0.0;
-    for (var r = 0u; r < u.a.x; r = r + 1u) {
-        let dy = m[u.b.x + r * d + j];
-        sg = sg + dy * m[u.b.y + r * d + j];
-        sb = sb + dy;
+    if (j < d) {
+        for (var r = l.y; r < u.a.x; r = r + 16u) {
+            let dy = m[u.b.x + r * d + j];
+            sg = sg + dy * m[u.b.y + r * d + j];
+            sb = sb + dy;
+        }
     }
-    m[u.b.z + j] = m[u.b.z + j] + sg;
-    m[u.b.w + j] = m[u.b.w + j] + sb;
+    red_a[l.y][l.x] = sg;
+    red_b[l.y][l.x] = sb;
+    workgroupBarrier();
+    if (l.y == 0u && j < d) {
+        var tg = 0.0;
+        var tb = 0.0;
+        for (var q = 0u; q < 16u; q = q + 1u) { tg = tg + red_a[q][l.x]; tb = tb + red_b[q][l.x]; }
+        m[u.b.z + j] = m[u.b.z + j] + tg;
+        m[u.b.w + j] = m[u.b.w + j] + tb;
+    }
 }
 
 // ---- column sum into a gradient: a = (rows, cols) b = (x, out)
-@compute @workgroup_size(64)
-fn colsum(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let j = flat(g, n);
-    if (j >= u.a.y) { return; }
+@compute @workgroup_size(16, 16)
+fn colsum(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let j = w.x * 16u + l.x;
     var s = 0.0;
-    for (var r = 0u; r < u.a.x; r = r + 1u) { s = s + m[u.b.x + r * u.a.y + j]; }
-    m[u.b.y + j] = m[u.b.y + j] + s;
+    if (j < u.a.y) {
+        for (var r = l.y; r < u.a.x; r = r + 16u) { s = s + m[u.b.x + r * u.a.y + j]; }
+    }
+    red_a[l.y][l.x] = s;
+    workgroupBarrier();
+    if (l.y == 0u && j < u.a.y) {
+        var t = 0.0;
+        for (var q = 0u; q < 16u; q = q + 1u) { t = t + red_a[q][l.x]; }
+        m[u.b.y + j] = m[u.b.y + j] + t;
+    }
 }
 
 // ---- attention. a = (batch, t, heads, hd) b = (q, k, v, out_or_dout) c = (probs, ds, dq_or_dk, dv) d.x = scale bits
@@ -394,6 +461,7 @@ fn emb_pos(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups)
 #[derive(Clone, Copy, Debug)]
 enum Kernel {
     Matmul,
+    MatmulSmall,
     Embed,
     LnFwd,
     LnBwdX,
@@ -410,8 +478,9 @@ enum Kernel {
     EmbPos,
 }
 
-const KERNELS: [(Kernel, &str); 15] = [
+const KERNELS: [(Kernel, &str); 16] = [
     (Kernel::Matmul, "matmul"),
+    (Kernel::MatmulSmall, "matmul_small"),
     (Kernel::Embed, "embed"),
     (Kernel::LnFwd, "ln_fwd"),
     (Kernel::LnBwdX, "ln_bwd_x"),
@@ -644,19 +713,26 @@ impl GpuTrainer {
                   bias: u32,
                   add: u32,
                   acc: bool| {
+            let big = cols.div_ceil(64) * rows.div_ceil(64);
+            let (kernel, tile) = if big < MATMUL_SMALL_BELOW { (Kernel::MatmulSmall, 32) } else { (Kernel::Matmul, 64) };
             ops.push(Op {
-                kernel: Kernel::Matmul,
+                kernel,
                 uniform: uni(
                     [rows, inner, cols, form],
                     [a_off, b_off, o_off, bias],
                     [add, acc as u32, 0, 0],
                     [0; 4],
                 ),
-                groups: (cols.div_ceil(64), rows.div_ceil(64)),
+                groups: (cols.div_ceil(tile), rows.div_ceil(tile)),
             });
         };
         let one = |ops: &mut Vec<Op>, kernel: Kernel, n: usize, u: [u32; 16]| {
-            ops.push(Op { kernel, uniform: u, groups: groups_1d(n) });
+            let groups = match kernel {
+                // One 16×16 workgroup per 16 columns (column reductions).
+                Kernel::Colsum | Kernel::LnBwdParams => ((n as u32).div_ceil(16).max(1), 1),
+                _ => groups_1d(n),
+            };
+            ops.push(Op { kernel, uniform: u, groups });
         };
         let (ab, abt, atb) = (0u32, 1u32, 2u32);
 
@@ -938,8 +1014,8 @@ impl GpuTrainer {
     }
 }
 
-/// One kernel's share of a step: name, seconds and number of dispatches.
-pub type KernelTime = (&'static str, f64, usize);
+/// One kernel's share of a step: name, seconds, dispatches and FLOPs (matmuls).
+pub type KernelTime = (&'static str, f64, usize, f64);
 
 impl GpuTrainer {
     /// GPU time of each kernel in one step, for finding where a step goes.
@@ -961,9 +1037,11 @@ impl GpuTrainer {
         let mut per: Vec<KernelTime> = Vec::new();
         let mut flops = 0.0f64;
         for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
-            if matches!(op.kernel, Kernel::Matmul) {
+            let mut op_flops = 0.0;
+            if matches!(op.kernel, Kernel::Matmul | Kernel::MatmulSmall) {
                 let [rows, inner, cols, ..] = op.uniform;
-                flops += 2.0 * rows as f64 * inner as f64 * cols as f64;
+                op_flops = 2.0 * rows as f64 * inner as f64 * cols as f64;
+                flops += op_flops;
             }
             let mut best = f64::INFINITY;
             for _ in 0..3 {
@@ -988,8 +1066,9 @@ impl GpuTrainer {
                 Some(e) => {
                     e.1 += best;
                     e.2 += 1;
+                    e.3 += op_flops;
                 }
-                None => per.push((name, best, 1)),
+                None => per.push((name, best, 1, op_flops)),
             }
         }
         per.sort_by(|a, b| b.1.total_cmp(&a.1));

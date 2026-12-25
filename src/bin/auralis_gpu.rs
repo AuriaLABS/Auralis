@@ -181,9 +181,9 @@ fn train_bench(ctx: &GpuContext) -> ExitCode {
             match trainer.profile_kernels(&data.inputs, &data.targets, 5) {
                 Ok((per, flops)) => {
                     let total: f64 = per.iter().map(|e| e.1).sum();
-                    for (name, secs, n) in &per {
-                        let extra = if *name == "matmul" {
-                            format!(", {:.0} GFLOP/s", flops / secs / 1e9)
+                    for (name, secs, n, f) in &per {
+                        let extra = if *f > 0.0 {
+                            format!(", {:.0} GFLOP/s", f / secs / 1e9)
                         } else {
                             String::new()
                         };
@@ -193,7 +193,13 @@ fn train_bench(ctx: &GpuContext) -> ExitCode {
                             100.0 * secs / total
                         );
                     }
-                    println!("profile | batch={b} suma {:.1} ms; matmul {:.1} GFLOP por paso", total * 1000.0, flops / 1e9);
+                    let mm: f64 = per.iter().filter(|e| e.3 > 0.0).map(|e| e.1).sum();
+                    println!(
+                        "profile | batch={b} suma {:.1} ms; matmul {:.1} GFLOP por paso, {:.0} GFLOP/s en conjunto",
+                        total * 1000.0,
+                        flops / 1e9,
+                        flops / mm / 1e9
+                    );
                 }
                 Err(e) => eprintln!("auralis-gpu | profile batch={b}: {e}"),
             }
