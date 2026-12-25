@@ -5,9 +5,10 @@ módulos. Este roadmap ordena el trabajo por **capacidad medible**: cada hito es
 un modelo que baja de un listón concreto, y el resto del trabajo existe para
 llegar a ese hito.
 
-No hay fechas. Cada hito se cierra con un criterio de salida que se puede
-reproducir. Una fecha que no se cumple no dice nada; un listón que no se pasa
-dice qué falta.
+Los hitos no tienen fecha. Cada uno se cierra con un criterio de salida que se
+puede reproducir: si no se cumple una fecha, no aprendemos nada; si no se pasa
+un listón, sabemos qué falta. Los plazos orientativos de la propuesta se quedan
+en la propuesta.
 
 - Madurez por fase y snapshot cuantitativo: issue #217.
 - Prioridad y WIP: issue #147.
@@ -15,172 +16,191 @@ dice qué falta.
 
 ## Norte
 
-Construir una inteligencia artificial propia desde los fundamentos, capaz de
-aprender, razonar, usar herramientas, mantener memoria, investigar y mejorar
-de forma controlada su propia arquitectura. A largo plazo, competir con los
-sistemas más avanzados por **capacidad real y eficiencia**, no solo por escala.
+Construir una inteligencia artificial propia desde los fundamentos: un modelo
+**multilingüe con el español como lengua principal**, **multimodal** (texto,
+imagen, audio y vídeo) y **entrenado en una red de máquinas distribuidas**.
+Debe aprender, razonar, usar herramientas, mantener memoria y mejorar su propia
+arquitectura de forma controlada.
+
+No buscamos ganar a los laboratorios grandes en su terreno, que es el cómputo
+centralizado. Buscamos ganar donde la escala sola no basta:
+
+1. **Entrenamiento distribuido y verificable.** El determinismo bit a bit
+   permite que cualquier nodo compruebe el trabajo de otro: *prueba de
+   aprendizaje*.
+2. **Expertos repartidos por la red** (MoE): la capacidad crece al añadir
+   nodos, no al comprar una máquina mayor.
+3. **Memoria y aprendizaje continuo,** sin reentrenar desde cero.
+4. **El español primero,** con las demás lenguas y modalidades por etapas.
 
 ---
 
-# Diagnóstico (2026-12-22)
+# Diagnóstico (2026-12-25)
 
 **La plataforma es sólida.** Formatos versionados, fallo cerrado, contratos
-con tests, determinismo bit a bit, reproducibilidad, resultados negativos
+con tests, determinismo bit a bit, reproducibilidad y resultados negativos
 conservados, todo desde cero en Rust.
 
-**La capacidad es mínima.** El modelo más grande entrenado tiene 221k
-parámetros y, sobre la novela completa del Quijote, baja de un trigrama
-interpolado (pérdida de validación 2.348 frente a 2.537;
-[genesis-evidence.md](docs/genesis-evidence.md)). Agentes, ciclo científico,
-multimodal, MoE y Scale tienen contratos y tests, pero todavía no hay un
-modelo con capacidad suficiente para que funcionen de verdad.
+**C1 está cumplido** ([c1-evidence.md](docs/c1-evidence.md)). Un modelo de 5,4 M
+parámetros, entrenado con unos 100 M de tokens de 173 libros en español, deja
+el test en 3,318 ± 0,006 con tres semillas, frente a 3,880 del trigrama. Se
+entrenó una semilla en CPU y dos en GPU con el mismo resultado. Escribe con la
+forma del español pero todavía no tiene coherencia de fondo.
 
-**El techo es el cómputo.** Medido en un runner de 2 núcleos, un modelo de
-4.8M parámetros (6 capas, d=256, contexto 128) entrenaba a unos 180 tokens/s
-con un núcleo antes de #390 y a unos 315 después; con 2 threads, unos 440.
-Entrenar ese modelo con 100M de tokens lleva días; uno de 124M parámetros,
-del orden de años. **El siguiente salto depende de la velocidad del motor, no
-de más infraestructura.**
+**El techo sigue siendo el cómputo.** El motor ya rinde unos 2 300 tok/s en una
+CPU de 8 núcleos y unos 5 800 tok/s en una RTX 3060 (backend wgpu,
+[gpu.md](docs/gpu.md)). La matmul en GPU va a 170–520 GFLOP/s, lejos de lo que
+da la tarjeta. C2 pide un motor GPU varias veces más rápido y, después, varias
+máquinas.
 
 ---
 
 # Hitos de capacidad
 
 Cada hito fija modelo, datos y listón. Los listones se miden en test, contra
-los baselines n-grama que ya imprime `train`, con al menos 3 semillas.
+los baselines n-grama que imprime `train`, con al menos 3 semillas.
 
 ## C0 — Aprende algo (hecho)
 
 221k parámetros, Quijote completo (2 MB). Baja del trigrama: 2.348 frente a
 2.537 en validación; reanudación idéntica byte a byte.
 
-## C1 — Escribe frases
+## C1 — Escribe frases (hecho)
 
-- **Modelo:** del orden de 5M parámetros (referencia: 6×256, contexto 128).
-- **Datos:** corpus de dominio público en castellano de al menos 20 MB,
-  versionado con dataset manifest v2 (#123).
-- **Entrenamiento:** del orden de 100M tokens.
-- **Listón:** pérdida en test al menos 0.25 nats/token por debajo del
-  trigrama interpolado, con la dispersión entre semillas publicada (#106);
-  muestras publicadas junto a las métricas.
-- **Requiere:** motor ≥ 1 500 tokens/s en el modelo de referencia con 2
-  núcleos (hito E1), para que un entrenamiento quepa en horas y no en días.
-- **Listón concreto sobre `c1-es`:** el trigrama interpolado da 3,880 nats/token
-  en test (2,85 caracteres por token, vocabulario de 1 293), así que C1 exige
-  **≤ 3,630**. La evaluación del modelo usa `--eval-windows` con su error
-  estándar; el trigrama usa el split completo.
-- **Estado: cumplido** ([c1-evidence.md](docs/c1-evidence.md)). Tres semillas,
-  una en CPU (exacta) y dos en GPU (RTX 3060, tolerante): test final
-  3,318 ± 0,006 entre semillas, entre 0,557 y 0,568 nats/token por debajo del
-  trigrama (3,880), frente a los 0,25 exigidos. Todas bajo el listón de 3,630.
-- **Cómo lanzarlo:** `scripts/train_c1.sh [SEED]`, una vez por semilla (C1 pide
-  al menos tres). 49 000 pasos × batch 16 × contexto 128 ≈ 100 M tokens, con
-  500 pasos de warmup y coseno hasta el 10 %
-  (`examples/scheduler-c1-cosine-49000.cfg`). Entrena por tramos de 2 000
-  pasos que se reanudan exactamente (dos tramos dan el mismo checkpoint, byte
-  a byte, que una tirada continua), así que se puede parar y volver a lanzar.
-  Tras cada tramo añade la validación, con su error estándar, a
-  `runs/c1/seed-N/curve.tsv`. El test y el trigrama solo se calculan en el
-  último tramo (`--skip-test` en los anteriores), así que el test se lee una
-  sola vez.
-- **Evidencia:** `scripts/c1_report.sh > docs/c1-evidence.md` junta las
-  semillas. Da el test y la validación finales de cada una con su error
-  estándar, la media y la desviación entre semillas, el margen frente al
-  trigrama y el veredicto contra el listón. Añade la curva de validación y
-  muestras reproducibles (`auralis sample`), con el sha256 de cada checkpoint.
+- **Modelo:** 5,4 M parámetros (6×256, contexto 128).
+- **Datos:** `c1-es`, 173 libros en español de dominio público, 77 M
+  caracteres, con dataset manifest v2 ([dataset.md](docs/dataset.md)).
+- **Entrenamiento:** 49 000 pasos × batch 16 × contexto 128 ≈ 100 M tokens,
+  en tramos reanudables de forma exacta (`scripts/train_c1.sh`).
+- **Listón:** test ≤ 3,630, es decir, el trigrama menos 0,25.
+- **Resultado:** 3,318 ± 0,006, con un margen de entre 0,557 y 0,568 en cada
+  semilla. Evidencia, curvas, muestras y sha256 en
+  [c1-evidence.md](docs/c1-evidence.md), generada con `scripts/c1_report.sh`.
 
-## C2 — Escribe párrafos
+## C2 — Escribe párrafos, en español y otras lenguas
 
-- **Modelo:** 25–50M parámetros, contexto 256 o más.
-- **Datos:** corpus de al menos 500 MB, multilingüe con el español como lengua
-  principal. **Política de datos desde C2:** se aceptan licencias abiertas
-  (con atribución o *share-alike*, por ejemplo CC BY-SA) y conjuntos web
-  publicados para entrenar modelos que documentan su procedencia, como
-  FineWeb-2 en español y Wikipedia en español, además del dominio público.
-  Cada fuente va al dataset manifest con su licencia y procedencia; el texto
-  en bruto no se sube al repositorio, solo los manifests y los scripts que lo
-  reconstruyen; el model card lista las fuentes y sus obligaciones de
-  atribución. No se rastrea la web por cuenta propia.
-- **Listón:** fijado al cerrar C1, con la misma metodología.
-- **Requiere:** backend GPU contra la referencia CPU (#68) o un motor CPU
-  mucho más rápido (E2/E3).
+- **Modelo:** 25–50 M parámetros, contexto 512.
+- **Tokenizador:** BPE sobre bytes, de unos 32k tokens, entrenado con la mezcla
+  multilingüe. Así ningún texto queda fuera del vocabulario.
+- **Datos:** al menos 2 000 M de tokens. La mitad o más, en español; el resto,
+  inglés, portugués, catalán, francés, italiano y código.
+- **Política de datos:**
+  - Se aceptan dominio público, licencias abiertas (con atribución o
+    *share-alike*, por ejemplo CC BY-SA) y conjuntos web publicados para
+    entrenar modelos que documentan su procedencia, como FineWeb-2 en español
+    y Wikipedia en español.
+  - Cada fuente va al dataset manifest con su licencia y procedencia.
+  - El texto en bruto no se sube al repositorio: solo los manifests y los
+    scripts que lo reconstruyen.
+  - El model card lista las fuentes y sus obligaciones de atribución.
+  - No se rastrea la web por cuenta propia.
+- **Listón:** test por debajo del 5-grama interpolado en cada lengua con peso
+  propio, con la misma metodología que C1. Además, una evaluación propia en
+  español, que se publica antes de puntuar: completar frases, seguir un hilo
+  en un párrafo y responder preguntas cortas sobre un texto.
+- **Requiere:** E4 (motor GPU rápido) y lectura de datos por shards (#124).
 
-## C3 — Modelo de escala útil
+## C3 — Modelo útil en una red
 
-100M+ parámetros en GPU. Aquí empiezan a tener sentido de verdad el agente,
-el ciclo científico, el multimodal y Scale con hardware real.
+- **Modelo:** 300 M–1 000 M parámetros, denso o MoE, entrenado en varias
+  máquinas con D2.
+- **Listón:** evaluación en español y en dos lenguas más, fijada al cerrar C2.
+  Aquí empiezan a tener sentido de verdad el agente, el ciclo científico y la
+  memoria.
+
+## C4 — Multimodal
+
+Por etapas, cada una con su listón:
+
+1. **Imagen → texto:** describir y responder sobre imágenes, con un encoder de
+   parches entrenado aquí.
+2. **Audio → texto:** transcripción y comprensión de voz en español.
+3. **Vídeo:** fotogramas y audio, sobre los dos anteriores.
+4. **Generación:** de imagen y de voz, cuando las anteriores estén medidas.
+
+Los contratos de multimodal que ya están en `main` son el punto de partida.
 
 ---
 
 # Frentes de trabajo, por prioridad
 
-## 1. Motor (prioridad máxima)
-
-Medido siempre en el modelo de referencia (6×256, contexto 128, batch 4) en
-el mismo runner; el baseline es el commit anterior a #390.
+## 1. Motor GPU (prioridad máxima)
 
 | Hito | Objetivo | Cómo |
 |---|---|---|
 | E0 | ≈315 tok/s (1 thread), ≈440 (2) | #390: backward en forma axpy, **bit a bit idéntico** |
-| E1 | ≥ 1 500 tok/s con 2 núcleos | **cumplido** en el runner (AMD EPYC 7763, build `x86-64-v3`, 2 threads): 1 649 tok/s exacto, 1 845 con `AURALIS_KERNELS=fast` ([§7.3f](docs/ENGINE_ARCHITECTURE.md)). Exacto: tiles en registros (#392, #395), GELU y atención (#393); tolerante: `tanh` racional y FMA (#396) |
+| E1 | ≥ 1 500 tok/s con 2 núcleos | **cumplido**: 1 649 tok/s exacto, 1 845 con `AURALIS_KERNELS=fast` ([§7.3f](docs/ENGINE_ARCHITECTURE.md)) |
 | E2 | decisión sobre el contrato numérico | decidido: [ADR 0002](docs/adr/0002-kernel-numeric-contract.md) y su enmienda 1 (exacto por defecto, `fast` declarado y testeado) |
-| E3 | backend GPU (#68) | requisito de C2 |
+| E3 | backend GPU (#68) | **cumplido**: wgpu, `--features gpu`, C1 entrenado en GPU ([gpu.md](docs/gpu.md)) |
+| E4 | ≥ 4 TFLOP/s en matmul y ≥ 30 000 tok/s en el modelo de referencia, en una RTX 3060 | matmul con tiles en memoria compartida; Adam y clipping en GPU; buffers partidos por encima de 2 GiB; precisión mixta declarada |
+| E5 | modelos de 300 M+ en una GPU de 12 GB | recomputación de activaciones, optimizador por shards, fp16/bf16 con pérdida escalada |
 
 Regla: un kernel nuevo es exacto respecto a la referencia, o declara su
 tolerancia y la decisión E2 lo autoriza. Nunca se cambia la numérica en
 silencio.
 
-## 2. Datos
+## 2. Red distribuida (eje principal desde C2)
+
+El transporte simulado, los collectives y el checkpoint distribuido ya están
+en `main` ([collectives.md](docs/collectives.md),
+[dist-checkpoint.md](docs/dist-checkpoint.md), [recovery.md](docs/recovery.md)).
+Ahora tienen que funcionar con máquinas reales.
+
+| Hito | Objetivo |
+|---|---|
+| D1 | Transporte real en LAN (TCP) con los mismos contratos que el simulado. Entrenamiento con datos en paralelo en 2–4 máquinas, con el mismo checkpoint que en una sola máquina, byte a byte, en modo exacto. |
+| D2 | Entrenamiento con poca comunicación (estilo DiLoCo): cada nodo da cientos de pasos locales y solo se sincroniza de vez en cuando. Debe funcionar por internet doméstico y perder poco frente a D1. |
+| D3 | Nodos que entran y salen, se caen y se recuperan sin parar el entrenamiento. |
+| D4 | Prueba de aprendizaje: otro nodo reproduce un tramo y comprueba su resultado. Así se puede aceptar trabajo de máquinas de las que no nos fiamos. |
+| D5 | Expertos (MoE) alojados en nodos distintos, con enrutado y tolerancia a fallos. |
+
+La integración con PulseDAG (registro de trabajo verificado e incentivos) se
+decide después de D4.
+
+## 3. Datos
 
 - Dataset manifest v2 (#123, PR #388): identidad verificable del corpus.
-- **Corpus C1:** hecho. `c1-es`: 173 libros, 77 M caracteres, dominio público
-  también en España y la UE, desde commits fijados
-  (`scripts/fetch_c1_corpus.sh`, [dataset.md](docs/dataset.md)).
-- BPE incremental, exacto respecto a la definición directa: el corpus
-  completo se ajusta en 19 s y se codifica en 15 s.
-- Evaluación del holdout acotada y paralela (`--eval-windows N`, #401).
-- #124: lectura sharded con reanudación exacta, cuando el corpus deje de
-  caber cómodo en memoria.
-- #138: cache de tokenización.
+- **Corpus C1:** hecho. `c1-es`: 173 libros de dominio público, 77 M
+  caracteres (`scripts/fetch_c1_corpus.sh`).
+- **Corpus C2:** scripts que descargan, filtran (lengua, calidad,
+  duplicados) y escriben shards con su manifest, para cada fuente aceptada.
+- BPE incremental y exacto, en versión sobre bytes, para el tokenizador de C2.
+- Evaluación acotada y paralela (`--eval-windows N`, #401).
+- #124: lectura por shards con reanudación exacta.
+- #138: caché de tokenización.
 
-## 3. Modelo de referencia
+## 4. Memoria y aprendizaje continuo
 
-Hecho: C1 entrenado y documentado en [c1-evidence.md](docs/c1-evidence.md)
-(métricas por semilla, curvas, muestras reproducibles y sha256 de cada
-checkpoint). Falta publicar los checkpoints como adjuntos de la release.
+Desde C2: memoria externa consultable (ya hay contrato), y ajuste continuo que
+se mide contra el olvido de lo aprendido antes.
 
-## 4. Release
+## 5. Release
 
-La release deja de ser un fin en sí misma y pasa a empaquetar un hito:
-**v1.0 = plataforma reproducible + modelo C1 publicado**. Las herramientas ya
-existen ([rc-gate.md](docs/rc-gate.md), [baselines.md](docs/baselines.md)):
-#121, #122, freeze, candidato con umbrales publicados antes de puntuar, soak,
-go/no-go humano ([rc.md](docs/rc.md)), tag y post-tag
-([post-tag.md](docs/post-tag.md)).
+**v1.0 = plataforma reproducible + modelo C1 publicado**, con los checkpoints
+como adjuntos. Las herramientas ya existen ([rc-gate.md](docs/rc-gate.md),
+[baselines.md](docs/baselines.md)): #121, #122, freeze, candidato con umbrales
+publicados antes de puntuar, soak, go/no-go humano ([rc.md](docs/rc.md)), tag
+y post-tag ([post-tag.md](docs/post-tag.md)).
 
-## 5. Endurecer lo que se usa
+## 6. Endurecer lo que se usa
 
-Solo lo que toca un usuario de C1: #146 auditoría de parsers, #92 errores
-estables, #126 migraciones de formatos.
+#146 auditoría de parsers, #92 errores estables, #126 migraciones de formatos.
 
 ---
 
-# Congelado hasta C1
+# Qué se reactiva y cuándo
 
-No se abren módulos ni contratos nuevos en estas áreas; se aceptan arreglos
-de bugs y cambios que pida el camino de C1. Se reactivan cuando exista un
-modelo sobre el que tengan sentido.
+Las áreas congeladas hasta C1 se reactivan por orden, cuando haya un modelo
+sobre el que tengan sentido. Lo ya hecho sigue con sus contratos y tests en CI.
 
 | Área | Estado en `main` | Se reactiva en |
 |---|---|---|
-| Brain: variantes nuevas | RoPE, ALiBi, GQA/MQA, atención local, MoE, recurrencia, memoria externa | C1, con A/B sobre el modelo de referencia |
-| Agent | tools, permisos, planner, sesiones, API local | C2 |
-| Scientist | registry, runner, review, campañas | C2 |
-| Multimodal | contratos y encoders de visión, audio y vídeo | C2 |
-| Scale sobre transporte simulado | collectives, data parallel, sharding, checkpoint distribuido, recuperación ([collectives.md](docs/collectives.md), [recovery.md](docs/recovery.md)) | E3 / C3, con hardware real |
-| Research Platform | Pareto, búsqueda, suites | C1, para comparar candidatos |
-
-Lo ya hecho en estas áreas no se pierde: sus contratos y tests siguen en CI.
+| Brain: variantes | RoPE, ALiBi, GQA/MQA, atención local, MoE, recurrencia, memoria externa | ahora, con A/B sobre el modelo de C1 antes de fijar la arquitectura de C2 |
+| Scale sobre transporte simulado | collectives, data parallel, sharding, checkpoint distribuido, recuperación | ahora, como base de D1 |
+| Research Platform | Pareto, búsqueda, suites | ahora, para comparar los candidatos de C2 |
+| Multimodal | contratos y encoders de visión, audio y vídeo | C4, etapa 1 tras C2 |
+| Agent | tools, permisos, planner, sesiones, API local | C3 |
+| Scientist | registry, runner, review, campañas | C3 |
 
 ---
 
@@ -204,12 +224,17 @@ Propuestas para el board; se aplican cuando las acepte.
 # Decisiones abiertas para el board
 
 1. ~~**Contrato numérico (E2).**~~ Decidido en el
-   [ADR 0002](docs/adr/0002-kernel-numeric-contract.md) (enmienda 1: exacto por
-   defecto, kernels tolerantes con `AURALIS_KERNELS=fast`).
-2. **Genesis a 100 %**, con la evidencia que ya está en `main`.
-3. **Pesos del índice v1** frente a este roadmap: Scale pesa 18 % pero el
-   perfil deja multi-GPU fuera de v1.0.
-4. **Cerrar los issues de Scale con el scope cubierto** (#103, #70, #71, #72).
+   [ADR 0002](docs/adr/0002-kernel-numeric-contract.md).
+2. **Adoptar esta visión:** red distribuida como eje, español primero,
+   multimodal por etapas.
+3. **Red abierta o de confianza:** ¿D2 y D3 solo con máquinas propias y de
+   colaboradores conocidos, o abiertas desde D4?
+4. **Incentivos:** si los nodos reciben algo a cambio y si eso pasa por
+   PulseDAG.
+5. **Cuándo abrir a colaboradores** de cómputo y de datos.
+6. **Licencia de los pesos,** compatible con datos CC BY-SA.
+7. **Pesos del índice v1** frente a este roadmap.
+8. **Cerrar los issues de Scale con el scope cubierto** (#103, #70, #71, #72).
 
 ---
 
@@ -220,15 +245,15 @@ técnico del motor: [docs/ENGINE_ARCHITECTURE.md](docs/ENGINE_ARCHITECTURE.md).
 
 | Fase | Qué es | Estado |
 |---|---|---|
-| 0.1 Genesis | ciclo completo desde cero | evidencia sobre texto real; pendiente de cierre formal |
+| 0.1 Genesis | ciclo completo desde cero | hecha |
 | 0.2 Foundation | batching, splits, métricas, sampling, formatos | hecha |
-| 0.3 Engine | kernels CPU, backend, perfiles | hecha; el frente 1 la continúa |
-| 0.4 Brain | arquitectura configurable y variantes | congelada hasta C1 |
-| 0.5 Agent | herramientas y ejecución controlada | congelada hasta C2 |
-| 0.6 Scientist | investigación asistida | congelada hasta C2 |
-| 0.7 Multimodal | modalidades y fusión | congelada hasta C2 |
-| 0.8 Scale | GPU y entrenamiento distribuido | referencia sobre mock hecha; GPU en E3 |
-| 0.9 Research Platform | experimentos reproducibles | congelada hasta C1 |
+| 0.3 Engine | kernels CPU y GPU, backend, perfiles | hecha; el frente 1 la continúa |
+| 0.4 Brain | arquitectura configurable y variantes | se reactiva para C2 |
+| 0.5 Agent | herramientas y ejecución controlada | congelada hasta C3 |
+| 0.6 Scientist | investigación asistida | congelada hasta C3 |
+| 0.7 Multimodal | modalidades y fusión | congelada hasta C4 |
+| 0.8 Scale | GPU y entrenamiento distribuido | GPU hecha; red real en el frente 2 |
+| 0.9 Research Platform | experimentos reproducibles | se reactiva para C2 |
 | 1.0 Release | sistema completo y reproducible | empaqueta C1 |
 
 ---
