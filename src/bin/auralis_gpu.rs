@@ -303,6 +303,9 @@ fn c2_bench(ctx: &GpuContext) -> ExitCode {
             Ok(t) => {
                 let (buffers, bytes) = t.memory();
                 println!("c2 | batch={batch}: {} MiB en {buffers} buffers", bytes >> 20);
+                drop(t);
+                // Let wgpu free those buffers before the training ones exist.
+                let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
             }
             Err(e) => {
                 println!("c2 | batch={batch}: no cabe: {e}");
@@ -339,6 +342,31 @@ fn c2_bench(ctx: &GpuContext) -> ExitCode {
                 (batch * cfg.block) as f64 / (med / 1000.0)
             );
         }
+        drop(ws);
+        let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
+    }
+    // Where a C2 step goes, at the smallest batch asked for.
+    let batch = std::env::args().skip(2).filter_map(|b| b.parse().ok()).min().unwrap_or(4usize);
+    let trainer = match GpuTrainer::new(ctx, &gpt, batch, cfg.block) {
+        Ok(t) => t,
+        Err(e) => {
+            println!("c2 | perfil batch={batch}: {e}");
+            return ExitCode::SUCCESS;
+        }
+    };
+    let s: Vec<usize> = tokens[..(cfg.block + 1) * batch].to_vec();
+    let inputs: Vec<Vec<usize>> = (0..batch).map(|b| s[b * (cfg.block + 1)..b * (cfg.block + 1) + cfg.block].to_vec()).collect();
+    let targets: Vec<Vec<usize>> = (0..batch).map(|b| s[b * (cfg.block + 1) + 1..(b + 1) * (cfg.block + 1)].to_vec()).collect();
+    match trainer.profile_kernels(&inputs, &targets, 2) {
+        Ok((per, flops)) => {
+            let total: f64 = per.iter().map(|e| e.1).sum();
+            for (name, secs, n, f) in per.iter().take(8) {
+                let extra = if *f > 0.0 { format!(", {:.0} GFLOP/s", f / secs / 1e9) } else { String::new() };
+                println!("c2 | perfil batch={batch} {name:<14} {:>7.1} ms {:>5.1} %  ({n} dispatches{extra})", secs * 1000.0, 100.0 * secs / total);
+            }
+            println!("c2 | perfil batch={batch} suma {:.0} ms; matmul {:.0} GFLOP por paso", total * 1000.0, flops / 1e9);
+        }
+        Err(e) => println!("c2 | perfil batch={batch}: {e}"),
     }
     ExitCode::SUCCESS
 }

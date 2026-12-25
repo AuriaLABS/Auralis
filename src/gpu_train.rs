@@ -1003,6 +1003,8 @@ impl GpuTrainer {
         let queue = ctx.queue().clone();
         // One buffer per arena buffer in use; the unused bindings get a
         // one-element placeholder.
+        // Out-of-memory is an error here, not a panic of wgpu's default handler.
+        let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let mems: Vec<wgpu::Buffer> = (0..GPU_MAX_BUFFERS)
             .map(|b| {
                 let elems = a.used.get(b).copied().unwrap_or(0).max(1);
@@ -1016,6 +1018,12 @@ impl GpuTrainer {
             .collect();
         let buffers = a.used.len();
         let total_bytes = a.total_bytes();
+        if let Some(e) = pollster::block_on(oom.pop()) {
+            return Err(GpuError::Device(format!(
+                "sin memoria en la GPU para {} MiB en {buffers} buffers: {e}",
+                total_bytes >> 20
+            )));
+        }
         let mem = mems[0].clone();
         queue.write_buffer(&mem, 0, bytemuck::cast_slice(&host_params));
         let ints = device.create_buffer(&wgpu::BufferDescriptor {
