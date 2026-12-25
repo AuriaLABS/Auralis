@@ -20,8 +20,9 @@ Primer tramo hacia entrenar C1 en GPU:
 - `GpuContext::new()` elige el adaptador de alto rendimiento. Una emulación
   por CPU (lavapipe, WARP) se rechaza salvo con `AURALIS_GPU_ALLOW_SOFTWARE=1`,
   que usan los tests.
-- `matmul` en las tres formas del modelo (`A·B`, `A·Bᵀ`, `Aᵀ·B`), con tiles
-  de 16×16 en memoria compartida.
+- `matmul` en las tres formas del modelo (`A·B`, `A·Bᵀ`, `Aᵀ·B`). Cada
+  workgroup de 16×16 hilos calcula un tile de 64×64 celdas (4×4 por hilo, en
+  registros), con bloques de 16 en `k` en memoria compartida (E4, primer paso).
 - **Contrato numérico (ADR 0002): kernel tolerante y determinista.** Cada
   celda la calcula un solo hilo sumando `k = 0..inner` en orden, así que el
   resultado no depende de la GPU ni del reparto en workgroups. El driver puede
@@ -64,6 +65,8 @@ minibatch que `batch::backward_batch_into`.
   Cada paso va en su propio envío: Windows reinicia una GPU cuyo envío dura
   más de unos 2 s (TDR) y wgpu lo da como dispositivo perdido. Medir 20 pasos
   en un solo envío lo provocó en una RTX 3060.
+  Con el batch pedido añade un perfil por kernel (`profile |`): tiempo de
+  cada kernel en un paso y GFLOP/s de la matmul.
 
 ### Primera medición en hardware real
 

@@ -43,14 +43,18 @@ struct U { a: vec4<u32>, b: vec4<u32>, c: vec4<u32>, d: vec4<u32> }
 @group(0) @binding(2) var<uniform> u: U;
 
 const NONE: u32 = 0xffffffffu;
-const T: u32 = 16u;
-var<workgroup> ta: array<array<f32, 16>, 16>;
-var<workgroup> tb: array<array<f32, 16>, 16>;
 
 fn flat(g: vec3<u32>, n: vec3<u32>) -> u32 { return g.x + g.y * n.x * 64u; }
 
 // ---- matmul: out = [add +] (A·B [+ bias]) [+ out]
 // a = (rows, inner, cols, form) b = (a_off, b_off, o_off, bias_off) c = (add_off, accumulate)
+// Register-blocked: a 16×16 workgroup computes a 64×64 tile, each thread the
+// 4×4 cells (l.y + 16r, l.x + 16c). Every cell still sums k = 0, 1, … in order.
+const BM: u32 = 64u;
+const BK: u32 = 16u;
+var<workgroup> sa: array<f32, 1024>; // [BK][BM]
+var<workgroup> sb: array<f32, 1024>; // [BK][BM]
+
 fn mm_a(i: u32, k: u32) -> f32 {
     if (i >= u.a.x || k >= u.a.y) { return 0.0; }
     if (u.a.w == 2u) { return m[u.b.x + k * u.a.x + i]; }
@@ -61,26 +65,58 @@ fn mm_b(k: u32, j: u32) -> f32 {
     if (u.a.w == 1u) { return m[u.b.y + j * u.a.y + k]; }
     return m[u.b.y + k * u.a.z + j];
 }
+fn mm_store(i: u32, j: u32, acc: f32) {
+    if (i >= u.a.x || j >= u.a.z) { return; }
+    let o = u.b.z + i * u.a.z + j;
+    var v = acc;
+    if (u.b.w != NONE) { v = v + m[u.b.w + j]; }
+    if (u.c.x != NONE) { v = m[u.c.x + i * u.a.z + j] + v; }
+    if (u.c.y == 1u) { v = m[o] + v; }
+    m[o] = v;
+}
 @compute @workgroup_size(16, 16)
-fn matmul(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
-    let i = g.y;
-    let j = g.x;
-    var acc = 0.0;
-    let tiles = (u.a.y + T - 1u) / T;
+fn matmul(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let tid = l.y * 16u + l.x;
+    let row0 = w.y * BM;
+    let col0 = w.x * BM;
+    var acc0 = vec4<f32>(0.0);
+    var acc1 = vec4<f32>(0.0);
+    var acc2 = vec4<f32>(0.0);
+    var acc3 = vec4<f32>(0.0);
+    let tiles = (u.a.y + BK - 1u) / BK;
     for (var t = 0u; t < tiles; t = t + 1u) {
-        ta[l.y][l.x] = mm_a(i, t * T + l.x);
-        tb[l.y][l.x] = mm_b(t * T + l.y, j);
+        let k0 = t * BK;
+        for (var r = 0u; r < 4u; r = r + 1u) {
+            let e = tid + r * 256u;
+            // Walk memory contiguously in whichever layout A and B are stored.
+            var ii = e / BK;
+            var ka = e % BK;
+            if (u.a.w == 2u) { ii = e % BM; ka = e / BM; }
+            sa[ka * BM + ii] = mm_a(row0 + ii, k0 + ka);
+            var jj = e % BM;
+            var kb = e / BM;
+            if (u.a.w == 1u) { jj = e / BK; kb = e % BK; }
+            sb[kb * BM + jj] = mm_b(k0 + kb, col0 + jj);
+        }
         workgroupBarrier();
-        for (var kk = 0u; kk < T; kk = kk + 1u) { acc = acc + ta[l.y][kk] * tb[kk][l.x]; }
+        for (var kk = 0u; kk < BK; kk = kk + 1u) {
+            let bo = kk * BM + l.x;
+            let bv = vec4<f32>(sb[bo], sb[bo + 16u], sb[bo + 32u], sb[bo + 48u]);
+            let ao = kk * BM + l.y;
+            acc0 = acc0 + sa[ao] * bv;
+            acc1 = acc1 + sa[ao + 16u] * bv;
+            acc2 = acc2 + sa[ao + 32u] * bv;
+            acc3 = acc3 + sa[ao + 48u] * bv;
+        }
         workgroupBarrier();
     }
-    if (i < u.a.x && j < u.a.z) {
-        let o = u.b.z + i * u.a.z + j;
-        var v = acc;
-        if (u.b.w != NONE) { v = v + m[u.b.w + j]; }
-        if (u.c.x != NONE) { v = m[u.c.x + i * u.a.z + j] + v; }
-        if (u.c.y == 1u) { v = m[o] + v; }
-        m[o] = v;
+    let i = row0 + l.y;
+    let j = col0 + l.x;
+    for (var c = 0u; c < 4u; c = c + 1u) {
+        mm_store(i, j + 16u * c, acc0[c]);
+        mm_store(i + 16u, j + 16u * c, acc1[c]);
+        mm_store(i + 32u, j + 16u * c, acc2[c]);
+        mm_store(i + 48u, j + 16u * c, acc3[c]);
     }
 }
 
@@ -602,7 +638,7 @@ impl GpuTrainer {
                     [add, acc as u32, 0, 0],
                     [0; 4],
                 ),
-                groups: (cols.div_ceil(16), rows.div_ceil(16)),
+                groups: (cols.div_ceil(64), rows.div_ceil(64)),
             });
         };
         let one = |ops: &mut Vec<Op>, kernel: Kernel, n: usize, u: [u32; 16]| {
@@ -882,6 +918,65 @@ impl GpuTrainer {
             times.push(start.elapsed().as_secs_f64());
         }
         Ok(times)
+    }
+}
+
+/// One kernel's share of a step: name, seconds and number of dispatches.
+pub type KernelTime = (&'static str, f64, usize);
+
+impl GpuTrainer {
+    /// GPU time of each kernel in one step, for finding where a step goes.
+    ///
+    /// Each recorded dispatch is replayed `reps` times in its own submission
+    /// (best of three), so a kernel's share is the sum over its dispatches of
+    /// the time per replay. Replaying accumulating dispatches overwrites the
+    /// step's buffers: the trainer's parameters and activations are garbage
+    /// afterwards, so only benches call this. Returns `(kernel, seconds,
+    /// dispatches)` sorted by time, plus the matmul FLOPs of one step.
+    pub fn profile_kernels(
+        &self,
+        inputs: &[Vec<usize>],
+        targets: &[Vec<usize>],
+        reps: u32,
+    ) -> Result<(Vec<KernelTime>, f64), GpuError> {
+        self.upload_batch(inputs, targets)?;
+        let reps = reps.max(1);
+        let mut per: Vec<KernelTime> = Vec::new();
+        let mut flops = 0.0f64;
+        for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
+            if matches!(op.kernel, Kernel::Matmul) {
+                let [rows, inner, cols, ..] = op.uniform;
+                flops += 2.0 * rows as f64 * inner as f64 * cols as f64;
+            }
+            let mut best = f64::INFINITY;
+            for _ in 0..3 {
+                let start = std::time::Instant::now();
+                let mut enc = self.device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = enc.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&self.pipelines[op.kernel as usize]);
+                    pass.set_bind_group(0, bg, &[]);
+                    for _ in 0..reps {
+                        pass.dispatch_workgroups(op.groups.0, op.groups.1, 1);
+                    }
+                }
+                self.queue.submit([enc.finish()]);
+                self.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|e| GpuError::Readback(e.to_string()))?;
+                best = best.min(start.elapsed().as_secs_f64() / reps as f64);
+            }
+            let name = KERNELS[op.kernel as usize].1;
+            match per.iter_mut().find(|e| e.0 == name) {
+                Some(e) => {
+                    e.1 += best;
+                    e.2 += 1;
+                }
+                None => per.push((name, best, 1)),
+            }
+        }
+        per.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok((per, flops))
     }
 }
 

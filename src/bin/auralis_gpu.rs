@@ -176,6 +176,28 @@ fn train_bench(ctx: &GpuContext) -> ExitCode {
                 return ExitCode::from(3);
             }
         }
+        if b == batch {
+            // Last: replaying single kernels leaves the trainer's buffers garbage.
+            match trainer.profile_kernels(&data.inputs, &data.targets, 5) {
+                Ok((per, flops)) => {
+                    let total: f64 = per.iter().map(|e| e.1).sum();
+                    for (name, secs, n) in &per {
+                        let extra = if *name == "matmul" {
+                            format!(", {:.0} GFLOP/s", flops / secs / 1e9)
+                        } else {
+                            String::new()
+                        };
+                        println!(
+                            "profile | batch={b} {name:<14} {:>7.2} ms {:>5.1} %  ({n} dispatches{extra})",
+                            secs * 1000.0,
+                            100.0 * secs / total
+                        );
+                    }
+                    println!("profile | batch={b} suma {:.1} ms; matmul {:.1} GFLOP por paso", total * 1000.0, flops / 1e9);
+                }
+                Err(e) => eprintln!("auralis-gpu | profile batch={b}: {e}"),
+            }
+        }
     }
     if loss_ok && grads_ok {
         ExitCode::SUCCESS
