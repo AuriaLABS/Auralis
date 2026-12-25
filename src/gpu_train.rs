@@ -33,6 +33,9 @@ pub const GPU_TRAIN_LOSS_REL_TOL: f32 = 1e-5;
 pub const GPU_TRAIN_GRAD_TOL: f32 = 1e-4;
 
 const NONE: u32 = u32::MAX;
+/// Products with at least this many 128×128 output tiles use `matmul_big`.
+const MATMUL_BIG_TILES: u32 = 96;
+
 /// Workgroups of the first stage of the gradient norm.
 const NORM_PARTS: u32 = 512;
 
@@ -336,6 +339,147 @@ fn bmm(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec
     }
 }
 
+// Same product with 128×128 tiles for large outputs: each thread computes
+// 8×8 cells, rows 4·l.y + 0..3 and 64 + 4·l.y + 0..3 (columns alike), read
+// from shared memory as vec4. Same k order per cell, same split-K and
+// epilogue as `matmul`.
+const BB: u32 = 128u;
+var<workgroup> ta4: array<vec4<f32>, 512>; // [BK][32], rows 4q..4q+3 in vec4 q
+var<workgroup> tb4: array<vec4<f32>, 512>;
+@compute @workgroup_size(16, 16)
+fn matmul_big(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let tid = l.y * 16u + l.x;
+    let row0 = w.y * BB;
+    let col0 = w.x * BB;
+    var c00 = vec4<f32>(0.0);
+    var c01 = vec4<f32>(0.0);
+    var c10 = vec4<f32>(0.0);
+    var c11 = vec4<f32>(0.0);
+    var c20 = vec4<f32>(0.0);
+    var c21 = vec4<f32>(0.0);
+    var c30 = vec4<f32>(0.0);
+    var c31 = vec4<f32>(0.0);
+    var c40 = vec4<f32>(0.0);
+    var c41 = vec4<f32>(0.0);
+    var c50 = vec4<f32>(0.0);
+    var c51 = vec4<f32>(0.0);
+    var c60 = vec4<f32>(0.0);
+    var c61 = vec4<f32>(0.0);
+    var c70 = vec4<f32>(0.0);
+    var c71 = vec4<f32>(0.0);
+    var kb = 0u;
+    var ke = u.a.y;
+    if (u.c.w != NONE) {
+        kb = w.z * u.c.z;
+        ke = min(u.a.y, kb + u.c.z);
+    }
+    let tiles = (ke - kb + BK - 1u) / BK;
+    for (var t = 0u; t < tiles; t = t + 1u) {
+        let k0 = kb + t * BK;
+        for (var r = 0u; r < 8u; r = r + 1u) {
+            let e = tid + r * 256u;
+            var ii = e / BK;
+            var ka = e % BK;
+            if (u.a.w == 2u) { ii = e % BB; ka = e / BB; }
+            ta4[ka * 32u + ii / 4u][ii % 4u] = mm_a(row0 + ii, k0 + ka, ke);
+            var jj = e % BB;
+            var kk_b = e / BB;
+            if (u.a.w == 1u) { jj = e / BK; kk_b = e % BK; }
+            tb4[kk_b * 32u + jj / 4u][jj % 4u] = mm_b(k0 + kk_b, col0 + jj, ke);
+        }
+        workgroupBarrier();
+        for (var kk = 0u; kk < BK; kk = kk + 1u) {
+            let a0 = ta4[kk * 32u + l.y];
+            let a1 = ta4[kk * 32u + 16u + l.y];
+            let b0 = tb4[kk * 32u + l.x];
+            let b1 = tb4[kk * 32u + 16u + l.x];
+            c00 = c00 + a0[0u] * b0;
+            c01 = c01 + a0[0u] * b1;
+            c10 = c10 + a0[1u] * b0;
+            c11 = c11 + a0[1u] * b1;
+            c20 = c20 + a0[2u] * b0;
+            c21 = c21 + a0[2u] * b1;
+            c30 = c30 + a0[3u] * b0;
+            c31 = c31 + a0[3u] * b1;
+            c40 = c40 + a1[0u] * b0;
+            c41 = c41 + a1[0u] * b1;
+            c50 = c50 + a1[1u] * b0;
+            c51 = c51 + a1[1u] * b1;
+            c60 = c60 + a1[2u] * b0;
+            c61 = c61 + a1[2u] * b1;
+            c70 = c70 + a1[3u] * b0;
+            c71 = c71 + a1[3u] * b1;
+        }
+        workgroupBarrier();
+    }
+    let i0 = row0 + 4u * l.y;
+    let j0 = col0 + 4u * l.x;
+    mm_out(w.z, i0 + 0u, j0 + 0u, c00[0u]);
+    mm_out(w.z, i0 + 0u, j0 + 1u, c00[1u]);
+    mm_out(w.z, i0 + 0u, j0 + 2u, c00[2u]);
+    mm_out(w.z, i0 + 0u, j0 + 3u, c00[3u]);
+    mm_out(w.z, i0 + 0u, j0 + 64u + 0u, c01[0u]);
+    mm_out(w.z, i0 + 0u, j0 + 64u + 1u, c01[1u]);
+    mm_out(w.z, i0 + 0u, j0 + 64u + 2u, c01[2u]);
+    mm_out(w.z, i0 + 0u, j0 + 64u + 3u, c01[3u]);
+    mm_out(w.z, i0 + 1u, j0 + 0u, c10[0u]);
+    mm_out(w.z, i0 + 1u, j0 + 1u, c10[1u]);
+    mm_out(w.z, i0 + 1u, j0 + 2u, c10[2u]);
+    mm_out(w.z, i0 + 1u, j0 + 3u, c10[3u]);
+    mm_out(w.z, i0 + 1u, j0 + 64u + 0u, c11[0u]);
+    mm_out(w.z, i0 + 1u, j0 + 64u + 1u, c11[1u]);
+    mm_out(w.z, i0 + 1u, j0 + 64u + 2u, c11[2u]);
+    mm_out(w.z, i0 + 1u, j0 + 64u + 3u, c11[3u]);
+    mm_out(w.z, i0 + 2u, j0 + 0u, c20[0u]);
+    mm_out(w.z, i0 + 2u, j0 + 1u, c20[1u]);
+    mm_out(w.z, i0 + 2u, j0 + 2u, c20[2u]);
+    mm_out(w.z, i0 + 2u, j0 + 3u, c20[3u]);
+    mm_out(w.z, i0 + 2u, j0 + 64u + 0u, c21[0u]);
+    mm_out(w.z, i0 + 2u, j0 + 64u + 1u, c21[1u]);
+    mm_out(w.z, i0 + 2u, j0 + 64u + 2u, c21[2u]);
+    mm_out(w.z, i0 + 2u, j0 + 64u + 3u, c21[3u]);
+    mm_out(w.z, i0 + 3u, j0 + 0u, c30[0u]);
+    mm_out(w.z, i0 + 3u, j0 + 1u, c30[1u]);
+    mm_out(w.z, i0 + 3u, j0 + 2u, c30[2u]);
+    mm_out(w.z, i0 + 3u, j0 + 3u, c30[3u]);
+    mm_out(w.z, i0 + 3u, j0 + 64u + 0u, c31[0u]);
+    mm_out(w.z, i0 + 3u, j0 + 64u + 1u, c31[1u]);
+    mm_out(w.z, i0 + 3u, j0 + 64u + 2u, c31[2u]);
+    mm_out(w.z, i0 + 3u, j0 + 64u + 3u, c31[3u]);
+    mm_out(w.z, i0 + 64u, j0 + 0u, c40[0u]);
+    mm_out(w.z, i0 + 64u, j0 + 1u, c40[1u]);
+    mm_out(w.z, i0 + 64u, j0 + 2u, c40[2u]);
+    mm_out(w.z, i0 + 64u, j0 + 3u, c40[3u]);
+    mm_out(w.z, i0 + 64u, j0 + 64u + 0u, c41[0u]);
+    mm_out(w.z, i0 + 64u, j0 + 64u + 1u, c41[1u]);
+    mm_out(w.z, i0 + 64u, j0 + 64u + 2u, c41[2u]);
+    mm_out(w.z, i0 + 64u, j0 + 64u + 3u, c41[3u]);
+    mm_out(w.z, i0 + 65u, j0 + 0u, c50[0u]);
+    mm_out(w.z, i0 + 65u, j0 + 1u, c50[1u]);
+    mm_out(w.z, i0 + 65u, j0 + 2u, c50[2u]);
+    mm_out(w.z, i0 + 65u, j0 + 3u, c50[3u]);
+    mm_out(w.z, i0 + 65u, j0 + 64u + 0u, c51[0u]);
+    mm_out(w.z, i0 + 65u, j0 + 64u + 1u, c51[1u]);
+    mm_out(w.z, i0 + 65u, j0 + 64u + 2u, c51[2u]);
+    mm_out(w.z, i0 + 65u, j0 + 64u + 3u, c51[3u]);
+    mm_out(w.z, i0 + 66u, j0 + 0u, c60[0u]);
+    mm_out(w.z, i0 + 66u, j0 + 1u, c60[1u]);
+    mm_out(w.z, i0 + 66u, j0 + 2u, c60[2u]);
+    mm_out(w.z, i0 + 66u, j0 + 3u, c60[3u]);
+    mm_out(w.z, i0 + 66u, j0 + 64u + 0u, c61[0u]);
+    mm_out(w.z, i0 + 66u, j0 + 64u + 1u, c61[1u]);
+    mm_out(w.z, i0 + 66u, j0 + 64u + 2u, c61[2u]);
+    mm_out(w.z, i0 + 66u, j0 + 64u + 3u, c61[3u]);
+    mm_out(w.z, i0 + 67u, j0 + 0u, c70[0u]);
+    mm_out(w.z, i0 + 67u, j0 + 1u, c70[1u]);
+    mm_out(w.z, i0 + 67u, j0 + 2u, c70[2u]);
+    mm_out(w.z, i0 + 67u, j0 + 3u, c70[3u]);
+    mm_out(w.z, i0 + 67u, j0 + 64u + 0u, c71[0u]);
+    mm_out(w.z, i0 + 67u, j0 + 64u + 1u, c71[1u]);
+    mm_out(w.z, i0 + 67u, j0 + 64u + 2u, c71[2u]);
+    mm_out(w.z, i0 + 67u, j0 + 64u + 3u, c71[3u]);
+}
+
 // ---- embed: a = (rows, t, d, x_ints) b = (tok_emb, pos_emb, out)
 @compute @workgroup_size(64)
 fn embed(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
@@ -567,6 +711,7 @@ fn emb_pos(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups)
 #[derive(Clone, Copy, Debug)]
 enum Kernel {
     Matmul,
+    MatmulBig,
     MatmulReduce,
     Embed,
     LnFwd,
@@ -586,8 +731,9 @@ enum Kernel {
     Adam,
 }
 
-const KERNELS: [(Kernel, &str); 18] = [
+const KERNELS: [(Kernel, &str); 19] = [
     (Kernel::Matmul, "matmul"),
+    (Kernel::MatmulBig, "matmul_big"),
     (Kernel::MatmulReduce, "matmul_reduce"),
     (Kernel::Embed, "embed"),
     (Kernel::LnFwd, "ln_fwd"),
@@ -705,6 +851,22 @@ fn host_byte(off: u32) -> u64 {
     off as u64 * 4
 }
 
+/// Overrides for [`GpuTrainer::with_options`].
+#[derive(Clone, Copy, Debug)]
+pub struct GpuTrainerOptions {
+    /// Elements per storage buffer, below the device limit.
+    pub buffer_cap: Option<u64>,
+    /// Products with at least this many 128×128 output tiles use the
+    /// 128×128 kernel (1 sends every product there).
+    pub matmul_big_min_tiles: u32,
+}
+
+impl Default for GpuTrainerOptions {
+    fn default() -> Self {
+        Self { buffer_cap: None, matmul_big_min_tiles: MATMUL_BIG_TILES }
+    }
+}
+
 /// Training step of the reference model on the GPU.
 pub struct GpuTrainer {
     device: wgpu::Device,
@@ -770,6 +932,19 @@ impl GpuTrainer {
         t: usize,
         buffer_cap: Option<u64>,
     ) -> Result<Self, GpuError> {
+        Self::with_options(ctx, gpt, batch, t, GpuTrainerOptions { buffer_cap, ..Default::default() })
+    }
+
+    /// As [`Self::new`] with layout and kernel-choice overrides (tests).
+    pub fn with_options(
+        ctx: &GpuContext,
+        gpt: &Gpt,
+        batch: usize,
+        t: usize,
+        options: GpuTrainerOptions,
+    ) -> Result<Self, GpuError> {
+        let buffer_cap = options.buffer_cap;
+        let big_tiles = options.matmul_big_min_tiles;
         let cfg = gpt.cfg;
         let unsupported = |what: &str| GpuError::Device(format!("modelo no soportado en GPU: {what}"));
         if gpt.normalization() != NormalizationKind::LayerNorm {
@@ -906,19 +1081,22 @@ impl GpuTrainer {
                   bias: u32,
                   add: u32,
                   acc: bool| {
-            let tiles = (cols.div_ceil(64), rows.div_ceil(64));
-            let (chunks, chunk) = split_k(tiles.0 * tiles.1, inner, rows * cols, scratch_len);
+            // Large outputs: 128×128 tiles; otherwise 64×64 (and split-K).
+            let big = cols.div_ceil(128) * rows.div_ceil(128) >= big_tiles;
+            let (kernel, side) = if big { (Kernel::MatmulBig, 128) } else { (Kernel::Matmul, 64) };
+            let tiles = (cols.div_ceil(side), rows.div_ceil(side));
+            let (chunks, chunk) = split_k(tiles.0 * tiles.1 * (side / 64) * (side / 64), inner, rows * cols, scratch_len);
             let a = [rows, inner, cols, form];
             let b = [a_off, b_off, o_off, bias];
             if chunks == 1 {
                 ops.push(Op {
-                    kernel: Kernel::Matmul,
+                    kernel,
                     uniform: uni(a, b, [add, acc as u32, 0, NONE], [0; 4]),
                     groups: (tiles.0, tiles.1, 1),
                 });
             } else {
                 let c = [add, acc as u32, chunk, scratch];
-                ops.push(Op { kernel: Kernel::Matmul, uniform: uni(a, b, c, [0; 4]), groups: (tiles.0, tiles.1, chunks) });
+                ops.push(Op { kernel, uniform: uni(a, b, c, [0; 4]), groups: (tiles.0, tiles.1, chunks) });
                 let (x, y) = groups_1d((rows * cols) as usize);
                 ops.push(Op { kernel: Kernel::MatmulReduce, uniform: uni(a, b, c, [chunks, 0, 0, 0]), groups: (x, y, 1) });
             }
@@ -1432,7 +1610,7 @@ impl GpuTrainer {
         let mut flops = 0.0f64;
         for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
             let mut op_flops = 0.0;
-            if matches!(op.kernel, Kernel::Matmul) {
+            if matches!(op.kernel, Kernel::Matmul | Kernel::MatmulBig) {
                 let [rows, inner, cols, ..] = op.uniform;
                 op_flops = 2.0 * rows as f64 * inner as f64 * cols as f64;
                 flops += op_flops;

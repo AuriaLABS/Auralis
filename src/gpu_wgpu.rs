@@ -212,6 +212,8 @@ impl GpuContext {
             max_buffer_size: adapter.limits().max_buffer_size,
             // The training step binds four f32 buffers and the ints buffer.
             max_storage_buffers_per_shader_stage: adapter.limits().max_storage_buffers_per_shader_stage.min(8),
+            // matmul_big keeps two 16×128 f32 tiles (16 KiB) in shared memory.
+            max_compute_workgroup_storage_size: adapter.limits().max_compute_workgroup_storage_size.min(32 << 10),
             ..wgpu::Limits::downlevel_defaults()
         };
         let (device, queue) = adapter
