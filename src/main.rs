@@ -205,10 +205,16 @@ fn encode_split(tok: &AnyTok, raw: &auralis::experiment::TextSplit) -> TokenSpli
 /// are accumulated in order, so the result does not depend on the thread
 /// count. With `--eval-windows N` only N evenly spread windows are evaluated
 /// and the line adds the window total and the standard error of the mean.
+///
+/// `chars` is the length of the split's text: the line ends with
+/// `bits_per_char`, the mean loss per token times the split's tokens per
+/// character, in bits. Unlike the loss per token it compares models with
+/// different tokenizers on the same text.
 fn evaluate_holdout(
     name: &str,
     gpt: &Gpt,
     tokens: &[usize],
+    chars: usize,
     eval_windows: Option<usize>,
 ) -> Result<EvalMetrics, String> {
     let threads = auralis::threads::effective_threads(None);
@@ -219,11 +225,18 @@ fn evaluate_holdout(
     } else {
         String::new()
     };
+    let bpc = bits_per_char(m.mean_loss, tokens.len(), chars);
     println!(
-        "{name} | loss={:.4} ppl={:.3} predictions={} windows={}{bounded}",
+        "{name} | loss={:.4} ppl={:.3} predictions={} windows={}{bounded} bits_per_char={bpc:.4}",
         m.mean_loss, m.perplexity, m.predicted_tokens, m.windows
     );
     Ok(m)
+}
+
+/// Mean loss per token (nats) as bits per character of a text of `chars`
+/// characters that encodes to `tokens` tokens.
+fn bits_per_char(mean_loss: f32, tokens: usize, chars: usize) -> f64 {
+    mean_loss as f64 * tokens as f64 / chars.max(1) as f64 / std::f64::consts::LN_2
 }
 
 fn validate_resume_manifest(
@@ -588,13 +601,19 @@ fn train(
         adam.global_step()
     );
 
-    let validation = evaluate_holdout("validation", &gpt, &split.validation, holdout.eval_windows)?;
+    let validation = evaluate_holdout(
+        "validation",
+        &gpt,
+        &split.validation,
+        raw_split.validation.chars().count(),
+        holdout.eval_windows,
+    )?;
     let test = if holdout.skip_test {
         println!("test | skipped (--skip-test)");
         println!("ngram_baseline | skipped (--skip-test)");
         None
     } else {
-        let test = evaluate_holdout("test", &gpt, &split.test, holdout.eval_windows)?;
+        let test = evaluate_holdout("test", &gpt, &split.test, raw_split.test.chars().count(), holdout.eval_windows)?;
         let ngram = auralis::ngram::baseline_report(
             &split.train,
             &split.validation,
