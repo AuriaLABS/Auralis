@@ -132,7 +132,7 @@ Los contratos de multimodal que ya están en `main` son el punto de partida.
 | E1 | ≥ 1 500 tok/s con 2 núcleos | **cumplido**: 1 649 tok/s exacto, 1 845 con `AURALIS_KERNELS=fast` ([§7.3f](docs/ENGINE_ARCHITECTURE.md)) |
 | E2 | decisión sobre el contrato numérico | decidido: [ADR 0002](docs/adr/0002-kernel-numeric-contract.md) y su enmienda 1 (exacto por defecto, `fast` declarado y testeado) |
 | E3 | backend GPU (#68) | **cumplido**: wgpu, `--features gpu`, C1 entrenado en GPU ([gpu.md](docs/gpu.md)) |
-| E4 | ≥ 4 TFLOP/s en matmul y ≥ 30 000 tok/s en el modelo de referencia, en una RTX 3060 | en curso: entrenamiento residente a **36 860 tok/s** en C1; el paso se reparte en hasta 4 buffers de 2 GiB y un modelo de tamaño C2 (46 M, contexto 512) entrena a 6 300 tok/s; matmul a 1,8 TFLOP/s ([gpu.md](docs/gpu.md)). Falta: matmul más rápida y precisión mixta declarada |
+| E4 | ≥ 4 TFLOP/s en matmul y ≥ 30 000 tok/s en el modelo de referencia, en una RTX 3060 | en curso: entrenamiento residente a **39 589 tok/s** en C1; el paso se reparte en hasta 4 buffers de 2 GiB y un modelo de tamaño C2 (46 M, contexto 512) entrena a 7 549 tok/s; matmul a 2,4 TFLOP/s ([gpu.md](docs/gpu.md)). Falta: matmul más rápida y precisión mixta declarada |
 | E5 | modelos de 300 M+ en una GPU de 12 GB | recomputación de activaciones, optimizador por shards, fp16/bf16 con pérdida escalada |
 
 Regla: un kernel nuevo es exacto respecto a la referencia, o declara su
