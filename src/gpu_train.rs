@@ -990,7 +990,9 @@ impl GpuTrainer {
         }
         let ln_f_g = a.take(d)?;
         let ln_f_b = a.take(d)?;
-        let w_out = a.take(d * vocab)?;
+        // Tied embeddings: no w_out; the output projection reads tok_emb.
+        let tied = gpt.tied_embeddings();
+        let w_out = if tied { NONE } else { a.take(d * vocab)? };
         let b_out = a.take(vocab)?;
         if a.used.len() != 1 {
             return Err(GpuError::Device(format!(
@@ -1147,15 +1149,29 @@ impl GpuTrainer {
             mm(&mut ops, r, ff32, d32, ab, (l.ff_act, b.w2, out), b.b2, l.r1, false);
         }
         one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [x_last, ln_f_g, ln_f_b, h_f], [xhat_f, inv_f, 0, 0], [0; 4]));
-        mm(&mut ops, r, d32, v32, ab, (h_f, w_out, logits), b_out, NONE, false);
+        if tied {
+            // logits = h · tok_embᵀ
+            mm(&mut ops, r, d32, v32, abt, (h_f, tok_emb, logits), b_out, NONE, false);
+        } else {
+            mm(&mut ops, r, d32, v32, ab, (h_f, w_out, logits), b_out, NONE, false);
+        }
         let inv_rows = (1.0 / rows as f32).to_bits();
         one(&mut ops, Kernel::Xent, rows, uni([r, v32, y_i, 0], [logits, loss_off, 0, 0], [0; 4], [inv_rows, 0, 0, 0]));
 
         // ---------------- backward ----------------
         let dlogits = logits;
-        mm(&mut ops, d32, r, v32, atb, (h_f, dlogits, w_out + gp), NONE, NONE, true);
+        if tied {
+            // d tok_emb += dlogitsᵀ · h (emb_tok adds the input side later).
+            mm(&mut ops, v32, r, d32, atb, (dlogits, h_f, tok_emb + gp), NONE, NONE, true);
+        } else {
+            mm(&mut ops, d32, r, v32, atb, (h_f, dlogits, w_out + gp), NONE, NONE, true);
+        }
         one(&mut ops, Kernel::Colsum, vocab, uni([r, v32, 0, 0], [dlogits, b_out + gp, 0, 0], [0; 4], [0; 4]));
-        mm(&mut ops, r, v32, d32, abt, (dlogits, w_out, tmp), NONE, NONE, false);
+        if tied {
+            mm(&mut ops, r, v32, d32, ab, (dlogits, tok_emb, tmp), NONE, NONE, false);
+        } else {
+            mm(&mut ops, r, v32, d32, abt, (dlogits, w_out, tmp), NONE, NONE, false);
+        }
         one(&mut ops, Kernel::LnBwdX, rows, uni([r, d32, 0, 0], [tmp, xhat_f, inv_f, ln_f_g], [dx, 0, 0, 0], [0; 4]));
         one(&mut ops, Kernel::LnBwdParams, d, uni([r, d32, 0, 0], [tmp, xhat_f, ln_f_g + gp, ln_f_b + gp], [0; 4], [0; 4]));
 

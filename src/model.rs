@@ -132,6 +132,10 @@ pub struct Gpt {
     position: PositionKind,
     n_kv_head: usize,
     attention_window: usize,
+    /// Output projection tied to the token embedding (`w_out = tok_embᵀ`):
+    /// `w_out` is then a derived copy, not a parameter, and its gradient is
+    /// added (transposed) to the token embedding's.
+    tied_embeddings: bool,
     tok_emb: Vec<f32>,
     pos_emb: Vec<f32>,
     blocks: Vec<Block>,
@@ -470,6 +474,7 @@ impl Gpt {
             position,
             n_kv_head,
             attention_window,
+            tied_embeddings: false,
             tok_emb: init_vec(rng, cfg.vocab * d, 0.02),
             pos_emb: init_vec(rng, cfg.block * d, 0.02),
             blocks,
@@ -482,6 +487,30 @@ impl Gpt {
 
     pub fn normalization(&self) -> NormalizationKind {
         self.normalization
+    }
+
+    /// `true` when the output projection is the transposed token embedding.
+    pub fn tied_embeddings(&self) -> bool {
+        self.tied_embeddings
+    }
+
+    /// Ties (`w_out` becomes `tok_embᵀ` and stops being a parameter) or
+    /// unties (`w_out` becomes a parameter starting from its current value)
+    /// the output projection. Changes [`Gpt::collect_params`]' length.
+    pub fn set_tied_embeddings(&mut self, tied: bool) {
+        self.tied_embeddings = tied;
+        if tied {
+            self.refresh_tied_output();
+        }
+    }
+
+    fn refresh_tied_output(&mut self) {
+        let (d, v) = (self.cfg.n_embd, self.cfg.vocab);
+        for tok in 0..v {
+            for j in 0..d {
+                self.w_out[j * v + tok] = self.tok_emb[tok * d + j];
+            }
+        }
     }
 
     pub fn set_normalization(&mut self, normalization: NormalizationKind) {
@@ -937,7 +966,9 @@ impl Gpt {
         }
         out.extend_from_slice(&self.ln_f_g);
         out.extend_from_slice(&self.ln_f_b);
-        out.extend_from_slice(&self.w_out);
+        if !self.tied_embeddings {
+            out.extend_from_slice(&self.w_out);
+        }
         out.extend_from_slice(&self.b_out);
         out
     }
@@ -963,9 +994,14 @@ impl Gpt {
         }
         copy_param(&mut self.ln_f_g, params, &mut p);
         copy_param(&mut self.ln_f_b, params, &mut p);
-        copy_param(&mut self.w_out, params, &mut p);
+        if !self.tied_embeddings {
+            copy_param(&mut self.w_out, params, &mut p);
+        }
         copy_param(&mut self.b_out, params, &mut p);
         debug_assert_eq!(p, params.len());
+        if self.tied_embeddings {
+            self.refresh_tied_output();
+        }
     }
 
     /// Compute vocabulary logits for every input position without constructing
@@ -1595,7 +1631,7 @@ impl Gpt {
             }
         }
 
-        copy_grads_into(gg, grads);
+        copy_grads_into(gg, grads, self.tied_embeddings);
         loss
     }
 
@@ -1863,7 +1899,7 @@ impl Gpt {
             }
         }
 
-        copy_grads_into(gg, grads);
+        copy_grads_into(gg, grads, self.tied_embeddings);
         Ok(loss)
     }
 
@@ -2329,8 +2365,13 @@ impl Gpt {
     }
 
     fn param_count(&self) -> usize {
-        Self::expected_parameter_count(self.cfg, self.n_kv_head)
-            .expect("validated model shape has finite parameter count")
+        let full = Self::expected_parameter_count(self.cfg, self.n_kv_head)
+            .expect("validated model shape has finite parameter count");
+        if self.tied_embeddings {
+            full - self.cfg.n_embd * self.cfg.vocab
+        } else {
+            full
+        }
     }
 }
 
@@ -2346,9 +2387,19 @@ fn copy_grad(src: &[f32], dst: &mut [f32], p: &mut usize) {
     *p = end;
 }
 
-fn copy_grads_into(g: &GptGrad, out: &mut [f32]) {
+fn copy_grads_into(g: &GptGrad, out: &mut [f32], tied: bool) {
     let mut p = 0usize;
     copy_grad(&g.tok_emb, out, &mut p);
+    if tied {
+        // d/d tok_emb[t][j] gets the output projection's d/d w_out[j][t].
+        let v = g.b_out.len();
+        let d = g.ln_f_g.len();
+        for t in 0..v {
+            for j in 0..d {
+                out[t * d + j] += g.w_out[j * v + t];
+            }
+        }
+    }
     copy_grad(&g.pos_emb, out, &mut p);
     for b in &g.blocks {
         copy_grad(&b.ln1_g, out, &mut p);
@@ -2366,7 +2417,9 @@ fn copy_grads_into(g: &GptGrad, out: &mut [f32]) {
     }
     copy_grad(&g.ln_f_g, out, &mut p);
     copy_grad(&g.ln_f_b, out, &mut p);
-    copy_grad(&g.w_out, out, &mut p);
+    if !tied {
+        copy_grad(&g.w_out, out, &mut p);
+    }
     copy_grad(&g.b_out, out, &mut p);
     debug_assert_eq!(p, out.len());
 }
@@ -3849,4 +3902,90 @@ mod tests {
     }
 
 
+}
+
+#[cfg(test)]
+mod tied_embedding_tests {
+    use super::*;
+    use rand::rngs::StdRng;
+    use rand::SeedableRng;
+
+    fn model() -> Gpt {
+        Gpt::new(Config { vocab: 13, n_embd: 8, n_head: 2, n_layer: 2, block: 6, n_ff: 16 }, &mut StdRng::seed_from_u64(9))
+    }
+
+    #[test]
+    fn tied_model_equals_untied_model_with_transposed_output() {
+        let mut tied = model();
+        tied.set_tied_embeddings(true);
+        // Untied, starting from w_out = tok_embᵀ.
+        let mut untied = tied.clone();
+        untied.set_tied_embeddings(false);
+        let (d, v) = (tied.cfg.n_embd, tied.cfg.vocab);
+        let n_tied = tied.collect_params().len();
+        assert_eq!(untied.collect_params().len(), n_tied + d * v);
+
+        let x = [1usize, 4, 7, 2, 12];
+        let y = [4usize, 7, 2, 12, 0];
+        let mut gt = vec![0.0; n_tied];
+        let mut gu = vec![0.0; n_tied + d * v];
+        let lt = tied.backward_into(&x, &y, &mut gt);
+        let lu = untied.backward_into(&x, &y, &mut gu);
+        assert_eq!(lt.to_bits(), lu.to_bits());
+
+        // Expected: untied gradient with dW_out folded into d tok_emb.
+        let w_out_at = n_tied - v; // untied layout: ... ln_f_b | w_out | b_out
+        let mut expect: Vec<f32> = gu[..w_out_at].to_vec();
+        for t in 0..v {
+            for j in 0..d {
+                expect[t * d + j] += gu[w_out_at + j * v + t];
+            }
+        }
+        expect.extend_from_slice(&gu[w_out_at + d * v..]);
+        assert_eq!(expect.len(), gt.len());
+        for (i, (a, b)) in gt.iter().zip(&expect).enumerate() {
+            assert_eq!(a.to_bits(), b.to_bits(), "gradiente {i}");
+        }
+    }
+
+    #[test]
+    fn tied_gradient_matches_finite_differences() {
+        let mut gpt = model();
+        gpt.set_tied_embeddings(true);
+        let x = [3usize, 3, 9, 1];
+        let y = [3usize, 9, 1, 5];
+        let params = gpt.collect_params();
+        let mut g = vec![0.0; params.len()];
+        gpt.backward_into(&x, &y, &mut g);
+        let loss = |p: &[f32]| {
+            let mut m = gpt.clone();
+            m.write_params(p);
+            let mut scratch = vec![0.0; p.len()];
+            m.backward_into(&x, &y, &mut scratch) as f64
+        };
+        // Token-embedding entries used as input and as output class, and
+        // ones only reached through the output projection.
+        for &i in &[3 * 8, 3 * 8 + 5, 9 * 8 + 1, 5 * 8 + 2, 11 * 8 + 7] {
+            let h = 1e-2f32;
+            let mut plus = params.clone();
+            plus[i] += h;
+            let mut minus = params.clone();
+            minus[i] -= h;
+            let fd = (loss(&plus) - loss(&minus)) / (2.0 * h as f64);
+            let err = (fd - g[i] as f64).abs();
+            assert!(err <= 2e-3 + 2e-2 * fd.abs(), "parámetro {i}: analítico {} diferencias {fd}", g[i]);
+        }
+    }
+
+    #[test]
+    fn write_params_keeps_the_output_tied() {
+        let mut gpt = model();
+        gpt.set_tied_embeddings(true);
+        let mut p = gpt.collect_params();
+        p[0] = 0.75;
+        gpt.write_params(&p);
+        let v = gpt.cfg.vocab;
+        assert_eq!(gpt.w_out[0], 0.75);
+        assert_eq!(gpt.w_out[v], gpt.tok_emb[1]);
+    }
 }

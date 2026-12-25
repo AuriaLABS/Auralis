@@ -86,7 +86,7 @@ fn new_model(
     let tok = AnyTok::Bpe(BpeTokenizer::fit(train_text, run.bpe_merges));
     let mut rng = StdRng::seed_from_u64(run.seed);
     let cfg = architecture.model_config(tok.vocab_size())?;
-    let gpt = Gpt::new_with_attention_policy(
+    let mut gpt = Gpt::new_with_attention_policy(
         cfg,
         architecture.normalization,
         architecture.position,
@@ -94,6 +94,7 @@ fn new_model(
         architecture.attention_window,
         &mut rng,
     );
+    gpt.set_tied_embeddings(architecture.tied_embeddings);
     Ok((gpt, tok))
 }
 
@@ -129,13 +130,15 @@ fn resolve_model_architecture(
         }
         persisted
     } else {
-        let legacy = ArchitectureConfig::from_model_with_attention(
+        let mut legacy = ArchitectureConfig::from_model_with_attention(
                     gpt.cfg,
                     gpt.normalization(),
                     gpt.position_kind(),
                     gpt.n_kv_head(),
                     gpt.attention_window(),
                 );
+        // Tied embeddings are inferred from the parameter count, like the KV heads.
+        legacy.tied_embeddings = gpt.tied_embeddings();
         if let Some(requested) = requested {
             if !requested.matches_model(gpt.cfg) {
                 return Err(format!(
@@ -173,6 +176,13 @@ fn resolve_model_architecture(
             legacy
         }
     };
+    if selected.tied_embeddings != gpt.tied_embeddings() {
+        return Err(format!(
+            "architecture embeddings mismatch: metadata={} checkpoint_tied_embeddings={}",
+            selected.line(),
+            gpt.tied_embeddings(),
+        ));
+    }
     if selected.n_kv_head != gpt.n_kv_head() {
         return Err(format!(
             "architecture KV-head mismatch: metadata={} checkpoint_n_kv_head={}",
