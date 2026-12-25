@@ -84,6 +84,14 @@ fn gpu_step_matches_cpu_full_context_odd_shapes() {
 }
 
 #[test]
+fn gpu_step_matches_cpu_split_k() {
+    // 560 rows: the weight-gradient products (k = rows) split k into two
+    // chunks, the last one shorter and not a multiple of the 16-wide block.
+    let cfg = Config { vocab: 37, n_embd: 40, n_head: 5, n_layer: 2, block: 72, n_ff: 72 };
+    compare(cfg, 8, 70);
+}
+
+#[test]
 fn gpu_step_refuses_unsupported_models() {
     let Some(ctx) = context() else { return };
     let cfg = Config::tiny(11);
@@ -103,5 +111,6 @@ fn gpu_step_refuses_unsupported_models() {
 #[ignore]
 fn gpu_step_matches_cpu_c1_reference_shape() {
     let cfg = Config { vocab: 1293, n_embd: 256, n_head: 8, n_layer: 6, block: 128, n_ff: 1024 };
-    compare(cfg, 2, 128);
+    // Batch 4: 512 rows, enough for split-K in the weight gradients.
+    compare(cfg, 4, 128);
 }

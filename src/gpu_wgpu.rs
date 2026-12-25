@@ -15,8 +15,9 @@
 
 use std::fmt;
 
-/// Side of the square workgroup tile, in cells.
-pub const GPU_TILE: u32 = 16;
+/// Side of the square output tile one workgroup computes, in cells
+/// (16×16 threads, 4×4 cells each).
+pub const GPU_TILE: u32 = 64;
 
 /// Declared per-cell tolerance of the GPU matmul against the exact CPU
 /// reference: `|gpu - exact| <= inner * GPU_MATMUL_REL_BOUND * Σ_k |a·b|`.
@@ -94,9 +95,10 @@ struct Dims { rows: u32, inner: u32, cols: u32, form: u32 }
 @group(0) @binding(2) var<storage, read_write> out: array<f32>;
 @group(0) @binding(3) var<uniform> d: Dims;
 
-const T: u32 = 16u;
-var<workgroup> ta: array<array<f32, 16>, 16>;
-var<workgroup> tb: array<array<f32, 16>, 16>;
+const BM: u32 = 64u;
+const BK: u32 = 16u;
+var<workgroup> sa: array<f32, 1024>; // [BK][BM]
+var<workgroup> sb: array<f32, 1024>; // [BK][BM]
 
 fn load_a(i: u32, k: u32) -> f32 {
     if (i >= d.rows || k >= d.inner) { return 0.0; }
@@ -110,25 +112,55 @@ fn load_b(k: u32, j: u32) -> f32 {
     return b[k * d.cols + j];
 }
 
+fn store(i: u32, j: u32, v: f32) {
+    if (i < d.rows && j < d.cols) { out[i * d.cols + j] = v; }
+}
+
+// A 16×16 workgroup computes a 64×64 tile; each thread the 4×4 cells
+// (l.y + 16r, l.x + 16c). Same k order for every cell and every launch.
 @compute @workgroup_size(16, 16)
-fn main(@builtin(global_invocation_id) g: vec3<u32>,
+fn main(@builtin(workgroup_id) w: vec3<u32>,
         @builtin(local_invocation_id) l: vec3<u32>) {
-    let i = g.y;
-    let j = g.x;
-    var acc = 0.0;
-    let tiles = (d.inner + T - 1u) / T;
+    let tid = l.y * 16u + l.x;
+    let row0 = w.y * BM;
+    let col0 = w.x * BM;
+    var acc0 = vec4<f32>(0.0);
+    var acc1 = vec4<f32>(0.0);
+    var acc2 = vec4<f32>(0.0);
+    var acc3 = vec4<f32>(0.0);
+    let tiles = (d.inner + BK - 1u) / BK;
     for (var t = 0u; t < tiles; t = t + 1u) {
-        ta[l.y][l.x] = load_a(i, t * T + l.x);
-        tb[l.y][l.x] = load_b(t * T + l.y, j);
+        let k0 = t * BK;
+        for (var r = 0u; r < 4u; r = r + 1u) {
+            let e = tid + r * 256u;
+            var ii = e / BK;
+            var ka = e % BK;
+            if (d.form == 2u) { ii = e % BM; ka = e / BM; }
+            sa[ka * BM + ii] = load_a(row0 + ii, k0 + ka);
+            var jj = e % BM;
+            var kb = e / BM;
+            if (d.form == 1u) { jj = e / BK; kb = e % BK; }
+            sb[kb * BM + jj] = load_b(k0 + kb, col0 + jj);
+        }
         workgroupBarrier();
-        // Same k order for every cell and every launch: k = t*T + 0..T.
-        for (var kk = 0u; kk < T; kk = kk + 1u) {
-            acc = acc + ta[l.y][kk] * tb[kk][l.x];
+        for (var kk = 0u; kk < BK; kk = kk + 1u) {
+            let bo = kk * BM + l.x;
+            let bv = vec4<f32>(sb[bo], sb[bo + 16u], sb[bo + 32u], sb[bo + 48u]);
+            let ao = kk * BM + l.y;
+            acc0 = acc0 + sa[ao] * bv;
+            acc1 = acc1 + sa[ao + 16u] * bv;
+            acc2 = acc2 + sa[ao + 32u] * bv;
+            acc3 = acc3 + sa[ao + 48u] * bv;
         }
         workgroupBarrier();
     }
-    if (i < d.rows && j < d.cols) {
-        out[i * d.cols + j] = acc;
+    let i = row0 + l.y;
+    let j = col0 + l.x;
+    for (var c = 0u; c < 4u; c = c + 1u) {
+        store(i, j + 16u * c, acc0[c]);
+        store(i + 16u, j + 16u * c, acc1[c]);
+        store(i + 32u, j + 16u * c, acc2[c]);
+        store(i + 48u, j + 16u * c, acc3[c]);
     }
 }
 "#;

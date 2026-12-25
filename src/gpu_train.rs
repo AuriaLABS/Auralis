@@ -33,6 +33,30 @@ pub const GPU_TRAIN_LOSS_REL_TOL: f32 = 1e-5;
 pub const GPU_TRAIN_GRAD_TOL: f32 = 1e-4;
 
 const NONE: u32 = u32::MAX;
+/// Products whose output takes fewer 64×64 workgroups than this split `k`
+/// into chunks (split-K), so long-`k` gradient products still fill the GPU.
+const SPLIT_K_BELOW: u32 = 256;
+/// Shortest `k` chunk worth a split.
+const SPLIT_K_MIN_CHUNK: u32 = 256;
+/// f32 slots for split-K partial products.
+const SPLIT_K_SCRATCH: u32 = 1 << 21;
+
+/// Split-K plan for a product with `tiles` output workgroups, inner size
+/// `inner` and `cells` outputs: `(chunks, chunk)`, with `chunk` a multiple of
+/// the 16-wide k block. `(1, 0)` means no split.
+fn split_k(tiles: u32, inner: u32, cells: u32) -> (u32, u32) {
+    if tiles >= SPLIT_K_BELOW || inner < 2 * SPLIT_K_MIN_CHUNK {
+        return (1, 0);
+    }
+    let want = SPLIT_K_BELOW.div_ceil(tiles);
+    let most = (inner / SPLIT_K_MIN_CHUNK).min(SPLIT_K_SCRATCH / cells.max(1));
+    let chunks = want.min(most);
+    if chunks < 2 {
+        return (1, 0);
+    }
+    let chunk = inner.div_ceil(chunks).div_ceil(16) * 16;
+    (inner.div_ceil(chunk), chunk)
+}
 const WG: u32 = 64;
 
 const TRAIN_WGSL: &str = r#"
@@ -43,45 +67,110 @@ struct U { a: vec4<u32>, b: vec4<u32>, c: vec4<u32>, d: vec4<u32> }
 @group(0) @binding(2) var<uniform> u: U;
 
 const NONE: u32 = 0xffffffffu;
-const T: u32 = 16u;
-var<workgroup> ta: array<array<f32, 16>, 16>;
-var<workgroup> tb: array<array<f32, 16>, 16>;
 
 fn flat(g: vec3<u32>, n: vec3<u32>) -> u32 { return g.x + g.y * n.x * 64u; }
 
 // ---- matmul: out = [add +] (A·B [+ bias]) [+ out]
-// a = (rows, inner, cols, form) b = (a_off, b_off, o_off, bias_off) c = (add_off, accumulate)
-fn mm_a(i: u32, k: u32) -> f32 {
-    if (i >= u.a.x || k >= u.a.y) { return 0.0; }
+// a = (rows, inner, cols, form) b = (a_off, b_off, o_off, bias_off)
+// c = (add_off, accumulate, k_chunk, scratch) d.x = chunks
+// Split-K: with scratch != NONE, workgroup z sums k in [z·k_chunk, (z+1)·k_chunk)
+// into scratch and matmul_reduce adds the chunks in order, then the epilogue.
+// Register-blocked: a 16×16 workgroup computes a 64×64 tile, each thread the
+// 4×4 cells (l.y + 16r, l.x + 16c). Every cell still sums k = 0, 1, … in order.
+const BM: u32 = 64u;
+const BK: u32 = 16u;
+var<workgroup> sa: array<f32, 1024>; // [BK][BM]
+var<workgroup> sb: array<f32, 1024>; // [BK][BM]
+// Column reductions (colsum, ln_bwd_params): a 16×16 workgroup owns 16
+// columns; lane l.y sums rows l.y, l.y + 16, … and lane 0 adds the 16
+// partial sums in order. Fixed order, so deterministic.
+var<workgroup> red_a: array<array<f32, 16>, 16>;
+var<workgroup> red_b: array<array<f32, 16>, 16>;
+
+fn mm_a(i: u32, k: u32, ke: u32) -> f32 {
+    if (i >= u.a.x || k >= ke) { return 0.0; }
     if (u.a.w == 2u) { return m[u.b.x + k * u.a.x + i]; }
     return m[u.b.x + i * u.a.y + k];
 }
-fn mm_b(k: u32, j: u32) -> f32 {
-    if (k >= u.a.y || j >= u.a.z) { return 0.0; }
+fn mm_b(k: u32, j: u32, ke: u32) -> f32 {
+    if (k >= ke || j >= u.a.z) { return 0.0; }
     if (u.a.w == 1u) { return m[u.b.y + j * u.a.y + k]; }
     return m[u.b.y + k * u.a.z + j];
 }
+fn mm_store(i: u32, j: u32, acc: f32) {
+    if (i >= u.a.x || j >= u.a.z) { return; }
+    let o = u.b.z + i * u.a.z + j;
+    var v = acc;
+    if (u.b.w != NONE) { v = v + m[u.b.w + j]; }
+    if (u.c.x != NONE) { v = m[u.c.x + i * u.a.z + j] + v; }
+    if (u.c.y == 1u) { v = m[o] + v; }
+    m[o] = v;
+}
 @compute @workgroup_size(16, 16)
-fn matmul(@builtin(global_invocation_id) g: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
-    let i = g.y;
-    let j = g.x;
-    var acc = 0.0;
-    let tiles = (u.a.y + T - 1u) / T;
+fn matmul(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let tid = l.y * 16u + l.x;
+    let row0 = w.y * BM;
+    let col0 = w.x * BM;
+    var acc0 = vec4<f32>(0.0);
+    var acc1 = vec4<f32>(0.0);
+    var acc2 = vec4<f32>(0.0);
+    var acc3 = vec4<f32>(0.0);
+    var kb = 0u;
+    var ke = u.a.y;
+    if (u.c.w != NONE) {
+        kb = w.z * u.c.z;
+        ke = min(u.a.y, kb + u.c.z);
+    }
+    let tiles = (ke - kb + BK - 1u) / BK;
     for (var t = 0u; t < tiles; t = t + 1u) {
-        ta[l.y][l.x] = mm_a(i, t * T + l.x);
-        tb[l.y][l.x] = mm_b(t * T + l.y, j);
+        let k0 = kb + t * BK;
+        for (var r = 0u; r < 4u; r = r + 1u) {
+            let e = tid + r * 256u;
+            // Walk memory contiguously in whichever layout A and B are stored.
+            var ii = e / BK;
+            var ka = e % BK;
+            if (u.a.w == 2u) { ii = e % BM; ka = e / BM; }
+            sa[ka * BM + ii] = mm_a(row0 + ii, k0 + ka, ke);
+            var jj = e % BM;
+            var kk_b = e / BM;
+            if (u.a.w == 1u) { jj = e / BK; kk_b = e % BK; }
+            sb[kk_b * BM + jj] = mm_b(k0 + kk_b, col0 + jj, ke);
+        }
         workgroupBarrier();
-        for (var kk = 0u; kk < T; kk = kk + 1u) { acc = acc + ta[l.y][kk] * tb[kk][l.x]; }
+        for (var kk = 0u; kk < BK; kk = kk + 1u) {
+            let bo = kk * BM + l.x;
+            let bv = vec4<f32>(sb[bo], sb[bo + 16u], sb[bo + 32u], sb[bo + 48u]);
+            let ao = kk * BM + l.y;
+            acc0 = acc0 + sa[ao] * bv;
+            acc1 = acc1 + sa[ao + 16u] * bv;
+            acc2 = acc2 + sa[ao + 32u] * bv;
+            acc3 = acc3 + sa[ao + 48u] * bv;
+        }
         workgroupBarrier();
     }
-    if (i < u.a.x && j < u.a.z) {
-        let o = u.b.z + i * u.a.z + j;
-        var v = acc;
-        if (u.b.w != NONE) { v = v + m[u.b.w + j]; }
-        if (u.c.x != NONE) { v = m[u.c.x + i * u.a.z + j] + v; }
-        if (u.c.y == 1u) { v = m[o] + v; }
-        m[o] = v;
+    let i = row0 + l.y;
+    let j = col0 + l.x;
+    for (var c = 0u; c < 4u; c = c + 1u) {
+        mm_out(w.z, i, j + 16u * c, acc0[c]);
+        mm_out(w.z, i + 16u, j + 16u * c, acc1[c]);
+        mm_out(w.z, i + 32u, j + 16u * c, acc2[c]);
+        mm_out(w.z, i + 48u, j + 16u * c, acc3[c]);
     }
+}
+fn mm_out(z: u32, i: u32, j: u32, acc: f32) {
+    if (u.c.w == NONE) { mm_store(i, j, acc); return; }
+    if (i >= u.a.x || j >= u.a.z) { return; }
+    m[u.c.w + z * u.a.x * u.a.z + i * u.a.z + j] = acc;
+}
+// Adds the split-K chunks of each cell in chunk order, then the epilogue.
+@compute @workgroup_size(64)
+fn matmul_reduce(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let cells = u.a.x * u.a.z;
+    if (k >= cells) { return; }
+    var acc = 0.0;
+    for (var z = 0u; z < u.d.x; z = z + 1u) { acc = acc + m[u.c.w + z * cells + k]; }
+    mm_store(k / u.a.z, k % u.a.z, acc);
 }
 
 // ---- embed: a = (rows, t, d, x_ints) b = (tok_emb, pos_emb, out)
@@ -138,30 +227,46 @@ fn ln_bwd_x(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups
 }
 
 // ---- layernorm parameter gradients, one thread per column: a = (rows, d) b = (dy, xhat, dgamma, dbeta)
-@compute @workgroup_size(64)
-fn ln_bwd_params(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let j = flat(g, n);
+@compute @workgroup_size(16, 16)
+fn ln_bwd_params(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let j = w.x * 16u + l.x;
     let d = u.a.y;
-    if (j >= d) { return; }
     var sg = 0.0;
     var sb = 0.0;
-    for (var r = 0u; r < u.a.x; r = r + 1u) {
-        let dy = m[u.b.x + r * d + j];
-        sg = sg + dy * m[u.b.y + r * d + j];
-        sb = sb + dy;
+    if (j < d) {
+        for (var r = l.y; r < u.a.x; r = r + 16u) {
+            let dy = m[u.b.x + r * d + j];
+            sg = sg + dy * m[u.b.y + r * d + j];
+            sb = sb + dy;
+        }
     }
-    m[u.b.z + j] = m[u.b.z + j] + sg;
-    m[u.b.w + j] = m[u.b.w + j] + sb;
+    red_a[l.y][l.x] = sg;
+    red_b[l.y][l.x] = sb;
+    workgroupBarrier();
+    if (l.y == 0u && j < d) {
+        var tg = 0.0;
+        var tb = 0.0;
+        for (var q = 0u; q < 16u; q = q + 1u) { tg = tg + red_a[q][l.x]; tb = tb + red_b[q][l.x]; }
+        m[u.b.z + j] = m[u.b.z + j] + tg;
+        m[u.b.w + j] = m[u.b.w + j] + tb;
+    }
 }
 
 // ---- column sum into a gradient: a = (rows, cols) b = (x, out)
-@compute @workgroup_size(64)
-fn colsum(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let j = flat(g, n);
-    if (j >= u.a.y) { return; }
+@compute @workgroup_size(16, 16)
+fn colsum(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let j = w.x * 16u + l.x;
     var s = 0.0;
-    for (var r = 0u; r < u.a.x; r = r + 1u) { s = s + m[u.b.x + r * u.a.y + j]; }
-    m[u.b.y + j] = m[u.b.y + j] + s;
+    if (j < u.a.y) {
+        for (var r = l.y; r < u.a.x; r = r + 16u) { s = s + m[u.b.x + r * u.a.y + j]; }
+    }
+    red_a[l.y][l.x] = s;
+    workgroupBarrier();
+    if (l.y == 0u && j < u.a.y) {
+        var t = 0.0;
+        for (var q = 0u; q < 16u; q = q + 1u) { t = t + red_a[q][l.x]; }
+        m[u.b.y + j] = m[u.b.y + j] + t;
+    }
 }
 
 // ---- attention. a = (batch, t, heads, hd) b = (q, k, v, out_or_dout) c = (probs, ds, dq_or_dk, dv) d.x = scale bits
@@ -178,18 +283,10 @@ fn attn_fwd(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups
     let b = k / (heads * t);
     let h = (k / t) % heads;
     let i = k % t;
-    let scale = bitcast<f32>(u.d.x);
-    let qo = row_off(b, i, h);
+    // Scores come from attn_dot (scaled); this is the causal softmax.
     let po = p_off(b, h, i);
     var mx = -3.4028235e38;
-    for (var j = 0u; j <= i; j = j + 1u) {
-        let ko = row_off(b, j, h);
-        var s = 0.0;
-        for (var z = 0u; z < hd; z = z + 1u) { s = s + m[u.b.x + qo + z] * m[u.b.y + ko + z]; }
-        s = s * scale;
-        m[u.c.x + po + j] = s;
-        mx = max(mx, s);
-    }
+    for (var j = 0u; j <= i; j = j + 1u) { mx = max(mx, m[u.c.x + po + j]); }
     var sum = 0.0;
     for (var j = 0u; j <= i; j = j + 1u) {
         let e = exp(m[u.c.x + po + j] - mx);
@@ -199,11 +296,6 @@ fn attn_fwd(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups
     let inv = 1.0 / max(sum, 1e-20);
     for (var j = 0u; j < t; j = j + 1u) {
         if (j <= i) { m[u.c.x + po + j] = m[u.c.x + po + j] * inv; } else { m[u.c.x + po + j] = 0.0; }
-    }
-    for (var z = 0u; z < hd; z = z + 1u) {
-        var acc = 0.0;
-        for (var j = 0u; j <= i; j = j + 1u) { acc = acc + m[u.c.x + po + j] * m[u.b.z + row_off(b, j, h) + z]; }
-        m[u.b.w + qo + z] = acc;
     }
 }
 
@@ -218,17 +310,11 @@ fn attn_bwd_q(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgrou
     let b = k / (heads * t);
     let h = (k / t) % heads;
     let i = k % t;
+    // dP = dOut·Vᵀ comes from attn_dot (unscaled) in ds; this turns it into dS.
     let scale = bitcast<f32>(u.d.x);
-    let io = row_off(b, i, h);
     let po = p_off(b, h, i);
     var dot = 0.0;
-    for (var j = 0u; j <= i; j = j + 1u) {
-        let jo = row_off(b, j, h);
-        var dp = 0.0;
-        for (var z = 0u; z < hd; z = z + 1u) { dp = dp + m[u.b.w + io + z] * m[u.b.z + jo + z]; }
-        m[u.c.y + po + j] = dp;
-        dot = dot + dp * m[u.c.x + po + j];
-    }
+    for (var j = 0u; j <= i; j = j + 1u) { dot = dot + m[u.c.y + po + j] * m[u.c.x + po + j]; }
     for (var j = 0u; j < t; j = j + 1u) {
         if (j <= i) {
             m[u.c.y + po + j] = m[u.c.x + po + j] * (m[u.c.y + po + j] - dot) * scale;
@@ -236,37 +322,77 @@ fn attn_bwd_q(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgrou
             m[u.c.y + po + j] = 0.0;
         }
     }
-    for (var z = 0u; z < hd; z = z + 1u) {
-        var acc = 0.0;
-        for (var j = 0u; j <= i; j = j + 1u) { acc = acc + m[u.c.y + po + j] * m[u.b.y + row_off(b, j, h) + z]; }
-        m[u.c.z + io + z] = acc;
-    }
 }
 
-// dK and dV, one thread per (batch, head, key row j).
+// dK and dV, one thread per (batch, head, key row j, component z): lanes
+// of a warp share j and read consecutive z. Sums over i in ascending order.
 @compute @workgroup_size(64)
 fn attn_bwd_kv(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
     let k = flat(g, n);
     let t = u.a.y;
     let heads = u.a.z;
     let hd = u.a.w;
-    if (k >= u.a.x * heads * t) { return; }
-    let b = k / (heads * t);
-    let h = (k / t) % heads;
-    let j = k % t;
-    let jo = row_off(b, j, h);
-    for (var z = 0u; z < hd; z = z + 1u) {
-        var dk = 0.0;
-        var dv = 0.0;
-        for (var i = j; i < t; i = i + 1u) {
-            let io = row_off(b, i, h);
-            let pi = p_off(b, h, i) + j;
-            dk = dk + m[u.c.y + pi] * m[u.b.x + io + z];
-            dv = dv + m[u.c.x + pi] * m[u.b.w + io + z];
-        }
-        m[u.c.z + jo + z] = dk;
-        m[u.c.w + jo + z] = dv;
+    if (k >= u.a.x * heads * t * hd) { return; }
+    let z = k % hd;
+    let r = k / hd;
+    let b = r / (heads * t);
+    let h = (r / t) % heads;
+    let j = r % t;
+    var dk = 0.0;
+    var dv = 0.0;
+    for (var i = j; i < t; i = i + 1u) {
+        let io = row_off(b, i, h) + z;
+        let pi = p_off(b, h, i) + j;
+        dk = dk + m[u.c.y + pi] * m[u.b.x + io];
+        dv = dv + m[u.c.x + pi] * m[u.b.w + io];
     }
+    let jo = row_off(b, j, h) + z;
+    m[u.c.z + jo] = dk;
+    m[u.c.w + jo] = dv;
+}
+
+// out[p_off(i) + j] = scale · Σ_z X[i, z] · Y[j, z] for j ≤ i: the attention
+// scores (Q·Kᵀ, scaled) and dP (dOut·Vᵀ, scale 1). One thread per (batch,
+// head, i, j); sums over z in order. a = (batch, t, heads, hd) b = (X, Y, out) d.x = scale bits
+@compute @workgroup_size(64)
+fn attn_dot(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let t = u.a.y;
+    let heads = u.a.z;
+    let hd = u.a.w;
+    if (k >= u.a.x * heads * t * t) { return; }
+    let j = k % t;
+    let r = k / t;
+    let b = r / (heads * t);
+    let h = (r / t) % heads;
+    let i = r % t;
+    if (j > i) { return; }
+    let xo = row_off(b, i, h);
+    let yo = row_off(b, j, h);
+    var s = 0.0;
+    for (var z = 0u; z < hd; z = z + 1u) { s = s + m[u.b.x + xo + z] * m[u.b.y + yo + z]; }
+    m[u.b.z + p_off(b, h, i) + j] = s * bitcast<f32>(u.d.x);
+}
+
+// out[i, z] = Σ_{j ≤ i} P[i, j] · X[j, z] per (batch, head): the attention
+// output (P·V) and dQ (dS·K). One thread per (batch, head, row i, z); sums
+// over j in ascending order. a = (batch, t, heads, hd) b = (P, X, out)
+@compute @workgroup_size(64)
+fn attn_pv(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let t = u.a.y;
+    let heads = u.a.z;
+    let hd = u.a.w;
+    if (k >= u.a.x * heads * t * hd) { return; }
+    let z = k % hd;
+    let r = k / hd;
+    let b = r / (heads * t);
+    let h = (r / t) % heads;
+    let i = r % t;
+    let po = p_off(b, h, i);
+    var acc = 0.0;
+    for (var j = 0u; j <= i; j = j + 1u) { acc = acc + m[u.b.x + po + j] * m[u.b.y + row_off(b, j, h) + z]; }
+    m[u.b.z + row_off(b, i, h) + z] = acc;
 }
 
 // ---- GELU (tanh form): a = (n) b = (pre -> derivative, act)
@@ -346,6 +472,7 @@ fn emb_pos(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups)
 #[derive(Clone, Copy, Debug)]
 enum Kernel {
     Matmul,
+    MatmulReduce,
     Embed,
     LnFwd,
     LnBwdX,
@@ -354,6 +481,8 @@ enum Kernel {
     AttnFwd,
     AttnBwdQ,
     AttnBwdKv,
+    AttnPv,
+    AttnDot,
     Gelu,
     Elementwise,
     Xent,
@@ -361,8 +490,9 @@ enum Kernel {
     EmbPos,
 }
 
-const KERNELS: [(Kernel, &str); 14] = [
+const KERNELS: [(Kernel, &str); 17] = [
     (Kernel::Matmul, "matmul"),
+    (Kernel::MatmulReduce, "matmul_reduce"),
     (Kernel::Embed, "embed"),
     (Kernel::LnFwd, "ln_fwd"),
     (Kernel::LnBwdX, "ln_bwd_x"),
@@ -371,6 +501,8 @@ const KERNELS: [(Kernel, &str); 14] = [
     (Kernel::AttnFwd, "attn_fwd"),
     (Kernel::AttnBwdQ, "attn_bwd_q"),
     (Kernel::AttnBwdKv, "attn_bwd_kv"),
+    (Kernel::AttnPv, "attn_pv"),
+    (Kernel::AttnDot, "attn_dot"),
     (Kernel::Gelu, "gelu"),
     (Kernel::Elementwise, "elementwise"),
     (Kernel::Xent, "xent"),
@@ -381,8 +513,8 @@ const KERNELS: [(Kernel, &str); 14] = [
 struct Op {
     kernel: Kernel,
     uniform: [u32; 16],
-    /// Workgroups in x and y.
-    groups: (u32, u32),
+    /// Workgroups in x, y and z.
+    groups: (u32, u32, u32),
 }
 
 /// Offsets of one block's parameters (and, shifted by the parameter count,
@@ -562,6 +694,7 @@ impl GpuTrainer {
         let dk = a.take(rows * d)?;
         let dv = a.take(rows * d)?;
         let ds = a.take(batch * heads * t * t)?;
+        let scratch = a.take(SPLIT_K_SCRATCH as usize)?;
         let total_bytes = a.0 * 4;
 
         let limits = ctx.device().limits();
@@ -594,19 +727,33 @@ impl GpuTrainer {
                   bias: u32,
                   add: u32,
                   acc: bool| {
-            ops.push(Op {
-                kernel: Kernel::Matmul,
-                uniform: uni(
-                    [rows, inner, cols, form],
-                    [a_off, b_off, o_off, bias],
-                    [add, acc as u32, 0, 0],
-                    [0; 4],
-                ),
-                groups: (cols.div_ceil(16), rows.div_ceil(16)),
-            });
+            let tiles = (cols.div_ceil(64), rows.div_ceil(64));
+            let (chunks, chunk) = split_k(tiles.0 * tiles.1, inner, rows * cols);
+            let a = [rows, inner, cols, form];
+            let b = [a_off, b_off, o_off, bias];
+            if chunks == 1 {
+                ops.push(Op {
+                    kernel: Kernel::Matmul,
+                    uniform: uni(a, b, [add, acc as u32, 0, NONE], [0; 4]),
+                    groups: (tiles.0, tiles.1, 1),
+                });
+            } else {
+                let c = [add, acc as u32, chunk, scratch];
+                ops.push(Op { kernel: Kernel::Matmul, uniform: uni(a, b, c, [0; 4]), groups: (tiles.0, tiles.1, chunks) });
+                let (x, y) = groups_1d((rows * cols) as usize);
+                ops.push(Op { kernel: Kernel::MatmulReduce, uniform: uni(a, b, c, [chunks, 0, 0, 0]), groups: (x, y, 1) });
+            }
         };
         let one = |ops: &mut Vec<Op>, kernel: Kernel, n: usize, u: [u32; 16]| {
-            ops.push(Op { kernel, uniform: u, groups: groups_1d(n) });
+            let groups = match kernel {
+                // One 16×16 workgroup per 16 columns (column reductions).
+                Kernel::Colsum | Kernel::LnBwdParams => ((n as u32).div_ceil(16).max(1), 1, 1),
+                _ => {
+                    let (x, y) = groups_1d(n);
+                    (x, y, 1)
+                }
+            };
+            ops.push(Op { kernel, uniform: u, groups });
         };
         let (ab, abt, atb) = (0u32, 1u32, 2u32);
 
@@ -618,7 +765,10 @@ impl GpuTrainer {
             mm(&mut ops, r, d32, d32, ab, (l.h1, b.wq, l.q), NONE, NONE, false);
             mm(&mut ops, r, d32, d32, ab, (l.h1, b.wk, l.k), NONE, NONE, false);
             mm(&mut ops, r, d32, d32, ab, (l.h1, b.wv, l.v), NONE, NONE, false);
-            one(&mut ops, Kernel::AttnFwd, batch * heads * t, uni([batch as u32, t as u32, heads as u32, hd as u32], [l.q, l.k, l.v, l.att], [l.probs, 0, 0, 0], [scale_att, 0, 0, 0]));
+            let au = [batch as u32, t as u32, heads as u32, hd as u32];
+            one(&mut ops, Kernel::AttnDot, batch * heads * t * t, uni(au, [l.q, l.k, l.probs, 0], [0; 4], [scale_att, 0, 0, 0]));
+            one(&mut ops, Kernel::AttnFwd, batch * heads * t, uni(au, [l.q, l.k, l.v, l.att], [l.probs, 0, 0, 0], [scale_att, 0, 0, 0]));
+            one(&mut ops, Kernel::AttnPv, batch * heads * t * hd, uni(au, [l.probs, l.v, l.att, 0], [0; 4], [0; 4]));
             mm(&mut ops, r, d32, d32, ab, (l.att, b.wo, l.r1), NONE, l.x_in, false);
             one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [l.r1, b.ln2_g, b.ln2_b, l.h2], [l.xhat2, l.inv2, 0, 0], [0; 4]));
             mm(&mut ops, r, d32, ff32, ab, (l.h2, b.w1, l.ff_pre), b.b1, NONE, false);
@@ -658,8 +808,10 @@ impl GpuTrainer {
             mm(&mut ops, r, d32, d32, abt, (res, b.wo, tmp), NONE, NONE, false);
             // Attention.
             let au = [batch as u32, t as u32, heads as u32, hd as u32];
+            one(&mut ops, Kernel::AttnDot, batch * heads * t * t, uni(au, [tmp, l.v, ds, 0], [0; 4], [1.0f32.to_bits(), 0, 0, 0]));
             one(&mut ops, Kernel::AttnBwdQ, batch * heads * t, uni(au, [l.q, l.k, l.v, tmp], [l.probs, ds, dq, 0], [scale_att, 0, 0, 0]));
-            one(&mut ops, Kernel::AttnBwdKv, batch * heads * t, uni(au, [l.q, l.k, l.v, tmp], [l.probs, ds, dk, dv], [scale_att, 0, 0, 0]));
+            one(&mut ops, Kernel::AttnPv, batch * heads * t * hd, uni(au, [ds, l.k, dq, 0], [0; 4], [0; 4]));
+            one(&mut ops, Kernel::AttnBwdKv, batch * heads * t * hd, uni(au, [l.q, l.k, l.v, tmp], [l.probs, ds, dk, dv], [scale_att, 0, 0, 0]));
             mm(&mut ops, d32, r, d32, atb, (l.h1, dq, b.wq + gp), NONE, NONE, true);
             mm(&mut ops, d32, r, d32, atb, (l.h1, dk, b.wk + gp), NONE, NONE, true);
             mm(&mut ops, d32, r, d32, atb, (l.h1, dv, b.wv + gp), NONE, NONE, true);
@@ -825,7 +977,7 @@ impl GpuTrainer {
         for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
             pass.set_pipeline(&self.pipelines[op.kernel as usize]);
             pass.set_bind_group(0, bg, &[]);
-            pass.dispatch_workgroups(op.groups.0, op.groups.1, 1);
+            pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
         }
     }
 
@@ -885,6 +1037,68 @@ impl GpuTrainer {
     }
 }
 
+/// One kernel's share of a step: name, seconds, dispatches and FLOPs (matmuls).
+pub type KernelTime = (&'static str, f64, usize, f64);
+
+impl GpuTrainer {
+    /// GPU time of each kernel in one step, for finding where a step goes.
+    ///
+    /// Each recorded dispatch is replayed `reps` times in its own submission
+    /// (best of three), so a kernel's share is the sum over its dispatches of
+    /// the time per replay. Replaying accumulating dispatches overwrites the
+    /// step's buffers: the trainer's parameters and activations are garbage
+    /// afterwards, so only benches call this. Returns `(kernel, seconds,
+    /// dispatches)` sorted by time, plus the matmul FLOPs of one step.
+    pub fn profile_kernels(
+        &self,
+        inputs: &[Vec<usize>],
+        targets: &[Vec<usize>],
+        reps: u32,
+    ) -> Result<(Vec<KernelTime>, f64), GpuError> {
+        self.upload_batch(inputs, targets)?;
+        let reps = reps.max(1);
+        let mut per: Vec<KernelTime> = Vec::new();
+        let mut flops = 0.0f64;
+        for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
+            let mut op_flops = 0.0;
+            if matches!(op.kernel, Kernel::Matmul) {
+                let [rows, inner, cols, ..] = op.uniform;
+                op_flops = 2.0 * rows as f64 * inner as f64 * cols as f64;
+                flops += op_flops;
+            }
+            let mut best = f64::INFINITY;
+            for _ in 0..3 {
+                let start = std::time::Instant::now();
+                let mut enc = self.device.create_command_encoder(&Default::default());
+                {
+                    let mut pass = enc.begin_compute_pass(&Default::default());
+                    pass.set_pipeline(&self.pipelines[op.kernel as usize]);
+                    pass.set_bind_group(0, bg, &[]);
+                    for _ in 0..reps {
+                        pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
+                    }
+                }
+                self.queue.submit([enc.finish()]);
+                self.device
+                    .poll(wgpu::PollType::wait_indefinitely())
+                    .map_err(|e| GpuError::Readback(e.to_string()))?;
+                best = best.min(start.elapsed().as_secs_f64() / reps as f64);
+            }
+            let name = KERNELS[op.kernel as usize].1;
+            match per.iter_mut().find(|e| e.0 == name) {
+                Some(e) => {
+                    e.1 += best;
+                    e.2 += 1;
+                    e.3 += op_flops;
+                }
+                None => per.push((name, best, 1, op_flops)),
+            }
+        }
+        per.sort_by(|a, b| b.1.total_cmp(&a.1));
+        Ok((per, flops))
+    }
+}
+
 fn read_back(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<f32>, GpuError> {
     let slice = buf.slice(..);
     let (tx, rx) = std::sync::mpsc::channel();
@@ -903,4 +1117,25 @@ fn read_back(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<f32>, GpuE
     };
     buf.unmap();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_k;
+
+    #[test]
+    fn split_k_only_for_small_outputs_with_long_k() {
+        // Big outputs or short k: no split.
+        assert_eq!(split_k(512, 2048, 2048 * 1024), (1, 0));
+        assert_eq!(split_k(16, 256, 256 * 256), (1, 0));
+        // C1 at batch 16: dW for a d×d weight (16 tiles, k = 2048).
+        assert_eq!(split_k(16, 2048, 256 * 256), (8, 256));
+        // dW1 (64 tiles, k = 2048) and the ff down product (128 tiles, k = 1024).
+        assert_eq!(split_k(64, 2048, 256 * 1024), (4, 512));
+        assert_eq!(split_k(128, 1024, 2048 * 256), (2, 512));
+        // Chunks are multiples of 16 and cover k exactly once.
+        let (chunks, chunk) = split_k(1, 560, 40 * 40);
+        assert_eq!((chunks, chunk), (2, 288));
+        assert!(chunk * (chunks - 1) < 560 && chunk * chunks >= 560);
+    }
 }
