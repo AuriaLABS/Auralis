@@ -33,9 +33,30 @@ pub const GPU_TRAIN_LOSS_REL_TOL: f32 = 1e-5;
 pub const GPU_TRAIN_GRAD_TOL: f32 = 1e-4;
 
 const NONE: u32 = u32::MAX;
-/// Products whose output would take fewer 64×64 workgroups than this use the
-/// 32×32 kernel, so long-`k` gradient products still fill the GPU.
-const MATMUL_SMALL_BELOW: u32 = 256;
+/// Products whose output takes fewer 64×64 workgroups than this split `k`
+/// into chunks (split-K), so long-`k` gradient products still fill the GPU.
+const SPLIT_K_BELOW: u32 = 256;
+/// Shortest `k` chunk worth a split.
+const SPLIT_K_MIN_CHUNK: u32 = 256;
+/// f32 slots for split-K partial products.
+const SPLIT_K_SCRATCH: u32 = 1 << 21;
+
+/// Split-K plan for a product with `tiles` output workgroups, inner size
+/// `inner` and `cells` outputs: `(chunks, chunk)`, with `chunk` a multiple of
+/// the 16-wide k block. `(1, 0)` means no split.
+fn split_k(tiles: u32, inner: u32, cells: u32) -> (u32, u32) {
+    if tiles >= SPLIT_K_BELOW || inner < 2 * SPLIT_K_MIN_CHUNK {
+        return (1, 0);
+    }
+    let want = SPLIT_K_BELOW.div_ceil(tiles);
+    let most = (inner / SPLIT_K_MIN_CHUNK).min(SPLIT_K_SCRATCH / cells.max(1));
+    let chunks = want.min(most);
+    if chunks < 2 {
+        return (1, 0);
+    }
+    let chunk = inner.div_ceil(chunks).div_ceil(16) * 16;
+    (inner.div_ceil(chunk), chunk)
+}
 const WG: u32 = 64;
 
 const TRAIN_WGSL: &str = r#"
@@ -50,7 +71,10 @@ const NONE: u32 = 0xffffffffu;
 fn flat(g: vec3<u32>, n: vec3<u32>) -> u32 { return g.x + g.y * n.x * 64u; }
 
 // ---- matmul: out = [add +] (A·B [+ bias]) [+ out]
-// a = (rows, inner, cols, form) b = (a_off, b_off, o_off, bias_off) c = (add_off, accumulate)
+// a = (rows, inner, cols, form) b = (a_off, b_off, o_off, bias_off)
+// c = (add_off, accumulate, k_chunk, scratch) d.x = chunks
+// Split-K: with scratch != NONE, workgroup z sums k in [z·k_chunk, (z+1)·k_chunk)
+// into scratch and matmul_reduce adds the chunks in order, then the epilogue.
 // Register-blocked: a 16×16 workgroup computes a 64×64 tile, each thread the
 // 4×4 cells (l.y + 16r, l.x + 16c). Every cell still sums k = 0, 1, … in order.
 const BM: u32 = 64u;
@@ -63,13 +87,13 @@ var<workgroup> sb: array<f32, 1024>; // [BK][BM]
 var<workgroup> red_a: array<array<f32, 16>, 16>;
 var<workgroup> red_b: array<array<f32, 16>, 16>;
 
-fn mm_a(i: u32, k: u32) -> f32 {
-    if (i >= u.a.x || k >= u.a.y) { return 0.0; }
+fn mm_a(i: u32, k: u32, ke: u32) -> f32 {
+    if (i >= u.a.x || k >= ke) { return 0.0; }
     if (u.a.w == 2u) { return m[u.b.x + k * u.a.x + i]; }
     return m[u.b.x + i * u.a.y + k];
 }
-fn mm_b(k: u32, j: u32) -> f32 {
-    if (k >= u.a.y || j >= u.a.z) { return 0.0; }
+fn mm_b(k: u32, j: u32, ke: u32) -> f32 {
+    if (k >= ke || j >= u.a.z) { return 0.0; }
     if (u.a.w == 1u) { return m[u.b.y + j * u.a.y + k]; }
     return m[u.b.y + k * u.a.z + j];
 }
@@ -91,20 +115,26 @@ fn matmul(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: 
     var acc1 = vec4<f32>(0.0);
     var acc2 = vec4<f32>(0.0);
     var acc3 = vec4<f32>(0.0);
-    let tiles = (u.a.y + BK - 1u) / BK;
+    var kb = 0u;
+    var ke = u.a.y;
+    if (u.c.w != NONE) {
+        kb = w.z * u.c.z;
+        ke = min(u.a.y, kb + u.c.z);
+    }
+    let tiles = (ke - kb + BK - 1u) / BK;
     for (var t = 0u; t < tiles; t = t + 1u) {
-        let k0 = t * BK;
+        let k0 = kb + t * BK;
         for (var r = 0u; r < 4u; r = r + 1u) {
             let e = tid + r * 256u;
             // Walk memory contiguously in whichever layout A and B are stored.
             var ii = e / BK;
             var ka = e % BK;
             if (u.a.w == 2u) { ii = e % BM; ka = e / BM; }
-            sa[ka * BM + ii] = mm_a(row0 + ii, k0 + ka);
+            sa[ka * BM + ii] = mm_a(row0 + ii, k0 + ka, ke);
             var jj = e % BM;
-            var kb = e / BM;
-            if (u.a.w == 1u) { jj = e / BK; kb = e % BK; }
-            sb[kb * BM + jj] = mm_b(k0 + kb, col0 + jj);
+            var kk_b = e / BM;
+            if (u.a.w == 1u) { jj = e / BK; kk_b = e % BK; }
+            sb[kk_b * BM + jj] = mm_b(k0 + kk_b, col0 + jj, ke);
         }
         workgroupBarrier();
         for (var kk = 0u; kk < BK; kk = kk + 1u) {
@@ -121,54 +151,26 @@ fn matmul(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: 
     let i = row0 + l.y;
     let j = col0 + l.x;
     for (var c = 0u; c < 4u; c = c + 1u) {
-        mm_store(i, j + 16u * c, acc0[c]);
-        mm_store(i + 16u, j + 16u * c, acc1[c]);
-        mm_store(i + 32u, j + 16u * c, acc2[c]);
-        mm_store(i + 48u, j + 16u * c, acc3[c]);
+        mm_out(w.z, i, j + 16u * c, acc0[c]);
+        mm_out(w.z, i + 16u, j + 16u * c, acc1[c]);
+        mm_out(w.z, i + 32u, j + 16u * c, acc2[c]);
+        mm_out(w.z, i + 48u, j + 16u * c, acc3[c]);
     }
 }
-
-// Same product with 32×32 tiles (2×2 cells per thread), for outputs too
-// small to fill the GPU with 64×64 tiles. Same k order per cell.
-var<workgroup> sa2: array<f32, 512>; // [BK][32]
-var<workgroup> sb2: array<f32, 512>;
-@compute @workgroup_size(16, 16)
-fn matmul_small(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
-    let tid = l.y * 16u + l.x;
-    let row0 = w.y * 32u;
-    let col0 = w.x * 32u;
-    var acc0 = vec2<f32>(0.0);
-    var acc1 = vec2<f32>(0.0);
-    let tiles = (u.a.y + BK - 1u) / BK;
-    for (var t = 0u; t < tiles; t = t + 1u) {
-        let k0 = t * BK;
-        for (var r = 0u; r < 2u; r = r + 1u) {
-            let e = tid + r * 256u;
-            var ii = e / BK;
-            var ka = e % BK;
-            if (u.a.w == 2u) { ii = e % 32u; ka = e / 32u; }
-            sa2[ka * 32u + ii] = mm_a(row0 + ii, k0 + ka);
-            var jj = e % 32u;
-            var kb = e / 32u;
-            if (u.a.w == 1u) { jj = e / BK; kb = e % BK; }
-            sb2[kb * 32u + jj] = mm_b(k0 + kb, col0 + jj);
-        }
-        workgroupBarrier();
-        for (var kk = 0u; kk < BK; kk = kk + 1u) {
-            let bo = kk * 32u + l.x;
-            let bv = vec2<f32>(sb2[bo], sb2[bo + 16u]);
-            let ao = kk * 32u + l.y;
-            acc0 = acc0 + sa2[ao] * bv;
-            acc1 = acc1 + sa2[ao + 16u] * bv;
-        }
-        workgroupBarrier();
-    }
-    let i = row0 + l.y;
-    let j = col0 + l.x;
-    mm_store(i, j, acc0.x);
-    mm_store(i, j + 16u, acc0.y);
-    mm_store(i + 16u, j, acc1.x);
-    mm_store(i + 16u, j + 16u, acc1.y);
+fn mm_out(z: u32, i: u32, j: u32, acc: f32) {
+    if (u.c.w == NONE) { mm_store(i, j, acc); return; }
+    if (i >= u.a.x || j >= u.a.z) { return; }
+    m[u.c.w + z * u.a.x * u.a.z + i * u.a.z + j] = acc;
+}
+// Adds the split-K chunks of each cell in chunk order, then the epilogue.
+@compute @workgroup_size(64)
+fn matmul_reduce(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let cells = u.a.x * u.a.z;
+    if (k >= cells) { return; }
+    var acc = 0.0;
+    for (var z = 0u; z < u.d.x; z = z + 1u) { acc = acc + m[u.c.w + z * cells + k]; }
+    mm_store(k / u.a.z, k % u.a.z, acc);
 }
 
 // ---- embed: a = (rows, t, d, x_ints) b = (tok_emb, pos_emb, out)
@@ -461,7 +463,7 @@ fn emb_pos(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups)
 #[derive(Clone, Copy, Debug)]
 enum Kernel {
     Matmul,
-    MatmulSmall,
+    MatmulReduce,
     Embed,
     LnFwd,
     LnBwdX,
@@ -480,7 +482,7 @@ enum Kernel {
 
 const KERNELS: [(Kernel, &str); 16] = [
     (Kernel::Matmul, "matmul"),
-    (Kernel::MatmulSmall, "matmul_small"),
+    (Kernel::MatmulReduce, "matmul_reduce"),
     (Kernel::Embed, "embed"),
     (Kernel::LnFwd, "ln_fwd"),
     (Kernel::LnBwdX, "ln_bwd_x"),
@@ -500,8 +502,8 @@ const KERNELS: [(Kernel, &str); 16] = [
 struct Op {
     kernel: Kernel,
     uniform: [u32; 16],
-    /// Workgroups in x and y.
-    groups: (u32, u32),
+    /// Workgroups in x, y and z.
+    groups: (u32, u32, u32),
 }
 
 /// Offsets of one block's parameters (and, shifted by the parameter count,
@@ -681,6 +683,7 @@ impl GpuTrainer {
         let dk = a.take(rows * d)?;
         let dv = a.take(rows * d)?;
         let ds = a.take(batch * heads * t * t)?;
+        let scratch = a.take(SPLIT_K_SCRATCH as usize)?;
         let total_bytes = a.0 * 4;
 
         let limits = ctx.device().limits();
@@ -713,24 +716,31 @@ impl GpuTrainer {
                   bias: u32,
                   add: u32,
                   acc: bool| {
-            let big = cols.div_ceil(64) * rows.div_ceil(64);
-            let (kernel, tile) = if big < MATMUL_SMALL_BELOW { (Kernel::MatmulSmall, 32) } else { (Kernel::Matmul, 64) };
-            ops.push(Op {
-                kernel,
-                uniform: uni(
-                    [rows, inner, cols, form],
-                    [a_off, b_off, o_off, bias],
-                    [add, acc as u32, 0, 0],
-                    [0; 4],
-                ),
-                groups: (cols.div_ceil(tile), rows.div_ceil(tile)),
-            });
+            let tiles = (cols.div_ceil(64), rows.div_ceil(64));
+            let (chunks, chunk) = split_k(tiles.0 * tiles.1, inner, rows * cols);
+            let a = [rows, inner, cols, form];
+            let b = [a_off, b_off, o_off, bias];
+            if chunks == 1 {
+                ops.push(Op {
+                    kernel: Kernel::Matmul,
+                    uniform: uni(a, b, [add, acc as u32, 0, NONE], [0; 4]),
+                    groups: (tiles.0, tiles.1, 1),
+                });
+            } else {
+                let c = [add, acc as u32, chunk, scratch];
+                ops.push(Op { kernel: Kernel::Matmul, uniform: uni(a, b, c, [0; 4]), groups: (tiles.0, tiles.1, chunks) });
+                let (x, y) = groups_1d((rows * cols) as usize);
+                ops.push(Op { kernel: Kernel::MatmulReduce, uniform: uni(a, b, c, [chunks, 0, 0, 0]), groups: (x, y, 1) });
+            }
         };
         let one = |ops: &mut Vec<Op>, kernel: Kernel, n: usize, u: [u32; 16]| {
             let groups = match kernel {
                 // One 16×16 workgroup per 16 columns (column reductions).
-                Kernel::Colsum | Kernel::LnBwdParams => ((n as u32).div_ceil(16).max(1), 1),
-                _ => groups_1d(n),
+                Kernel::Colsum | Kernel::LnBwdParams => ((n as u32).div_ceil(16).max(1), 1, 1),
+                _ => {
+                    let (x, y) = groups_1d(n);
+                    (x, y, 1)
+                }
             };
             ops.push(Op { kernel, uniform: u, groups });
         };
@@ -954,7 +964,7 @@ impl GpuTrainer {
         for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
             pass.set_pipeline(&self.pipelines[op.kernel as usize]);
             pass.set_bind_group(0, bg, &[]);
-            pass.dispatch_workgroups(op.groups.0, op.groups.1, 1);
+            pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
         }
     }
 
@@ -1038,7 +1048,7 @@ impl GpuTrainer {
         let mut flops = 0.0f64;
         for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
             let mut op_flops = 0.0;
-            if matches!(op.kernel, Kernel::Matmul | Kernel::MatmulSmall) {
+            if matches!(op.kernel, Kernel::Matmul) {
                 let [rows, inner, cols, ..] = op.uniform;
                 op_flops = 2.0 * rows as f64 * inner as f64 * cols as f64;
                 flops += op_flops;
@@ -1052,7 +1062,7 @@ impl GpuTrainer {
                     pass.set_pipeline(&self.pipelines[op.kernel as usize]);
                     pass.set_bind_group(0, bg, &[]);
                     for _ in 0..reps {
-                        pass.dispatch_workgroups(op.groups.0, op.groups.1, 1);
+                        pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
                     }
                 }
                 self.queue.submit([enc.finish()]);
@@ -1094,4 +1104,25 @@ fn read_back(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<f32>, GpuE
     };
     buf.unmap();
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_k;
+
+    #[test]
+    fn split_k_only_for_small_outputs_with_long_k() {
+        // Big outputs or short k: no split.
+        assert_eq!(split_k(512, 2048, 2048 * 1024), (1, 0));
+        assert_eq!(split_k(16, 256, 256 * 256), (1, 0));
+        // C1 at batch 16: dW for a d×d weight (16 tiles, k = 2048).
+        assert_eq!(split_k(16, 2048, 256 * 256), (8, 256));
+        // dW1 (64 tiles, k = 2048) and the ff down product (128 tiles, k = 1024).
+        assert_eq!(split_k(64, 2048, 256 * 1024), (4, 512));
+        assert_eq!(split_k(128, 1024, 2048 * 256), (2, 512));
+        // Chunks are multiples of 16 and cover k exactly once.
+        let (chunks, chunk) = split_k(1, 560, 40 * 40);
+        assert_eq!((chunks, chunk), (2, 288));
+        assert!(chunk * (chunks - 1) < 560 && chunk * chunks >= 560);
+    }
 }
