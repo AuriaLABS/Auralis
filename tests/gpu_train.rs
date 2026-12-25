@@ -46,8 +46,12 @@ fn compare_with_cap(cfg: Config, n: usize, t: usize, cap: Option<u64>) -> Option
 }
 
 fn compare_with(cfg: Config, n: usize, t: usize, options: GpuTrainerOptions) -> Option<usize> {
+    compare_model(Gpt::new(cfg, &mut StdRng::seed_from_u64(42)), n, t, options)
+}
+
+fn compare_model(gpt: Gpt, n: usize, t: usize, options: GpuTrainerOptions) -> Option<usize> {
+    let cfg = gpt.cfg;
     let Some(ctx) = context() else { return None };
-    let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
     let b = batch(cfg, n, t, 7);
     let mut cpu_grads = vec![0.0f32; gpt.collect_params().len()];
     let cpu_loss = backward_batch_into(&gpt, &b, &mut cpu_grads).unwrap();
@@ -78,6 +82,17 @@ fn compare_with(cfg: Config, n: usize, t: usize, options: GpuTrainerOptions) -> 
     assert_eq!(again_loss.to_bits(), gpu_loss.to_bits());
     assert!(again.iter().zip(&gpu_grads).all(|(a, b)| a.to_bits() == b.to_bits()));
     Some(trainer.memory().0)
+}
+
+#[test]
+fn gpu_step_matches_cpu_with_tied_embeddings() {
+    // The output projection reads tok_emb; its gradient adds to tok_emb's.
+    // Both matmul kernels: the defaults and everything through 128×128.
+    let cfg = Config { vocab: 37, n_embd: 40, n_head: 5, n_layer: 2, block: 24, n_ff: 72 };
+    let mut gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
+    gpt.set_tied_embeddings(true);
+    compare_model(gpt.clone(), 4, 24, GpuTrainerOptions::default());
+    compare_model(gpt, 4, 24, GpuTrainerOptions { matmul_big_min_tiles: 1, ..Default::default() });
 }
 
 #[test]

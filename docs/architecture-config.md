@@ -33,6 +33,24 @@ Supported positional policies:
 - `rope` — experimental rotary position encoding applied to Q/K per attention head. The historical `pos_emb` storage remains reserved and receives zero gradient so parameter count and AURLIS03 tensor layout remain comparable;
 - `alibi` — experimental Attention with Linear Biases. Q/K are not rotated; a fixed per-head linear distance bias is added to causal attention logits before softmax. `pos_emb` remains reserved/inert for layout comparability.
 
+Tied embeddings (schema 6). A file that ends with `embeddings=tied` and
+declares `auralis_architecture=6` (otherwise schema 5) ties the output
+projection to the token embedding: `w_out = tok_embᵀ` is derived, not a
+parameter, and its gradient is added transposed to `tok_emb`'s. The model has
+`n_embd · vocab` fewer parameters, which is how a checkpoint without a sidecar
+is recognized as tied (like the K/V-head layout). Untied models keep writing
+schema 5 with the same text, so existing fingerprints do not change; schema 6
+without `embeddings=tied`, or any older schema with `embeddings`, fails closed.
+CPU and GPU (`AURALIS_DEVICE=gpu`, also resident) support it.
+
+```text
+auralis_architecture=6
+n_embd=32
+...
+position=learned_absolute
+embeddings=tied
+```
+
 RoPE currently obeys the configured `block`; #38 does not claim context extrapolation beyond that limit. RoPE requires an even per-head width. ALiBi also obeys the configured `block` in this experiment; #39 measures sensitivity only within that supported capacity.
 
 Schema 1 files remain valid and migrate deterministically to `normalization=layernorm` + `position=learned_absolute` + MHA + dense attention. Schema 2 preserves normalization and migrates to learned-absolute + MHA + dense. Schema 3 preserves normalization/position and migrates to MHA + dense. Schema 4 preserves `n_kv_head` and migrates to `attention_window=0`. Future/unknown schemas and invalid policies fail closed.
