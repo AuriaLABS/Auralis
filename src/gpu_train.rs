@@ -45,14 +45,15 @@ const SPLIT_K_MIN_CHUNK: u32 = 256;
 const SPLIT_K_SCRATCH: u32 = 1 << 21;
 
 /// Split-K plan for a product with `tiles` output workgroups, inner size
-/// `inner` and `cells` outputs: `(chunks, chunk)`, with `chunk` a multiple of
+/// `inner`, `cells` outputs and `scratch` f32 slots for partial products:
+/// `(chunks, chunk)`, with `chunk` a multiple of
 /// the 16-wide k block. `(1, 0)` means no split.
-fn split_k(tiles: u32, inner: u32, cells: u32) -> (u32, u32) {
+fn split_k(tiles: u32, inner: u32, cells: u32, scratch: u32) -> (u32, u32) {
     if tiles >= SPLIT_K_BELOW || inner < 2 * SPLIT_K_MIN_CHUNK {
         return (1, 0);
     }
     let want = SPLIT_K_BELOW.div_ceil(tiles);
-    let most = (inner / SPLIT_K_MIN_CHUNK).min(SPLIT_K_SCRATCH / cells.max(1));
+    let most = (inner / SPLIT_K_MIN_CHUNK).min(scratch / cells.max(1));
     let chunks = want.min(most);
     if chunks < 2 {
         return (1, 0);
@@ -65,9 +66,33 @@ const WG: u32 = 64;
 const TRAIN_WGSL: &str = r#"
 struct U { a: vec4<u32>, b: vec4<u32>, c: vec4<u32>, d: vec4<u32> }
 
-@group(0) @binding(0) var<storage, read_write> m: array<f32>;
-@group(0) @binding(1) var<storage, read> ints: array<u32>;
-@group(0) @binding(2) var<uniform> u: U;
+// The step's f32 tensors live in up to four storage buffers (each at most
+// 2 GiB). An offset's top 3 bits pick the buffer, the low 29 the element.
+@group(0) @binding(0) var<storage, read_write> m0: array<f32>;
+@group(0) @binding(1) var<storage, read_write> m1: array<f32>;
+@group(0) @binding(2) var<storage, read_write> m2: array<f32>;
+@group(0) @binding(3) var<storage, read_write> m3: array<f32>;
+@group(0) @binding(4) var<storage, read> ints: array<u32>;
+@group(0) @binding(5) var<uniform> u: U;
+
+fn ld(o: u32) -> f32 {
+    let i = o & 0x1fffffffu;
+    switch (o >> 29u) {
+        case 0u: { return m0[i]; }
+        case 1u: { return m1[i]; }
+        case 2u: { return m2[i]; }
+        default: { return m3[i]; }
+    }
+}
+fn st(o: u32, v: f32) {
+    let i = o & 0x1fffffffu;
+    switch (o >> 29u) {
+        case 0u: { m0[i] = v; }
+        case 1u: { m1[i] = v; }
+        case 2u: { m2[i] = v; }
+        default: { m3[i] = v; }
+    }
+}
 
 const NONE: u32 = 0xffffffffu;
 
@@ -92,22 +117,22 @@ var<workgroup> red_b: array<array<f32, 16>, 16>;
 
 fn mm_a(i: u32, k: u32, ke: u32) -> f32 {
     if (i >= u.a.x || k >= ke) { return 0.0; }
-    if (u.a.w == 2u) { return m[u.b.x + k * u.a.x + i]; }
-    return m[u.b.x + i * u.a.y + k];
+    if (u.a.w == 2u) { return ld(u.b.x + k * u.a.x + i); }
+    return ld(u.b.x + i * u.a.y + k);
 }
 fn mm_b(k: u32, j: u32, ke: u32) -> f32 {
     if (k >= ke || j >= u.a.z) { return 0.0; }
-    if (u.a.w == 1u) { return m[u.b.y + j * u.a.y + k]; }
-    return m[u.b.y + k * u.a.z + j];
+    if (u.a.w == 1u) { return ld(u.b.y + j * u.a.y + k); }
+    return ld(u.b.y + k * u.a.z + j);
 }
 fn mm_store(i: u32, j: u32, acc: f32) {
     if (i >= u.a.x || j >= u.a.z) { return; }
     let o = u.b.z + i * u.a.z + j;
     var v = acc;
-    if (u.b.w != NONE) { v = v + m[u.b.w + j]; }
-    if (u.c.x != NONE) { v = m[u.c.x + i * u.a.z + j] + v; }
-    if (u.c.y == 1u) { v = m[o] + v; }
-    m[o] = v;
+    if (u.b.w != NONE) { v = v + ld(u.b.w + j); }
+    if (u.c.x != NONE) { v = ld(u.c.x + i * u.a.z + j) + v; }
+    if (u.c.y == 1u) { v = ld(o) + v; }
+    st(o, v);
 }
 @compute @workgroup_size(16, 16)
 fn matmul(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
@@ -163,7 +188,7 @@ fn matmul(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: 
 fn mm_out(z: u32, i: u32, j: u32, acc: f32) {
     if (u.c.w == NONE) { mm_store(i, j, acc); return; }
     if (i >= u.a.x || j >= u.a.z) { return; }
-    m[u.c.w + z * u.a.x * u.a.z + i * u.a.z + j] = acc;
+    st(u.c.w + z * u.a.x * u.a.z + i * u.a.z + j, acc);
 }
 // Adds the split-K chunks of each cell in chunk order, then the epilogue.
 @compute @workgroup_size(64)
@@ -172,7 +197,7 @@ fn matmul_reduce(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workg
     let cells = u.a.x * u.a.z;
     if (k >= cells) { return; }
     var acc = 0.0;
-    for (var z = 0u; z < u.d.x; z = z + 1u) { acc = acc + m[u.c.w + z * cells + k]; }
+    for (var z = 0u; z < u.d.x; z = z + 1u) { acc = acc + ld(u.c.w + z * cells + k); }
     mm_store(k / u.a.z, k % u.a.z, acc);
 }
 
@@ -193,21 +218,21 @@ fn sumsq_part(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id)
     let start = w.x * u.a.w;
     let end = min(u.a.x, start + u.a.w);
     var s = 0.0;
-    for (var i = start + l.x; i < end; i = i + 256u) { let g = m[u.a.y + i]; s = s + g * g; }
+    for (var i = start + l.x; i < end; i = i + 256u) { let g = ld(u.a.y + i); s = s + g * g; }
     red[l.x] = s;
     workgroupBarrier();
     tree(l.x);
-    if (l.x == 0u) { m[u.a.z + w.x] = red[0]; }
+    if (l.x == 0u) { st(u.a.z + w.x, red[0]); }
 }
 // a = (parts_count, parts, out)
 @compute @workgroup_size(256)
 fn sumsq_final(@builtin(local_invocation_id) l: vec3<u32>) {
     var s = 0.0;
-    for (var i = l.x; i < u.a.x; i = i + 256u) { s = s + m[u.a.y + i]; }
+    for (var i = l.x; i < u.a.x; i = i + 256u) { s = s + ld(u.a.y + i); }
     red[l.x] = s;
     workgroupBarrier();
     tree(l.x);
-    if (l.x == 0u) { m[u.a.z] = red[0]; }
+    if (l.x == 0u) { st(u.a.z, red[0]); }
 }
 // Clipping and Adam, as crate::optim::Adam::update on clipped gradients.
 // Parameters at 0. a = (n, m, v, norm²) b.x = grads c = (lr, β1, β2, ε) d = (1−β1ᵗ, 1−β2ᵗ, clip)
@@ -215,21 +240,100 @@ fn sumsq_final(@builtin(local_invocation_id) l: vec3<u32>) {
 fn adam(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
     let i = flat(g, n);
     if (i >= u.a.x) { return; }
-    let norm = sqrt(m[u.a.w]);
+    let norm = sqrt(ld(u.a.w));
     let clip = bitcast<f32>(u.d.z);
-    var gi = m[u.b.x + i];
+    var gi = ld(u.b.x + i);
     if (norm > clip) { gi = gi * (clip / norm); }
     let lr = bitcast<f32>(u.c.x);
     let b1 = bitcast<f32>(u.c.y);
     let b2 = bitcast<f32>(u.c.z);
     let eps = bitcast<f32>(u.c.w);
-    let mi = b1 * m[u.a.y + i] + (1.0 - b1) * gi;
-    let vi = b2 * m[u.a.z + i] + (1.0 - b2) * gi * gi;
-    m[u.a.y + i] = mi;
-    m[u.a.z + i] = vi;
+    let mi = b1 * ld(u.a.y + i) + (1.0 - b1) * gi;
+    let vi = b2 * ld(u.a.z + i) + (1.0 - b2) * gi * gi;
+    st(u.a.y + i, mi);
+    st(u.a.z + i, vi);
     let mhat = mi / bitcast<f32>(u.d.x);
     let vhat = vi / bitcast<f32>(u.d.y);
-    m[i] = m[i] - lr * mhat / (sqrt(vhat) + eps);
+    st(i, ld(i) - lr * mhat / (sqrt(vhat) + eps));
+}
+
+// ---- attention as per-(batch, head) products, with matmul's 64×64 tiles.
+// a = (rows, inner, cols, form) b = (a_off, b_off, o_off, modes)
+// c = (t, heads, hd, 0) d.x = scale bits. Workgroup z = batch·heads + head.
+// An operand is either a head slice of a [batch·t, heads·hd] tensor (mode 0:
+// rows are tokens, columns the head's components) or one of batch·heads
+// square t×t matrices (mode 1). modes: bit 0 A, bit 1 B, bit 2 out.
+// Every cell sums k in order; the masked (zero) entries add exact zeros, so
+// the results equal the per-row attention kernels.
+fn bm_addr(base: u32, square: bool, z: u32, r: u32, c: u32) -> u32 {
+    let t = u.c.x;
+    if (square) { return base + z * t * t + r * t + c; }
+    let heads = u.c.y;
+    let hd = u.c.z;
+    let b = z / heads;
+    let h = z % heads;
+    return base + (b * t + r) * (heads * hd) + h * hd + c;
+}
+fn bm_a(z: u32, i: u32, k: u32) -> f32 {
+    if (i >= u.a.x || k >= u.a.y) { return 0.0; }
+    let sq = (u.b.w & 1u) != 0u;
+    if (u.a.w == 2u) { return ld(bm_addr(u.b.x, sq, z, k, i)); }
+    return ld(bm_addr(u.b.x, sq, z, i, k));
+}
+fn bm_b(z: u32, k: u32, j: u32) -> f32 {
+    if (k >= u.a.y || j >= u.a.z) { return 0.0; }
+    let sq = (u.b.w & 2u) != 0u;
+    if (u.a.w == 1u) { return ld(bm_addr(u.b.y, sq, z, j, k)); }
+    return ld(bm_addr(u.b.y, sq, z, k, j));
+}
+fn bm_store(z: u32, i: u32, j: u32, acc: f32) {
+    if (i >= u.a.x || j >= u.a.z) { return; }
+    st(bm_addr(u.b.z, (u.b.w & 4u) != 0u, z, i, j), acc * bitcast<f32>(u.d.x));
+}
+@compute @workgroup_size(16, 16)
+fn bmm(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let tid = l.y * 16u + l.x;
+    let z = w.z;
+    let row0 = w.y * BM;
+    let col0 = w.x * BM;
+    var acc0 = vec4<f32>(0.0);
+    var acc1 = vec4<f32>(0.0);
+    var acc2 = vec4<f32>(0.0);
+    var acc3 = vec4<f32>(0.0);
+    let tiles = (u.a.y + BK - 1u) / BK;
+    for (var t = 0u; t < tiles; t = t + 1u) {
+        let k0 = t * BK;
+        for (var r = 0u; r < 4u; r = r + 1u) {
+            let e = tid + r * 256u;
+            var ii = e / BK;
+            var ka = e % BK;
+            if (u.a.w == 2u) { ii = e % BM; ka = e / BM; }
+            sa[ka * BM + ii] = bm_a(z, row0 + ii, k0 + ka);
+            var jj = e % BM;
+            var kb = e / BM;
+            if (u.a.w == 1u) { jj = e / BK; kb = e % BK; }
+            sb[kb * BM + jj] = bm_b(z, k0 + kb, col0 + jj);
+        }
+        workgroupBarrier();
+        for (var kk = 0u; kk < BK; kk = kk + 1u) {
+            let bo = kk * BM + l.x;
+            let bv = vec4<f32>(sb[bo], sb[bo + 16u], sb[bo + 32u], sb[bo + 48u]);
+            let ao = kk * BM + l.y;
+            acc0 = acc0 + sa[ao] * bv;
+            acc1 = acc1 + sa[ao + 16u] * bv;
+            acc2 = acc2 + sa[ao + 32u] * bv;
+            acc3 = acc3 + sa[ao + 48u] * bv;
+        }
+        workgroupBarrier();
+    }
+    let i = row0 + l.y;
+    let j = col0 + l.x;
+    for (var c = 0u; c < 4u; c = c + 1u) {
+        bm_store(z, i, j + 16u * c, acc0[c]);
+        bm_store(z, i + 16u, j + 16u * c, acc1[c]);
+        bm_store(z, i + 32u, j + 16u * c, acc2[c]);
+        bm_store(z, i + 48u, j + 16u * c, acc3[c]);
+    }
 }
 
 // ---- embed: a = (rows, t, d, x_ints) b = (tok_emb, pos_emb, out)
@@ -241,7 +345,7 @@ fn embed(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n
     let r = k / d;
     let j = k % d;
     let tok = ints[u.a.w + r];
-    m[u.b.z + k] = m[u.b.x + tok * d + j] + m[u.b.y + (r % u.a.y) * d + j];
+    st(u.b.z + k, ld(u.b.x + tok * d + j) + ld(u.b.y + (r % u.a.y) * d + j));
 }
 
 // ---- layernorm forward, one thread per row: a = (rows, d) b = (x, gamma, beta, y) c = (xhat, inv)
@@ -252,16 +356,16 @@ fn ln_fwd(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) 
     if (r >= u.a.x) { return; }
     let x = u.b.x + r * d;
     var s = 0.0;
-    for (var j = 0u; j < d; j = j + 1u) { s = s + m[x + j]; }
+    for (var j = 0u; j < d; j = j + 1u) { s = s + ld(x + j); }
     let mean = s / f32(d);
     var vs = 0.0;
-    for (var j = 0u; j < d; j = j + 1u) { let z = m[x + j] - mean; vs = vs + z * z; }
+    for (var j = 0u; j < d; j = j + 1u) { let z = ld(x + j) - mean; vs = vs + z * z; }
     let inv = 1.0 / sqrt(vs / f32(d) + 1e-5);
-    m[u.c.y + r] = inv;
+    st(u.c.y + r, inv);
     for (var j = 0u; j < d; j = j + 1u) {
-        let h = (m[x + j] - mean) * inv;
-        m[u.c.x + r * d + j] = h;
-        m[u.b.w + r * d + j] = h * m[u.b.y + j] + m[u.b.z + j];
+        let h = (ld(x + j) - mean) * inv;
+        st(u.c.x + r * d + j, h);
+        st(u.b.w + r * d + j, h * ld(u.b.y + j) + ld(u.b.z + j));
     }
 }
 
@@ -274,14 +378,14 @@ fn ln_bwd_x(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups
     var sg = 0.0;
     var sgx = 0.0;
     for (var j = 0u; j < d; j = j + 1u) {
-        let z = m[u.b.x + r * d + j] * m[u.b.w + j];
+        let z = ld(u.b.x + r * d + j) * ld(u.b.w + j);
         sg = sg + z;
-        sgx = sgx + z * m[u.b.y + r * d + j];
+        sgx = sgx + z * ld(u.b.y + r * d + j);
     }
-    let scale = m[u.b.z + r] / f32(d);
+    let scale = ld(u.b.z + r) / f32(d);
     for (var j = 0u; j < d; j = j + 1u) {
-        let z = m[u.b.x + r * d + j] * m[u.b.w + j];
-        m[u.c.x + r * d + j] = scale * (f32(d) * z - sg - m[u.b.y + r * d + j] * sgx);
+        let z = ld(u.b.x + r * d + j) * ld(u.b.w + j);
+        st(u.c.x + r * d + j, scale * (f32(d) * z - sg - ld(u.b.y + r * d + j) * sgx));
     }
 }
 
@@ -294,8 +398,8 @@ fn ln_bwd_params(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_
     var sb = 0.0;
     if (j < d) {
         for (var r = l.y; r < u.a.x; r = r + 16u) {
-            let dy = m[u.b.x + r * d + j];
-            sg = sg + dy * m[u.b.y + r * d + j];
+            let dy = ld(u.b.x + r * d + j);
+            sg = sg + dy * ld(u.b.y + r * d + j);
             sb = sb + dy;
         }
     }
@@ -306,8 +410,8 @@ fn ln_bwd_params(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_
         var tg = 0.0;
         var tb = 0.0;
         for (var q = 0u; q < 16u; q = q + 1u) { tg = tg + red_a[q][l.x]; tb = tb + red_b[q][l.x]; }
-        m[u.b.z + j] = m[u.b.z + j] + tg;
-        m[u.b.w + j] = m[u.b.w + j] + tb;
+        st(u.b.z + j, ld(u.b.z + j) + tg);
+        st(u.b.w + j, ld(u.b.w + j) + tb);
     }
 }
 
@@ -317,14 +421,14 @@ fn colsum(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: 
     let j = w.x * 16u + l.x;
     var s = 0.0;
     if (j < u.a.y) {
-        for (var r = l.y; r < u.a.x; r = r + 16u) { s = s + m[u.b.x + r * u.a.y + j]; }
+        for (var r = l.y; r < u.a.x; r = r + 16u) { s = s + ld(u.b.x + r * u.a.y + j); }
     }
     red_a[l.y][l.x] = s;
     workgroupBarrier();
     if (l.y == 0u && j < u.a.y) {
         var t = 0.0;
         for (var q = 0u; q < 16u; q = q + 1u) { t = t + red_a[q][l.x]; }
-        m[u.b.y + j] = m[u.b.y + j] + t;
+        st(u.b.y + j, ld(u.b.y + j) + t);
     }
 }
 
@@ -345,16 +449,16 @@ fn attn_fwd(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups
     // Scores come from attn_dot (scaled); this is the causal softmax.
     let po = p_off(b, h, i);
     var mx = -3.4028235e38;
-    for (var j = 0u; j <= i; j = j + 1u) { mx = max(mx, m[u.c.x + po + j]); }
+    for (var j = 0u; j <= i; j = j + 1u) { mx = max(mx, ld(u.c.x + po + j)); }
     var sum = 0.0;
     for (var j = 0u; j <= i; j = j + 1u) {
-        let e = exp(m[u.c.x + po + j] - mx);
-        m[u.c.x + po + j] = e;
+        let e = exp(ld(u.c.x + po + j) - mx);
+        st(u.c.x + po + j, e);
         sum = sum + e;
     }
     let inv = 1.0 / max(sum, 1e-20);
     for (var j = 0u; j < t; j = j + 1u) {
-        if (j <= i) { m[u.c.x + po + j] = m[u.c.x + po + j] * inv; } else { m[u.c.x + po + j] = 0.0; }
+        if (j <= i) { st(u.c.x + po + j, ld(u.c.x + po + j) * inv); } else { st(u.c.x + po + j, 0.0); }
     }
 }
 
@@ -373,99 +477,31 @@ fn attn_bwd_q(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgrou
     let scale = bitcast<f32>(u.d.x);
     let po = p_off(b, h, i);
     var dot = 0.0;
-    for (var j = 0u; j <= i; j = j + 1u) { dot = dot + m[u.c.y + po + j] * m[u.c.x + po + j]; }
+    for (var j = 0u; j <= i; j = j + 1u) { dot = dot + ld(u.c.y + po + j) * ld(u.c.x + po + j); }
     for (var j = 0u; j < t; j = j + 1u) {
         if (j <= i) {
-            m[u.c.y + po + j] = m[u.c.x + po + j] * (m[u.c.y + po + j] - dot) * scale;
+            st(u.c.y + po + j, ld(u.c.x + po + j) * (ld(u.c.y + po + j) - dot) * scale);
         } else {
-            m[u.c.y + po + j] = 0.0;
+            st(u.c.y + po + j, 0.0);
         }
     }
 }
 
-// dK and dV, one thread per (batch, head, key row j, component z): lanes
-// of a warp share j and read consecutive z. Sums over i in ascending order.
-@compute @workgroup_size(64)
-fn attn_bwd_kv(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let k = flat(g, n);
-    let t = u.a.y;
-    let heads = u.a.z;
-    let hd = u.a.w;
-    if (k >= u.a.x * heads * t * hd) { return; }
-    let z = k % hd;
-    let r = k / hd;
-    let b = r / (heads * t);
-    let h = (r / t) % heads;
-    let j = r % t;
-    var dk = 0.0;
-    var dv = 0.0;
-    for (var i = j; i < t; i = i + 1u) {
-        let io = row_off(b, i, h) + z;
-        let pi = p_off(b, h, i) + j;
-        dk = dk + m[u.c.y + pi] * m[u.b.x + io];
-        dv = dv + m[u.c.x + pi] * m[u.b.w + io];
-    }
-    let jo = row_off(b, j, h) + z;
-    m[u.c.z + jo] = dk;
-    m[u.c.w + jo] = dv;
-}
 
-// out[p_off(i) + j] = scale · Σ_z X[i, z] · Y[j, z] for j ≤ i: the attention
-// scores (Q·Kᵀ, scaled) and dP (dOut·Vᵀ, scale 1). One thread per (batch,
-// head, i, j); sums over z in order. a = (batch, t, heads, hd) b = (X, Y, out) d.x = scale bits
-@compute @workgroup_size(64)
-fn attn_dot(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let k = flat(g, n);
-    let t = u.a.y;
-    let heads = u.a.z;
-    let hd = u.a.w;
-    if (k >= u.a.x * heads * t * t) { return; }
-    let j = k % t;
-    let r = k / t;
-    let b = r / (heads * t);
-    let h = (r / t) % heads;
-    let i = r % t;
-    if (j > i) { return; }
-    let xo = row_off(b, i, h);
-    let yo = row_off(b, j, h);
-    var s = 0.0;
-    for (var z = 0u; z < hd; z = z + 1u) { s = s + m[u.b.x + xo + z] * m[u.b.y + yo + z]; }
-    m[u.b.z + p_off(b, h, i) + j] = s * bitcast<f32>(u.d.x);
-}
 
-// out[i, z] = Σ_{j ≤ i} P[i, j] · X[j, z] per (batch, head): the attention
-// output (P·V) and dQ (dS·K). One thread per (batch, head, row i, z); sums
-// over j in ascending order. a = (batch, t, heads, hd) b = (P, X, out)
-@compute @workgroup_size(64)
-fn attn_pv(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let k = flat(g, n);
-    let t = u.a.y;
-    let heads = u.a.z;
-    let hd = u.a.w;
-    if (k >= u.a.x * heads * t * hd) { return; }
-    let z = k % hd;
-    let r = k / hd;
-    let b = r / (heads * t);
-    let h = (r / t) % heads;
-    let i = r % t;
-    let po = p_off(b, h, i);
-    var acc = 0.0;
-    for (var j = 0u; j <= i; j = j + 1u) { acc = acc + m[u.b.x + po + j] * m[u.b.y + row_off(b, j, h) + z]; }
-    m[u.b.z + row_off(b, i, h) + z] = acc;
-}
 
 // ---- GELU (tanh form): a = (n) b = (pre -> derivative, act)
 @compute @workgroup_size(64)
 fn gelu(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
     let k = flat(g, n);
     if (k >= u.a.x) { return; }
-    let x = m[u.b.x + k];
+    let x = ld(u.b.x + k);
     let c = 0.7978846;
     let uu = c * (x + 0.044715 * x * x * x);
     let th = tanh(clamp(uu, -15.0, 15.0));
-    m[u.b.y + k] = 0.5 * x * (1.0 + th);
+    st(u.b.y + k, 0.5 * x * (1.0 + th));
     let du = c * (1.0 + 3.0 * 0.044715 * x * x);
-    m[u.b.x + k] = 0.5 * (1.0 + th) + 0.5 * x * (1.0 - th * th) * du;
+    st(u.b.x + k, 0.5 * (1.0 + th) + 0.5 * x * (1.0 - th * th) * du);
 }
 
 // ---- elementwise: a = (n, op) b = (x, y, out); op 0: out = x + y, op 1: out = x * y
@@ -473,9 +509,9 @@ fn gelu(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n:
 fn elementwise(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
     let k = flat(g, n);
     if (k >= u.a.x) { return; }
-    let x = m[u.b.x + k];
-    let y = m[u.b.y + k];
-    if (u.a.y == 0u) { m[u.b.z + k] = x + y; } else { m[u.b.z + k] = x * y; }
+    let x = ld(u.b.x + k);
+    let y = ld(u.b.y + k);
+    if (u.a.y == 0u) { st(u.b.z + k, x + y); } else { st(u.b.z + k, x * y); }
 }
 
 // ---- softmax cross-entropy, one thread per row: a = (rows, vocab, y_ints) b = (logits -> dlogits, loss) d.x = scale bits
@@ -486,16 +522,16 @@ fn xent(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n:
     let v = u.a.y;
     let o = u.b.x + r * v;
     var mx = -3.4028235e38;
-    for (var j = 0u; j < v; j = j + 1u) { mx = max(mx, m[o + j]); }
+    for (var j = 0u; j < v; j = j + 1u) { mx = max(mx, ld(o + j)); }
     var sum = 0.0;
-    for (var j = 0u; j < v; j = j + 1u) { let e = exp(m[o + j] - mx); m[o + j] = e; sum = sum + e; }
+    for (var j = 0u; j < v; j = j + 1u) { let e = exp(ld(o + j) - mx); st(o + j, e); sum = sum + e; }
     let inv = 1.0 / max(sum, 1e-20);
-    for (var j = 0u; j < v; j = j + 1u) { m[o + j] = m[o + j] * inv; }
+    for (var j = 0u; j < v; j = j + 1u) { st(o + j, ld(o + j) * inv); }
     let y = ints[u.a.z + r];
-    m[u.b.y + r] = -log(max(m[o + y], 1e-20));
-    m[o + y] = m[o + y] - 1.0;
+    st(u.b.y + r, -log(max(ld(o + y), 1e-20)));
+    st(o + y, ld(o + y) - 1.0);
     let s = bitcast<f32>(u.d.x);
-    for (var j = 0u; j < v; j = j + 1u) { m[o + j] = m[o + j] * s; }
+    for (var j = 0u; j < v; j = j + 1u) { st(o + j, ld(o + j) * s); }
 }
 
 // ---- token embedding gradient: a = (vocab, d, csr_ints, rows_ints) b = (dx, gtok)
@@ -508,9 +544,9 @@ fn emb_tok(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups)
     let j = k % d;
     var acc = 0.0;
     for (var e = ints[u.a.z + v]; e < ints[u.a.z + v + 1u]; e = e + 1u) {
-        acc = acc + m[u.b.x + ints[u.a.w + e] * d + j];
+        acc = acc + ld(u.b.x + ints[u.a.w + e] * d + j);
     }
-    m[u.b.y + k] = m[u.b.y + k] + acc;
+    st(u.b.y + k, ld(u.b.y + k) + acc);
 }
 
 // ---- position embedding gradient: a = (batch, t, d) b = (dx, gpos)
@@ -523,8 +559,8 @@ fn emb_pos(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups)
     let p = k / d;
     let j = k % d;
     var acc = 0.0;
-    for (var b = 0u; b < u.a.x; b = b + 1u) { acc = acc + m[u.b.x + (b * t + p) * d + j]; }
-    m[u.b.y + k] = m[u.b.y + k] + acc;
+    for (var b = 0u; b < u.a.x; b = b + 1u) { acc = acc + ld(u.b.x + (b * t + p) * d + j); }
+    st(u.b.y + k, ld(u.b.y + k) + acc);
 }
 "#;
 
@@ -539,9 +575,7 @@ enum Kernel {
     Colsum,
     AttnFwd,
     AttnBwdQ,
-    AttnBwdKv,
-    AttnPv,
-    AttnDot,
+    Bmm,
     Gelu,
     Elementwise,
     Xent,
@@ -552,7 +586,7 @@ enum Kernel {
     Adam,
 }
 
-const KERNELS: [(Kernel, &str); 20] = [
+const KERNELS: [(Kernel, &str); 18] = [
     (Kernel::Matmul, "matmul"),
     (Kernel::MatmulReduce, "matmul_reduce"),
     (Kernel::Embed, "embed"),
@@ -562,9 +596,7 @@ const KERNELS: [(Kernel, &str); 20] = [
     (Kernel::Colsum, "colsum"),
     (Kernel::AttnFwd, "attn_fwd"),
     (Kernel::AttnBwdQ, "attn_bwd_q"),
-    (Kernel::AttnBwdKv, "attn_bwd_kv"),
-    (Kernel::AttnPv, "attn_pv"),
-    (Kernel::AttnDot, "attn_dot"),
+    (Kernel::Bmm, "bmm"),
     (Kernel::Gelu, "gelu"),
     (Kernel::Elementwise, "elementwise"),
     (Kernel::Xent, "xent"),
@@ -618,22 +650,71 @@ struct LayerActs {
     ff_act: u32,
 }
 
-/// Bump allocator over f32 slots of the shared buffer.
-struct Arena(u64);
+/// Storage buffers the step's tensors can spread over (bindings 0..4).
+pub const GPU_MAX_BUFFERS: usize = 4;
+/// Elements one buffer can address: the low 29 bits of an offset.
+const BUF_SHIFT: u32 = 29;
+const BUF_ELEMS: u64 = 1 << BUF_SHIFT;
+
+/// Bump allocator over f32 slots of up to [`GPU_MAX_BUFFERS`] buffers of
+/// `cap` elements each. A tensor never straddles buffers; its offset carries
+/// the buffer in the top bits (see `ld`/`st` in the shader).
+struct Arena {
+    cap: u64,
+    used: Vec<u64>,
+}
 
 impl Arena {
-    fn take(&mut self, n: usize) -> Result<u32, GpuError> {
-        let at = self.0;
-        self.0 += n as u64;
-        u32::try_from(at).map_err(|_| GpuError::Shape)
+    fn new(cap: u64) -> Self {
+        Self { cap: cap.min(BUF_ELEMS), used: vec![0] }
     }
+
+    fn take(&mut self, n: usize) -> Result<u32, GpuError> {
+        let n = n as u64;
+        if n > self.cap {
+            return Err(GpuError::Device(format!(
+                "un tensor de {} MiB no cabe en un buffer de {} MiB",
+                (n * 4) >> 20,
+                (self.cap * 4) >> 20
+            )));
+        }
+        let last = self.used.len() - 1;
+        if self.used[last] + n > self.cap {
+            if self.used.len() == GPU_MAX_BUFFERS {
+                return Err(GpuError::Device(format!(
+                    "el paso no cabe en {GPU_MAX_BUFFERS} buffers de {} MiB",
+                    (self.cap * 4) >> 20
+                )));
+            }
+            self.used.push(0);
+        }
+        let b = self.used.len() - 1;
+        let at = self.used[b];
+        self.used[b] += n;
+        Ok(((b as u32) << BUF_SHIFT) | at as u32)
+    }
+
+    fn total_bytes(&self) -> u64 {
+        self.used.iter().sum::<u64>() * 4
+    }
+}
+
+/// Byte offset of a buffer-0 tensor (the ones the host reads and writes).
+fn host_byte(off: u32) -> u64 {
+    debug_assert_eq!(off >> BUF_SHIFT, 0, "host-side tensors live in buffer 0");
+    off as u64 * 4
 }
 
 /// Training step of the reference model on the GPU.
 pub struct GpuTrainer {
     device: wgpu::Device,
     queue: wgpu::Queue,
+    /// Buffer 0: parameters, gradients, Adam's moments, norm and losses,
+    /// then activations. Kept apart from `_mems` for the host-side copies.
     mem: wgpu::Buffer,
+    _mems: Vec<wgpu::Buffer>,
+    buffers: usize,
+    total_bytes: u64,
     ints: wgpu::Buffer,
     readback: wgpu::Buffer,
     bind_groups: Vec<wgpu::BindGroup>,
@@ -676,6 +757,19 @@ impl GpuTrainer {
     /// Checks that `gpt` is the supported configuration, lays out the buffer
     /// for `batch` sequences of `t` tokens and uploads the parameters.
     pub fn new(ctx: &GpuContext, gpt: &Gpt, batch: usize, t: usize) -> Result<Self, GpuError> {
+        Self::with_buffer_cap(ctx, gpt, batch, t, None)
+    }
+
+    /// As [`Self::new`], with each storage buffer limited to `buffer_cap`
+    /// f32 elements (never above the device's limit), so that tests can
+    /// spread a small model over several buffers.
+    pub fn with_buffer_cap(
+        ctx: &GpuContext,
+        gpt: &Gpt,
+        batch: usize,
+        t: usize,
+        buffer_cap: Option<u64>,
+    ) -> Result<Self, GpuError> {
         let cfg = gpt.cfg;
         let unsupported = |what: &str| GpuError::Device(format!("modelo no soportado en GPU: {what}"));
         if gpt.normalization() != NormalizationKind::LayerNorm {
@@ -694,8 +788,12 @@ impl GpuTrainer {
         let hd = d / heads;
         let rows = batch * t;
 
+        let limits = ctx.device().limits();
+        let device_cap = (limits.max_storage_buffer_binding_size as u64).min(limits.max_buffer_size) / 4;
+        let cap = buffer_cap.map_or(device_cap, |c| c.min(device_cap));
+
         // Parameters, in collect_params order.
-        let mut a = Arena(0);
+        let mut a = Arena::new(cap);
         let tok_emb = a.take(vocab * d)?;
         let pos_emb = a.take(cfg.block * d)?;
         let mut blocks = Vec::with_capacity(cfg.n_layer);
@@ -719,13 +817,34 @@ impl GpuTrainer {
         let ln_f_b = a.take(d)?;
         let w_out = a.take(d * vocab)?;
         let b_out = a.take(vocab)?;
-        let params = a.0 as usize;
+        if a.used.len() != 1 {
+            return Err(GpuError::Device(format!(
+                "los parámetros ({} MiB) no caben en un buffer de {} MiB",
+                (a.total_bytes()) >> 20,
+                (a.cap * 4) >> 20
+            )));
+        }
+        let params = a.used[0] as usize;
         let host_params = gpt.collect_params();
         if host_params.len() != params {
             return Err(unsupported("la disposición de parámetros no coincide"));
         }
         let gp = params as u32; // gradient of slot s is at s + gp
         a.take(params)?;
+        // Everything the host reads or writes stays in buffer 0, after the
+        // gradients: Adam's moments, the gradient norm and the losses.
+        let adam_m = a.take(params)?;
+        let adam_v = a.take(params)?;
+        let norm_parts = a.take(NORM_PARTS as usize)?;
+        let norm2 = a.take(1)?;
+        let loss_off = a.take(rows)?;
+        if a.used.len() != 1 {
+            return Err(GpuError::Device(format!(
+                "parámetros, gradientes y estado de Adam ({} MiB) no caben en un buffer de {} MiB",
+                (a.used.iter().sum::<u64>() * 4) >> 20,
+                (a.cap * 4) >> 20
+            )));
+        }
 
         // Activations.
         let x0 = a.take(rows * d)?;
@@ -757,7 +876,6 @@ impl GpuTrainer {
         let inv_f = a.take(rows)?;
         let h_f = a.take(rows * d)?;
         let logits = a.take(rows * vocab)?;
-        let loss_off = a.take(rows)?;
         let dx = a.take(rows * d)?;
         let res = a.take(rows * d)?;
         let tmp = a.take(rows * d)?;
@@ -766,24 +884,8 @@ impl GpuTrainer {
         let dk = a.take(rows * d)?;
         let dv = a.take(rows * d)?;
         let ds = a.take(batch * heads * t * t)?;
-        let scratch = a.take(SPLIT_K_SCRATCH as usize)?;
-        // Optimizer state for resident training (#68, E4).
-        let adam_m = a.take(params)?;
-        let adam_v = a.take(params)?;
-        let norm_parts = a.take(NORM_PARTS as usize)?;
-        let norm2 = a.take(1)?;
-        let total_bytes = a.0 * 4;
-
-        let limits = ctx.device().limits();
-        if total_bytes > limits.max_storage_buffer_binding_size as u64
-            || total_bytes > limits.max_buffer_size
-        {
-            return Err(GpuError::Device(format!(
-                "el paso necesita {} MiB en un buffer y la GPU admite {} MiB",
-                total_bytes >> 20,
-                (limits.max_storage_buffer_binding_size as u64).min(limits.max_buffer_size) >> 20
-            )));
-        }
+        let scratch_len = SPLIT_K_SCRATCH.min((a.cap / 4) as u32);
+        let scratch = a.take(scratch_len as usize)?;
 
         // Ints: x[rows], y[rows], csr[vocab + 1], rows list[rows].
         let x_i = 0u32;
@@ -805,7 +907,7 @@ impl GpuTrainer {
                   add: u32,
                   acc: bool| {
             let tiles = (cols.div_ceil(64), rows.div_ceil(64));
-            let (chunks, chunk) = split_k(tiles.0 * tiles.1, inner, rows * cols);
+            let (chunks, chunk) = split_k(tiles.0 * tiles.1, inner, rows * cols, scratch_len);
             let a = [rows, inner, cols, form];
             let b = [a_off, b_off, o_off, bias];
             if chunks == 1 {
@@ -833,6 +935,18 @@ impl GpuTrainer {
             ops.push(Op { kernel, uniform: u, groups });
         };
         let (ab, abt, atb) = (0u32, 1u32, 2u32);
+        // Attention products per (batch, head): form, (A, B, out), square
+        // operands (bits 0/1/2), rows, inner, cols, scale.
+        let bh = (batch * heads) as u32;
+        let (t32, h32, hd32) = (t as u32, heads as u32, hd as u32);
+        let bmm = |ops: &mut Vec<Op>, form: u32, (a_off, b_off, o_off): (u32, u32, u32), modes: u32, (rows, inner, cols): (u32, u32, u32), scale: u32| {
+            ops.push(Op {
+                kernel: Kernel::Bmm,
+                uniform: uni([rows, inner, cols, form], [a_off, b_off, o_off, modes], [t32, h32, hd32, 0], [scale, 0, 0, 0]),
+                groups: (cols.div_ceil(64), rows.div_ceil(64), bh),
+            });
+        };
+        let one_f = 1.0f32.to_bits();
 
         // ---------------- forward ----------------
         one(&mut ops, Kernel::Embed, rows * d, uni([r, t as u32, d32, x_i], [tok_emb, pos_emb, x0, 0], [0; 4], [0; 4]));
@@ -843,9 +957,11 @@ impl GpuTrainer {
             mm(&mut ops, r, d32, d32, ab, (l.h1, b.wk, l.k), NONE, NONE, false);
             mm(&mut ops, r, d32, d32, ab, (l.h1, b.wv, l.v), NONE, NONE, false);
             let au = [batch as u32, t as u32, heads as u32, hd as u32];
-            one(&mut ops, Kernel::AttnDot, batch * heads * t * t, uni(au, [l.q, l.k, l.probs, 0], [0; 4], [scale_att, 0, 0, 0]));
+            // S = Q·Kᵀ · scale (all t×t; the softmax masks j > i).
+            bmm(&mut ops, abt, (l.q, l.k, l.probs), 0b100, (t32, hd32, t32), scale_att);
             one(&mut ops, Kernel::AttnFwd, batch * heads * t, uni(au, [l.q, l.k, l.v, l.att], [l.probs, 0, 0, 0], [scale_att, 0, 0, 0]));
-            one(&mut ops, Kernel::AttnPv, batch * heads * t * hd, uni(au, [l.probs, l.v, l.att, 0], [0; 4], [0; 4]));
+            // att = P·V
+            bmm(&mut ops, ab, (l.probs, l.v, l.att), 0b001, (t32, t32, hd32), one_f);
             mm(&mut ops, r, d32, d32, ab, (l.att, b.wo, l.r1), NONE, l.x_in, false);
             one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [l.r1, b.ln2_g, b.ln2_b, l.h2], [l.xhat2, l.inv2, 0, 0], [0; 4]));
             mm(&mut ops, r, d32, ff32, ab, (l.h2, b.w1, l.ff_pre), b.b1, NONE, false);
@@ -885,10 +1001,13 @@ impl GpuTrainer {
             mm(&mut ops, r, d32, d32, abt, (res, b.wo, tmp), NONE, NONE, false);
             // Attention.
             let au = [batch as u32, t as u32, heads as u32, hd as u32];
-            one(&mut ops, Kernel::AttnDot, batch * heads * t * t, uni(au, [tmp, l.v, ds, 0], [0; 4], [1.0f32.to_bits(), 0, 0, 0]));
+            // dP = dOut·Vᵀ
+            bmm(&mut ops, abt, (tmp, l.v, ds), 0b100, (t32, hd32, t32), one_f);
             one(&mut ops, Kernel::AttnBwdQ, batch * heads * t, uni(au, [l.q, l.k, l.v, tmp], [l.probs, ds, dq, 0], [scale_att, 0, 0, 0]));
-            one(&mut ops, Kernel::AttnPv, batch * heads * t * hd, uni(au, [ds, l.k, dq, 0], [0; 4], [0; 4]));
-            one(&mut ops, Kernel::AttnBwdKv, batch * heads * t * hd, uni(au, [l.q, l.k, l.v, tmp], [l.probs, ds, dk, dv], [scale_att, 0, 0, 0]));
+            // dQ = dS·K, dK = dSᵀ·Q, dV = Pᵀ·dOut
+            bmm(&mut ops, ab, (ds, l.k, dq), 0b001, (t32, t32, hd32), one_f);
+            bmm(&mut ops, atb, (ds, l.q, dk), 0b001, (t32, t32, hd32), one_f);
+            bmm(&mut ops, atb, (l.probs, tmp, dv), 0b001, (t32, t32, hd32), one_f);
             mm(&mut ops, d32, r, d32, atb, (l.h1, dq, b.wq + gp), NONE, NONE, true);
             mm(&mut ops, d32, r, d32, atb, (l.h1, dk, b.wk + gp), NONE, NONE, true);
             mm(&mut ops, d32, r, d32, atb, (l.h1, dv, b.wv + gp), NONE, NONE, true);
@@ -906,12 +1025,30 @@ impl GpuTrainer {
         // ---------------- device objects ----------------
         let device = ctx.device().clone();
         let queue = ctx.queue().clone();
-        let mem = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("auralis-train"),
-            size: total_bytes,
-            usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
-            mapped_at_creation: false,
-        });
+        // One buffer per arena buffer in use; the unused bindings get a
+        // one-element placeholder.
+        // Out-of-memory is an error here, not a panic of wgpu's default handler.
+        let oom = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let mems: Vec<wgpu::Buffer> = (0..GPU_MAX_BUFFERS)
+            .map(|b| {
+                let elems = a.used.get(b).copied().unwrap_or(0).max(1);
+                device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("auralis-train"),
+                    size: elems * 4,
+                    usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::COPY_SRC,
+                    mapped_at_creation: false,
+                })
+            })
+            .collect();
+        let buffers = a.used.len();
+        let total_bytes = a.total_bytes();
+        if let Some(e) = pollster::block_on(oom.pop()) {
+            return Err(GpuError::Device(format!(
+                "sin memoria en la GPU para {} MiB en {buffers} buffers: {e}",
+                total_bytes >> 20
+            )));
+        }
+        let mem = mems[0].clone();
         queue.write_buffer(&mem, 0, bytemuck::cast_slice(&host_params));
         let ints = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("auralis-ints"),
@@ -939,8 +1076,11 @@ impl GpuTrainer {
             label: Some("train"),
             entries: &[
                 entry(0, wgpu::BufferBindingType::Storage { read_only: false }),
-                entry(1, wgpu::BufferBindingType::Storage { read_only: true }),
-                entry(2, wgpu::BufferBindingType::Uniform),
+                entry(1, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(2, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(3, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(4, wgpu::BufferBindingType::Storage { read_only: true }),
+                entry(5, wgpu::BufferBindingType::Uniform),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -973,9 +1113,12 @@ impl GpuTrainer {
                 label: Some("op"),
                 layout: &layout,
                 entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: mem.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 1, resource: ints.as_entire_binding() },
-                    wgpu::BindGroupEntry { binding: 2, resource: ub.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 0, resource: mems[0].as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 1, resource: mems[1].as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 2, resource: mems[2].as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 3, resource: mems[3].as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 4, resource: ints.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 5, resource: ub.as_entire_binding() },
                 ],
             });
             (ub, bg)
@@ -1014,6 +1157,9 @@ impl GpuTrainer {
             device,
             queue,
             mem,
+            _mems: mems,
+            buffers,
+            total_bytes,
             ints,
             readback,
             bind_groups,
@@ -1032,6 +1178,12 @@ impl GpuTrainer {
             adam_v,
             norm2,
         })
+    }
+
+    /// Storage buffers the step uses (1..=[`GPU_MAX_BUFFERS`]) and their
+    /// total size in bytes.
+    pub fn memory(&self) -> (usize, u64) {
+        (self.buffers, self.total_bytes)
     }
 
     /// Number of dispatches in one step.
@@ -1106,7 +1258,7 @@ impl GpuTrainer {
         enc.copy_buffer_to_buffer(&self.mem, (self.params * 4) as u64, &self.readback, 0, (self.params * 4) as u64);
         enc.copy_buffer_to_buffer(
             &self.mem,
-            self.loss_off as u64 * 4,
+            host_byte(self.loss_off),
             &self.readback,
             (self.params * 4) as u64,
             (rows * 4) as u64,
@@ -1173,8 +1325,8 @@ impl GpuTrainer {
         if m.len() != self.params || v.len() != self.params {
             return Err(GpuError::Shape);
         }
-        self.queue.write_buffer(&self.mem, self.adam_m as u64 * 4, bytemuck::cast_slice(m));
-        self.queue.write_buffer(&self.mem, self.adam_v as u64 * 4, bytemuck::cast_slice(v));
+        self.queue.write_buffer(&self.mem, host_byte(self.adam_m), bytemuck::cast_slice(m));
+        self.queue.write_buffer(&self.mem, host_byte(self.adam_v), bytemuck::cast_slice(v));
         Ok(())
     }
 
@@ -1209,8 +1361,8 @@ impl GpuTrainer {
                 pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
             }
         }
-        enc.copy_buffer_to_buffer(&self.mem, self.loss_off as u64 * 4, &self.small_readback, 0, (rows * 4) as u64);
-        enc.copy_buffer_to_buffer(&self.mem, self.norm2 as u64 * 4, &self.small_readback, (rows * 4) as u64, 4);
+        enc.copy_buffer_to_buffer(&self.mem, host_byte(self.loss_off), &self.small_readback, 0, (rows * 4) as u64);
+        enc.copy_buffer_to_buffer(&self.mem, host_byte(self.norm2), &self.small_readback, (rows * 4) as u64, 4);
         self.queue.submit([enc.finish()]);
         let data = read_back(&self.device, &self.small_readback)?;
         let mut loss = 0.0f32;
@@ -1247,8 +1399,8 @@ impl GpuTrainer {
         });
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&self.mem, 0, &buf, 0, n);
-        enc.copy_buffer_to_buffer(&self.mem, self.adam_m as u64 * 4, &buf, n, n);
-        enc.copy_buffer_to_buffer(&self.mem, self.adam_v as u64 * 4, &buf, 2 * n, n);
+        enc.copy_buffer_to_buffer(&self.mem, host_byte(self.adam_m), &buf, n, n);
+        enc.copy_buffer_to_buffer(&self.mem, host_byte(self.adam_v), &buf, 2 * n, n);
         self.queue.submit([enc.finish()]);
         let data = read_back(&self.device, &buf)?;
         let p = self.params;
@@ -1340,20 +1492,20 @@ fn read_back(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<f32>, GpuE
 
 #[cfg(test)]
 mod tests {
-    use super::split_k;
+    use super::{split_k, SPLIT_K_SCRATCH as S};
 
     #[test]
     fn split_k_only_for_small_outputs_with_long_k() {
         // Big outputs or short k: no split.
-        assert_eq!(split_k(512, 2048, 2048 * 1024), (1, 0));
-        assert_eq!(split_k(16, 256, 256 * 256), (1, 0));
+        assert_eq!(split_k(512, 2048, 2048 * 1024, S), (1, 0));
+        assert_eq!(split_k(16, 256, 256 * 256, S), (1, 0));
         // C1 at batch 16: dW for a d×d weight (16 tiles, k = 2048).
-        assert_eq!(split_k(16, 2048, 256 * 256), (8, 256));
+        assert_eq!(split_k(16, 2048, 256 * 256, S), (8, 256));
         // dW1 (64 tiles, k = 2048) and the ff down product (128 tiles, k = 1024).
-        assert_eq!(split_k(64, 2048, 256 * 1024), (4, 512));
-        assert_eq!(split_k(128, 1024, 2048 * 256), (2, 512));
+        assert_eq!(split_k(64, 2048, 256 * 1024, S), (4, 512));
+        assert_eq!(split_k(128, 1024, 2048 * 256, S), (2, 512));
         // Chunks are multiples of 16 and cover k exactly once.
-        let (chunks, chunk) = split_k(1, 560, 40 * 40);
+        let (chunks, chunk) = split_k(1, 560, 40 * 40, S);
         assert_eq!((chunks, chunk), (2, 288));
         assert!(chunk * (chunks - 1) < 560 && chunk * chunks >= 560);
     }
