@@ -132,7 +132,7 @@ Los contratos de multimodal que ya están en `main` son el punto de partida.
 | E1 | ≥ 1 500 tok/s con 2 núcleos | **cumplido**: 1 649 tok/s exacto, 1 845 con `AURALIS_KERNELS=fast` ([§7.3f](docs/ENGINE_ARCHITECTURE.md)) |
 | E2 | decisión sobre el contrato numérico | decidido: [ADR 0002](docs/adr/0002-kernel-numeric-contract.md) y su enmienda 1 (exacto por defecto, `fast` declarado y testeado) |
 | E3 | backend GPU (#68) | **cumplido**: wgpu, `--features gpu`, C1 entrenado en GPU ([gpu.md](docs/gpu.md)) |
-| E4 | ≥ 4 TFLOP/s en matmul y ≥ 30 000 tok/s en el modelo de referencia, en una RTX 3060 | matmul con tiles en memoria compartida; Adam y clipping en GPU; buffers partidos por encima de 2 GiB; precisión mixta declarada |
+| E4 | ≥ 4 TFLOP/s en matmul y ≥ 30 000 tok/s en el modelo de referencia, en una RTX 3060 | en curso: **31 772 tok/s** de forward+backward con batch 16, matmul a 1,6 TFLOP/s ([gpu.md](docs/gpu.md)). Falta: Adam y clipping en GPU, matmul más rápida, buffers partidos por encima de 2 GiB, precisión mixta declarada |
 | E5 | modelos de 300 M+ en una GPU de 12 GB | recomputación de activaciones, optimizador por shards, fp16/bf16 con pérdida escalada |
 
 Regla: un kernel nuevo es exacto respecto a la referencia, o declara su
