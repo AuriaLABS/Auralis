@@ -38,13 +38,17 @@ fn batch(cfg: Config, n: usize, t: usize, seed: u64) -> SequenceBatch {
 }
 
 fn compare(cfg: Config, n: usize, t: usize) {
-    let Some(ctx) = context() else { return };
+    compare_with_cap(cfg, n, t, None);
+}
+
+fn compare_with_cap(cfg: Config, n: usize, t: usize, cap: Option<u64>) -> Option<usize> {
+    let Some(ctx) = context() else { return None };
     let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
     let b = batch(cfg, n, t, 7);
     let mut cpu_grads = vec![0.0f32; gpt.collect_params().len()];
     let cpu_loss = backward_batch_into(&gpt, &b, &mut cpu_grads).unwrap();
 
-    let trainer = GpuTrainer::new(&ctx, &gpt, n, t).unwrap();
+    let trainer = GpuTrainer::with_buffer_cap(&ctx, &gpt, n, t, cap).unwrap();
     let (gpu_loss, gpu_grads) = trainer.loss_and_grads(&b.inputs, &b.targets).unwrap();
 
     let rel = ((gpu_loss - cpu_loss) / cpu_loss).abs();
@@ -69,6 +73,32 @@ fn compare(cfg: Config, n: usize, t: usize) {
     let (again_loss, again) = trainer.loss_and_grads(&b.inputs, &b.targets).unwrap();
     assert_eq!(again_loss.to_bits(), gpu_loss.to_bits());
     assert!(again.iter().zip(&gpu_grads).all(|(a, b)| a.to_bits() == b.to_bits()));
+    Some(trainer.memory().0)
+}
+
+#[test]
+fn gpu_step_matches_cpu_over_several_buffers() {
+    // Small buffers force the activations over three or four storage
+    // buffers; the step must not change (same tolerance as one buffer).
+    let cfg = Config { vocab: 37, n_embd: 40, n_head: 5, n_layer: 3, block: 24, n_ff: 72 };
+    let Some(ctx) = context() else { return };
+    let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
+    // The split-K scratch shrinks with the cap, so look for a cap that
+    // spreads the step over at least three buffers.
+    let (_, mut bytes) = GpuTrainer::new(&ctx, &gpt, 4, 24).unwrap().memory();
+    let mut cap = 0;
+    for _ in 0..8 {
+        cap = (bytes / 4) / 3 + 1;
+        match GpuTrainer::with_buffer_cap(&ctx, &gpt, 4, 24, Some(cap)) {
+            Ok(t) if t.memory().0 >= 3 => break,
+            Ok(t) => bytes = t.memory().1,
+            Err(e) => panic!("cap {cap}: {e}"),
+        }
+    }
+    let buffers = compare_with_cap(cfg, 4, 24, Some(cap)).unwrap();
+    assert!(buffers >= 3, "con buffers de {cap} elementos se usaron {buffers}");
+    // Too small for parameters, gradients and Adam together: refused.
+    assert!(GpuTrainer::with_buffer_cap(&ctx, &gpt, 4, 24, Some(1024)).is_err());
 }
 
 #[test]

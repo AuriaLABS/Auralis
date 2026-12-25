@@ -34,8 +34,9 @@ fn main() -> ExitCode {
         "info" => ExitCode::SUCCESS,
         "bench" => bench(&ctx),
         "train-bench" => train_bench(&ctx),
+        "c2-bench" => c2_bench(&ctx),
         other => {
-            eprintln!("uso: auralis-gpu info | bench | train-bench [batch]  (recibido {other:?})");
+            eprintln!("uso: auralis-gpu info | bench | train-bench [batch] | c2-bench [batch...]  (recibido {other:?})");
             ExitCode::from(2)
         }
     }
@@ -280,4 +281,64 @@ fn full_step_bench(gpt: &Gpt, batch: usize) -> Result<(), String> {
     ws.sync_gpu_resident(&mut gpt, &mut adam)?;
     println!("step | batch={batch} sincronizar GPU -> CPU: {:.1} ms", start.elapsed().as_secs_f64() * 1000.0);
     Ok(())
+}
+
+/// A C2-sized model (vocabulary 32 000, 12 × 384, 6 heads, context 512,
+/// ff 1 536: 46 M parameters): memory of a step and resident training speed
+/// for each batch given (default 4 8 16). Random tokens; timing only.
+fn c2_bench(ctx: &GpuContext) -> ExitCode {
+    use auralis::optim::Adam;
+    use auralis::training::{train_step_gpu_resident, TrainConfig, TrainWorkspace};
+    let cfg = Config { vocab: 32_000, n_embd: 384, n_head: 6, n_layer: 12, block: 512, n_ff: 1536 };
+    let mut batches: Vec<usize> = std::env::args().skip(2).filter_map(|b| b.parse().ok()).collect();
+    if batches.is_empty() {
+        batches = vec![4, 8, 16];
+    }
+    let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
+    let n = gpt.collect_params().len();
+    println!("c2 | modelo 12x384 ctx512 vocab32000: {:.1} M parámetros", n as f64 / 1e6);
+    let tokens: Vec<usize> = (0..400_000).map(|i| (i * 7919 + i / 13) % cfg.vocab).collect();
+    for batch in batches {
+        match GpuTrainer::new(ctx, &gpt, batch, cfg.block) {
+            Ok(t) => {
+                let (buffers, bytes) = t.memory();
+                println!("c2 | batch={batch}: {} MiB en {buffers} buffers", bytes >> 20);
+            }
+            Err(e) => {
+                println!("c2 | batch={batch}: no cabe: {e}");
+                continue;
+            }
+        }
+        let mut ws = TrainWorkspace::with_threads(&gpt, 1);
+        if let Err(e) = ws.use_gpu(&gpt) {
+            eprintln!("auralis-gpu | {e}");
+            return ExitCode::from(3);
+        }
+        let mut adam = Adam::new(n, 3e-4);
+        let train = TrainConfig { seed: 1, batch_size: batch, gradient_accumulation_steps: 1, grad_clip_norm: 1.0 };
+        let mut times = Vec::new();
+        for step in 0..8u64 {
+            let start = Instant::now();
+            match train_step_gpu_resident(&gpt, &mut adam, &tokens, train, step, &mut ws) {
+                Ok(m) if step == 7 => println!("c2 | batch={batch}: pérdida {:.3} tras 8 pasos", m.loss),
+                Ok(_) => {}
+                Err(e) => {
+                    println!("c2 | batch={batch}: paso {step} falló: {e}");
+                    break;
+                }
+            }
+            if step >= 2 {
+                times.push(start.elapsed().as_secs_f64() * 1000.0);
+            }
+        }
+        if times.len() == 6 {
+            times.sort_by(f64::total_cmp);
+            let med = times[3];
+            println!(
+                "c2 | batch={batch}: paso residente mediana {med:.0} ms, {:.0} tok/s",
+                (batch * cfg.block) as f64 / (med / 1000.0)
+            );
+        }
+    }
+    ExitCode::SUCCESS
 }
