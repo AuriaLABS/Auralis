@@ -25,13 +25,21 @@ Optimizador Adam. Entrenamiento con `TrainWorkspace` y `train_step_reuse`.
 Corpus local `data/corpus.txt` más ancla repetida en el binario.
 Dataset versionado: [`data/quijote-i-x.dataset`](../data/quijote-i-x.dataset) (manifest v2, [dataset.md](dataset.md)); su `content_fingerprint` es el `dataset_fingerprint` del manifiesto v4.
 
+Modelo de referencia C1: dataset `c1-es` (173 libros en español de dominio
+público, 77 M caracteres; [dataset.md](dataset.md)), modelo 6×256 con contexto
+128 y 5,4 M parámetros, unos 100 M tokens de entrenamiento.
+
 `--corpus data/quijote-i-x.txt` entrena sobre los capítulos I–X del Quijote
 (dominio público, 120 KB). Ejecución y límites: [genesis-evidence.md](genesis-evidence.md).
 
 ## Evaluation
 
 Comandos medibles: [verify.md](verify.md).
-No hay tabla de ppl/human-eval publicada para un tag RC.
+Modelo de referencia C1 ([c1-evidence.md](c1-evidence.md)): pérdida en test
+3,318 ± 0,006 nats/token entre tres semillas (una en CPU y dos en GPU), frente a
+3,880 del trigrama interpolado. Escribe prosa con la forma del español del
+siglo XIX (diálogo, puntuación, vocabulario) pero sin coherencia de fondo, lo
+esperable a 5 M parámetros. No hay human-eval publicada.
 Un `train-fresh` corto **no** es el soak de Foundation.
 
 ## Metrics

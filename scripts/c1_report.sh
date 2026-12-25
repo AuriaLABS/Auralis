@@ -46,10 +46,10 @@ echo
 echo "- Dataset: \`$dataset\`; modelo de \`examples/architecture-c1-reference.cfg\` ($params parámetros)."
 echo "- Baseline (trigrama interpolado, splits completos): validación $tri_val, test $tri_test."
 echo "- Listón: test ≤ **$bar** (trigrama − $MARGIN) en cada semilla terminada."
-echo "- Evaluación del modelo: \`--eval-windows\` con su error estándar (±)."
+echo "- Evaluación del modelo: \`--eval-windows\` con su error estándar (±). Las semillas en GPU usan la numérica tolerante declarada en \`docs/gpu.md\`; la evaluación es siempre en CPU."
 echo
-echo "| semilla | pasos | validación | test | test − trigrama | tok/s medio | checkpoint (sha256) | estado |"
-echo "|---|---:|---:|---:|---:|---:|---|---|"
+echo "| semilla | dispositivo | pasos | validación | test | test − trigrama | tok/s medio | checkpoint (sha256) | estado |"
+echo "|---|---|---:|---:|---:|---:|---:|---|---|"
 finished_tests=()
 finished_vals=()
 pass=true
@@ -60,6 +60,8 @@ for s in "${seeds[@]}"; do
   tst=$(cut -f4 <<< "$row"); tse=$(cut -f5 <<< "$row")
   tps=$(awk -F'\t' 'NR > 1 { s += $6; n++ } END { if (n) printf "%.0f", s / n }' "$RUNS/$s/curve.tsv")
   sum=$(sha256sum "$RUNS/$s/c1.bin" | cut -c1-16)
+  gpu=$(cat "$RUNS/$s"/segment-*.log | sed -n 's/^device | gpu name="\([^"]*\)".*/\1/p' | tail -1)
+  if [[ -n "$gpu" ]]; then device="GPU, $gpu (tolerante)"; else device="CPU (exacto)"; fi
   if [[ -n "$tst" ]]; then
     delta=$(awk -v a="$tst" -v b="$tri_test" 'BEGIN { printf "%+.4f", a - b }')
     test_cell="$tst ± $tse"
@@ -74,7 +76,7 @@ for s in "${seeds[@]}"; do
   else
     state="en curso"
   fi
-  echo "| ${s#seed-} | $steps | $val ± $vse | $test_cell | $delta | $tps | \`$sum\` | $state |"
+  echo "| ${s#seed-} | $device | $steps | $val ± $vse | $test_cell | $delta | $tps | \`$sum\` | $state |"
 done
 echo
 
@@ -116,7 +118,7 @@ echo
 echo "## Muestras (semilla ${first#seed-}, reproducibles con \`auralis sample\`)"
 echo
 echo '```'
-"$BIN" sample "$RUNS/$first/c1.bin" --seed 0 --tokens 80 --temperature 0.7 --temperature 1.0
+"$BIN" sample "$RUNS/$first/c1.bin" --seed 0 --tokens 80 --temperature 0.7 --temperature 1.0 | sed "s|ckpt=$RUNS/|ckpt=|"
 echo '```'
 echo
 echo "Plataforma: $(uname -sm); binario \`$BIN\`."
