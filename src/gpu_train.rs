@@ -236,11 +236,6 @@ fn attn_fwd(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups
     for (var j = 0u; j < t; j = j + 1u) {
         if (j <= i) { m[u.c.x + po + j] = m[u.c.x + po + j] * inv; } else { m[u.c.x + po + j] = 0.0; }
     }
-    for (var z = 0u; z < hd; z = z + 1u) {
-        var acc = 0.0;
-        for (var j = 0u; j <= i; j = j + 1u) { acc = acc + m[u.c.x + po + j] * m[u.b.z + row_off(b, j, h) + z]; }
-        m[u.b.w + qo + z] = acc;
-    }
 }
 
 // dS and dQ, one thread per (batch, head, query row i).
@@ -272,37 +267,54 @@ fn attn_bwd_q(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgrou
             m[u.c.y + po + j] = 0.0;
         }
     }
-    for (var z = 0u; z < hd; z = z + 1u) {
-        var acc = 0.0;
-        for (var j = 0u; j <= i; j = j + 1u) { acc = acc + m[u.c.y + po + j] * m[u.b.y + row_off(b, j, h) + z]; }
-        m[u.c.z + io + z] = acc;
-    }
 }
 
-// dK and dV, one thread per (batch, head, key row j).
+// dK and dV, one thread per (batch, head, key row j, component z): lanes
+// of a warp share j and read consecutive z. Sums over i in ascending order.
 @compute @workgroup_size(64)
 fn attn_bwd_kv(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
     let k = flat(g, n);
     let t = u.a.y;
     let heads = u.a.z;
     let hd = u.a.w;
-    if (k >= u.a.x * heads * t) { return; }
-    let b = k / (heads * t);
-    let h = (k / t) % heads;
-    let j = k % t;
-    let jo = row_off(b, j, h);
-    for (var z = 0u; z < hd; z = z + 1u) {
-        var dk = 0.0;
-        var dv = 0.0;
-        for (var i = j; i < t; i = i + 1u) {
-            let io = row_off(b, i, h);
-            let pi = p_off(b, h, i) + j;
-            dk = dk + m[u.c.y + pi] * m[u.b.x + io + z];
-            dv = dv + m[u.c.x + pi] * m[u.b.w + io + z];
-        }
-        m[u.c.z + jo + z] = dk;
-        m[u.c.w + jo + z] = dv;
+    if (k >= u.a.x * heads * t * hd) { return; }
+    let z = k % hd;
+    let r = k / hd;
+    let b = r / (heads * t);
+    let h = (r / t) % heads;
+    let j = r % t;
+    var dk = 0.0;
+    var dv = 0.0;
+    for (var i = j; i < t; i = i + 1u) {
+        let io = row_off(b, i, h) + z;
+        let pi = p_off(b, h, i) + j;
+        dk = dk + m[u.c.y + pi] * m[u.b.x + io];
+        dv = dv + m[u.c.x + pi] * m[u.b.w + io];
     }
+    let jo = row_off(b, j, h) + z;
+    m[u.c.z + jo] = dk;
+    m[u.c.w + jo] = dv;
+}
+
+// out[i, z] = Σ_{j ≤ i} P[i, j] · X[j, z] per (batch, head): the attention
+// output (P·V) and dQ (dS·K). One thread per (batch, head, row i, z); sums
+// over j in ascending order. a = (batch, t, heads, hd) b = (P, X, out)
+@compute @workgroup_size(64)
+fn attn_pv(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
+    let k = flat(g, n);
+    let t = u.a.y;
+    let heads = u.a.z;
+    let hd = u.a.w;
+    if (k >= u.a.x * heads * t * hd) { return; }
+    let z = k % hd;
+    let r = k / hd;
+    let b = r / (heads * t);
+    let h = (r / t) % heads;
+    let i = r % t;
+    let po = p_off(b, h, i);
+    var acc = 0.0;
+    for (var j = 0u; j <= i; j = j + 1u) { acc = acc + m[u.b.x + po + j] * m[u.b.y + row_off(b, j, h) + z]; }
+    m[u.b.z + row_off(b, i, h) + z] = acc;
 }
 
 // ---- GELU (tanh form): a = (n) b = (pre -> derivative, act)
@@ -390,6 +402,7 @@ enum Kernel {
     AttnFwd,
     AttnBwdQ,
     AttnBwdKv,
+    AttnPv,
     Gelu,
     Elementwise,
     Xent,
@@ -397,7 +410,7 @@ enum Kernel {
     EmbPos,
 }
 
-const KERNELS: [(Kernel, &str); 14] = [
+const KERNELS: [(Kernel, &str); 15] = [
     (Kernel::Matmul, "matmul"),
     (Kernel::Embed, "embed"),
     (Kernel::LnFwd, "ln_fwd"),
@@ -407,6 +420,7 @@ const KERNELS: [(Kernel, &str); 14] = [
     (Kernel::AttnFwd, "attn_fwd"),
     (Kernel::AttnBwdQ, "attn_bwd_q"),
     (Kernel::AttnBwdKv, "attn_bwd_kv"),
+    (Kernel::AttnPv, "attn_pv"),
     (Kernel::Gelu, "gelu"),
     (Kernel::Elementwise, "elementwise"),
     (Kernel::Xent, "xent"),
@@ -654,7 +668,9 @@ impl GpuTrainer {
             mm(&mut ops, r, d32, d32, ab, (l.h1, b.wq, l.q), NONE, NONE, false);
             mm(&mut ops, r, d32, d32, ab, (l.h1, b.wk, l.k), NONE, NONE, false);
             mm(&mut ops, r, d32, d32, ab, (l.h1, b.wv, l.v), NONE, NONE, false);
-            one(&mut ops, Kernel::AttnFwd, batch * heads * t, uni([batch as u32, t as u32, heads as u32, hd as u32], [l.q, l.k, l.v, l.att], [l.probs, 0, 0, 0], [scale_att, 0, 0, 0]));
+            let au = [batch as u32, t as u32, heads as u32, hd as u32];
+            one(&mut ops, Kernel::AttnFwd, batch * heads * t, uni(au, [l.q, l.k, l.v, l.att], [l.probs, 0, 0, 0], [scale_att, 0, 0, 0]));
+            one(&mut ops, Kernel::AttnPv, batch * heads * t * hd, uni(au, [l.probs, l.v, l.att, 0], [0; 4], [0; 4]));
             mm(&mut ops, r, d32, d32, ab, (l.att, b.wo, l.r1), NONE, l.x_in, false);
             one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [l.r1, b.ln2_g, b.ln2_b, l.h2], [l.xhat2, l.inv2, 0, 0], [0; 4]));
             mm(&mut ops, r, d32, ff32, ab, (l.h2, b.w1, l.ff_pre), b.b1, NONE, false);
@@ -695,7 +711,8 @@ impl GpuTrainer {
             // Attention.
             let au = [batch as u32, t as u32, heads as u32, hd as u32];
             one(&mut ops, Kernel::AttnBwdQ, batch * heads * t, uni(au, [l.q, l.k, l.v, tmp], [l.probs, ds, dq, 0], [scale_att, 0, 0, 0]));
-            one(&mut ops, Kernel::AttnBwdKv, batch * heads * t, uni(au, [l.q, l.k, l.v, tmp], [l.probs, ds, dk, dv], [scale_att, 0, 0, 0]));
+            one(&mut ops, Kernel::AttnPv, batch * heads * t * hd, uni(au, [ds, l.k, dq, 0], [0; 4], [0; 4]));
+            one(&mut ops, Kernel::AttnBwdKv, batch * heads * t * hd, uni(au, [l.q, l.k, l.v, tmp], [l.probs, ds, dk, dv], [scale_att, 0, 0, 0]));
             mm(&mut ops, d32, r, d32, atb, (l.h1, dq, b.wq + gp), NONE, NONE, true);
             mm(&mut ops, d32, r, d32, atb, (l.h1, dk, b.wk + gp), NONE, NONE, true);
             mm(&mut ops, d32, r, d32, atb, (l.h1, dv, b.wv + gp), NONE, NONE, true);
