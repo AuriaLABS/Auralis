@@ -368,5 +368,35 @@ fn c2_bench(ctx: &GpuContext) -> ExitCode {
         }
         Err(e) => println!("c2 | perfil batch={batch}: {e}"),
     }
+    drop(trainer);
+    let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
+    // Which products go to the 128×128 kernel: matmul time per step for
+    // several thresholds (in 128×128 output tiles).
+    use auralis::gpu_train::GpuTrainerOptions;
+    for min_tiles in [96u32, 32, 8, 1] {
+        let options = GpuTrainerOptions { matmul_big_min_tiles: min_tiles, ..Default::default() };
+        let trainer = match GpuTrainer::with_options(ctx, &gpt, batch, cfg.block, options) {
+            Ok(t) => t,
+            Err(e) => {
+                println!("c2 | umbral {min_tiles}: {e}");
+                continue;
+            }
+        };
+        match trainer.profile_kernels(&inputs, &targets, 2) {
+            Ok((per, flops)) => {
+                let mm: f64 = per.iter().filter(|e| e.0.starts_with("matmul")).map(|e| e.1).sum();
+                let total: f64 = per.iter().map(|e| e.1).sum();
+                println!(
+                    "c2 | umbral matmul_big >= {min_tiles:>2} tiles: matmul {:.0} ms ({:.0} GFLOP/s), paso {:.0} ms",
+                    mm * 1000.0,
+                    flops / mm / 1e9,
+                    total * 1000.0
+                );
+            }
+            Err(e) => println!("c2 | umbral {min_tiles}: {e}"),
+        }
+        drop(trainer);
+        let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
+    }
     ExitCode::SUCCESS
 }

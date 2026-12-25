@@ -109,7 +109,8 @@ mediana de 10):
 |---|---:|---:|
 | Adam en CPU: subir pesos, GPU, bajar gradientes, clipping y Adam en CPU | 154,0 | 13 295 |
 | residente: pesos, clipping y Adam en GPU | 64,7 | 31 640 |
-| residente, varios buffers y atención en tiles | **55,6** | **36 860** |
+| residente, varios buffers y atención en tiles | 55,6 | 36 860 |
+| residente, matmul de 128×128 | **51,7** | **39 589** |
 
 Con Adam en CPU, 116 ms son backward y transferencias, y el clipping y Adam
 suman otros 30 ms. Bajar a la CPU pesos y momentos cuesta 123 ms; en un
@@ -134,12 +135,16 @@ el de los kernels por fila que sustituye.
 
 | batch | memoria | buffers | ms por paso | tok/s |
 |---:|---:|---:|---:|---:|
-| 4 | 1 960 MiB | 1 | 324 | 6 319 |
-| 8 | 3 209 MiB | 2 | 754 | 5 430 |
+| 4 | 1 960 MiB | 1 | 271 | 7 549 |
+| 8 | 3 209 MiB | 2 | 619 | 6 619 |
 | 16 | 5 707 MiB | 3 | sin memoria | — |
 
-En el perfil de batch 4 la matmul es el 59 % del paso (1,8 TFLOP/s), la
-atención el 19 % y la entropía cruzada sobre 32 000 clases el 8 %.
+Las salidas de al menos 8 tiles de 128×128 usan `matmul_big` (8×8 celdas por
+hilo, lecturas vec4 de memoria compartida); las demás, el kernel de 64×64.
+El umbral salió de un barrido en la 3060 (`c2 | umbral` en `c2-bench`):
+matmul de C2 en 207 ms con 96 tiles, 176 ms con 8 y 175 ms con 1. En el perfil
+de batch 4 la matmul es ya el 53 % del paso a 2,4 TFLOP/s; la atención, el
+12 %, y la entropía cruzada sobre 32 000 clases, el 9 %.
 
 Un tile de 32×32 para salidas pequeñas se probó y se descartó: 932 GFLOP/s
 frente a 1 870 del de 64×64. Las salidas pequeñas con `k` largo (gradientes de

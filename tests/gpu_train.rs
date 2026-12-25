@@ -4,7 +4,7 @@
 #![cfg(feature = "gpu")]
 
 use auralis::batch::{backward_batch_into, SequenceBatch};
-use auralis::gpu_train::{GpuTrainer, GPU_TRAIN_GRAD_TOL, GPU_TRAIN_LOSS_REL_TOL};
+use auralis::gpu_train::{GpuTrainer, GpuTrainerOptions, GPU_TRAIN_GRAD_TOL, GPU_TRAIN_LOSS_REL_TOL};
 use auralis::gpu_wgpu::GpuContext;
 use auralis::model::{Config, Gpt, NormalizationKind};
 use rand::rngs::StdRng;
@@ -42,13 +42,17 @@ fn compare(cfg: Config, n: usize, t: usize) {
 }
 
 fn compare_with_cap(cfg: Config, n: usize, t: usize, cap: Option<u64>) -> Option<usize> {
+    compare_with(cfg, n, t, GpuTrainerOptions { buffer_cap: cap, ..Default::default() })
+}
+
+fn compare_with(cfg: Config, n: usize, t: usize, options: GpuTrainerOptions) -> Option<usize> {
     let Some(ctx) = context() else { return None };
     let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
     let b = batch(cfg, n, t, 7);
     let mut cpu_grads = vec![0.0f32; gpt.collect_params().len()];
     let cpu_loss = backward_batch_into(&gpt, &b, &mut cpu_grads).unwrap();
 
-    let trainer = GpuTrainer::with_buffer_cap(&ctx, &gpt, n, t, cap).unwrap();
+    let trainer = GpuTrainer::with_options(&ctx, &gpt, n, t, options).unwrap();
     let (gpu_loss, gpu_grads) = trainer.loss_and_grads(&b.inputs, &b.targets).unwrap();
 
     let rel = ((gpu_loss - cpu_loss) / cpu_loss).abs();
@@ -74,6 +78,14 @@ fn compare_with_cap(cfg: Config, n: usize, t: usize, cap: Option<u64>) -> Option
     assert_eq!(again_loss.to_bits(), gpu_loss.to_bits());
     assert!(again.iter().zip(&gpu_grads).all(|(a, b)| a.to_bits() == b.to_bits()));
     Some(trainer.memory().0)
+}
+
+#[test]
+fn gpu_step_matches_cpu_with_128_tiles() {
+    // Every product through the 128×128 kernel, with widths that divide
+    // neither 128 nor its 16-wide k block, and split-K on the long ones.
+    let cfg = Config { vocab: 37, n_embd: 40, n_head: 5, n_layer: 2, block: 72, n_ff: 72 };
+    compare_with(cfg, 8, 70, GpuTrainerOptions { matmul_big_min_tiles: 1, ..Default::default() });
 }
 
 #[test]
