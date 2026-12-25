@@ -69,12 +69,10 @@ los baselines n-grama que ya imprime `train`, con al menos 3 semillas.
   en test (2,85 caracteres por token, vocabulario de 1 293), así que C1 exige
   **≤ 3,630**. La evaluación del modelo usa `--eval-windows` con su error
   estándar; el trigrama usa el split completo.
-- **Estado:** todo lo necesario está en `main`. Una ejecución corta de punta a
-  punta sobre el corpus completo (BPE, 20 pasos, evaluación acotada a 256
-  ventanas y baseline) tarda 80 s con 2,1 GB de pico. A 1 650 tok/s, 100M
-  tokens son unas 17 horas con 2 núcleos, más que el límite de 6 horas de un
-  job de GitHub; hay que entrenar por tramos reanudando el checkpoint, que es
-  exacto, o en una máquina propia.
+- **Estado: cumplido** ([c1-evidence.md](docs/c1-evidence.md)). Tres semillas,
+  una en CPU (exacta) y dos en GPU (RTX 3060, tolerante): test final
+  3,318 ± 0,006 entre semillas, entre 0,557 y 0,568 nats/token por debajo del
+  trigrama (3,880), frente a los 0,25 exigidos. Todas bajo el listón de 3,630.
 - **Cómo lanzarlo:** `scripts/train_c1.sh [SEED]`, una vez por semilla (C1 pide
   al menos tres). 49 000 pasos × batch 16 × contexto 128 ≈ 100 M tokens, con
   500 pasos de warmup y coseno hasta el 10 %
@@ -94,7 +92,15 @@ los baselines n-grama que ya imprime `train`, con al menos 3 semillas.
 ## C2 — Escribe párrafos
 
 - **Modelo:** 25–50M parámetros, contexto 256 o más.
-- **Datos:** corpus de al menos 500 MB.
+- **Datos:** corpus de al menos 500 MB, multilingüe con el español como lengua
+  principal. **Política de datos desde C2:** se aceptan licencias abiertas
+  (con atribución o *share-alike*, por ejemplo CC BY-SA) y conjuntos web
+  publicados para entrenar modelos que documentan su procedencia, como
+  FineWeb-2 en español y Wikipedia en español, además del dominio público.
+  Cada fuente va al dataset manifest con su licencia y procedencia; el texto
+  en bruto no se sube al repositorio, solo los manifests y los scripts que lo
+  reconstruyen; el model card lista las fuentes y sus obligaciones de
+  atribución. No se rastrea la web por cuenta propia.
 - **Listón:** fijado al cerrar C1, con la misma metodología.
 - **Requiere:** backend GPU contra la referencia CPU (#68) o un motor CPU
   mucho más rápido (E2/E3).
@@ -139,9 +145,9 @@ silencio.
 
 ## 3. Modelo de referencia
 
-Entrenar C1 en cuanto existan E1 y el corpus. Publicar checkpoint, manifest de
-dataset, métricas por semilla, muestras y model card. Es también lo que la
-release necesita para tener números reales.
+Hecho: C1 entrenado y documentado en [c1-evidence.md](docs/c1-evidence.md)
+(métricas por semilla, curvas, muestras reproducibles y sha256 de cada
+checkpoint). Falta publicar los checkpoints como adjuntos de la release.
 
 ## 4. Release
 
