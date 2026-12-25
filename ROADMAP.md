@@ -80,6 +80,9 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
 ## C2 — Escribe párrafos, en español y otras lenguas
 
 - **Modelo:** 25–50 M parámetros, contexto 512.
+- **Diseño previo:** vocabulario y embeddings compartidos se deciden con un
+  A/B sobre `c1-es` medido en bits por carácter
+  ([c2-vocab-experiment.md](docs/c2-vocab-experiment.md)).
 - **Tokenizador:** BPE sobre bytes, de unos 32k tokens, entrenado con la mezcla
   multilingüe. Así ningún texto queda fuera del vocabulario.
 - **Datos:** al menos 2 000 M de tokens. La mitad o más, en español; el resto,
