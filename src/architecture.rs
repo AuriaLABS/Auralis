@@ -10,6 +10,10 @@ use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 pub const ARCHITECTURE_CONFIG_SCHEMA_VERSION: u32 = 5;
+/// Schema written only by models with tied embeddings: schema 5 plus
+/// `embeddings=tied`. Untied models keep writing schema 5, so their text and
+/// fingerprint do not change.
+pub const ARCHITECTURE_TIED_SCHEMA_VERSION: u32 = 6;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArchitectureConfig {
@@ -22,6 +26,8 @@ pub struct ArchitectureConfig {
     pub n_ff: usize,
     pub normalization: NormalizationKind,
     pub position: PositionKind,
+    /// Output projection tied to the token embedding.
+    pub tied_embeddings: bool,
 }
 
 impl Default for ArchitectureConfig {
@@ -36,6 +42,7 @@ impl Default for ArchitectureConfig {
             n_ff: 96,
             normalization: NormalizationKind::LayerNorm,
             position: PositionKind::LearnedAbsolute,
+            tied_embeddings: false,
         }
     }
 }
@@ -81,6 +88,7 @@ impl ArchitectureConfig {
             n_ff: cfg.n_ff,
             normalization,
             position,
+            tied_embeddings: false,
         }
     }
 
@@ -142,6 +150,17 @@ impl ArchitectureConfig {
     }
 
     pub fn encode(&self) -> String {
+        let text = self.encode_untied();
+        if self.tied_embeddings {
+            let v5 = format!("auralis_architecture={ARCHITECTURE_CONFIG_SCHEMA_VERSION}\n");
+            let v6 = format!("auralis_architecture={ARCHITECTURE_TIED_SCHEMA_VERSION}\n");
+            format!("{}embeddings=tied\n", text.replacen(&v5, &v6, 1))
+        } else {
+            text
+        }
+    }
+
+    fn encode_untied(&self) -> String {
         format!(
             concat!(
                 "auralis_architecture={}\n",
@@ -180,6 +199,7 @@ impl ArchitectureConfig {
         let mut n_ff = None;
         let mut normalization = None;
         let mut position = None;
+        let mut embeddings = None;
 
         for (line_index, raw) in text.lines().enumerate() {
             let line = raw.trim();
@@ -202,11 +222,21 @@ impl ArchitectureConfig {
                 "n_ff" => set_once(&mut n_ff, value, key)?,
                 "normalization" => set_once(&mut normalization, value, key)?,
                 "position" => set_once(&mut position, value, key)?,
+                "embeddings" => set_once(&mut embeddings, value, key)?,
                 other => return Err(format!("unknown architecture field {other}")),
             }
         }
 
         let version: u32 = required(version, "auralis_architecture")?;
+        let tied_embeddings = match (version, embeddings.as_deref()) {
+            (ARCHITECTURE_TIED_SCHEMA_VERSION, Some("tied")) => true,
+            (ARCHITECTURE_TIED_SCHEMA_VERSION, Some(other)) => {
+                return Err(format!("embeddings={other} is not supported (schema 6 only writes tied)"))
+            }
+            (ARCHITECTURE_TIED_SCHEMA_VERSION, None) => return Err("architecture schema 6 requires embeddings=tied".into()),
+            (_, Some(_)) => return Err(format!("architecture schema {version} must not contain embeddings")),
+            (_, None) => false,
+        };
         let n_head_value: usize = required(n_head.clone(), "n_head")?;
         let (normalization, position, n_kv_head_value, attention_window_value) = match version {
             1 => {
@@ -263,7 +293,7 @@ impl ArchitectureConfig {
                     0,
                 )
             }
-            ARCHITECTURE_CONFIG_SCHEMA_VERSION => (
+            ARCHITECTURE_CONFIG_SCHEMA_VERSION | ARCHITECTURE_TIED_SCHEMA_VERSION => (
                 required::<NormalizationKind>(normalization, "normalization")?,
                 required::<PositionKind>(position, "position")?,
                 required::<usize>(n_kv_head, "n_kv_head")?,
@@ -271,7 +301,7 @@ impl ArchitectureConfig {
             ),
             other => {
                 return Err(format!(
-                    "architecture schema version {other} is unsupported (expected 1, 2, 3, 4 or {ARCHITECTURE_CONFIG_SCHEMA_VERSION}); explicit migration required"
+                    "architecture schema version {other} is unsupported (expected 1, 2, 3, 4, {ARCHITECTURE_CONFIG_SCHEMA_VERSION} or {ARCHITECTURE_TIED_SCHEMA_VERSION}); explicit migration required"
                 ))
             }
         };
@@ -285,6 +315,7 @@ impl ArchitectureConfig {
             n_ff: required(n_ff, "n_ff")?,
             normalization,
             position,
+            tied_embeddings,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -313,9 +344,11 @@ impl ArchitectureConfig {
     }
 
     pub fn line(&self) -> String {
+        let schema = if self.tied_embeddings { ARCHITECTURE_TIED_SCHEMA_VERSION } else { ARCHITECTURE_CONFIG_SCHEMA_VERSION };
+        let tied = if self.tied_embeddings { " embeddings=tied" } else { "" };
         format!(
-            "architecture | schema={} n_embd={} n_head={} n_kv_head={} attention_window={} n_layer={} block={} n_ff={} normalization={} position={} fingerprint={:016x}",
-            ARCHITECTURE_CONFIG_SCHEMA_VERSION,
+            "architecture | schema={} n_embd={} n_head={} n_kv_head={} attention_window={} n_layer={} block={} n_ff={} normalization={} position={}{tied} fingerprint={:016x}",
+            schema,
             self.n_embd,
             self.n_head,
             self.n_kv_head,
@@ -437,7 +470,7 @@ mod tests {
         for cfg in [
             ArchitectureConfig { n_embd: 8, n_head: 1, n_kv_head: 1, n_layer: 1, block: 8, n_ff: 16, ..ArchitectureConfig::default() },
             ArchitectureConfig { n_embd: 16, n_head: 2, n_kv_head: 2, n_layer: 3, block: 16, n_ff: 32, ..ArchitectureConfig::default() },
-            ArchitectureConfig { n_embd: 32, n_head: 4, n_kv_head: 4, attention_window: 0, n_layer: 4, block: 32, n_ff: 96, normalization: NormalizationKind::RmsNorm, position: PositionKind::Rope },
+            ArchitectureConfig { n_embd: 32, n_head: 4, n_kv_head: 4, attention_window: 0, n_layer: 4, block: 32, n_ff: 96, normalization: NormalizationKind::RmsNorm, position: PositionKind::Rope, tied_embeddings: false },
         ] {
             cfg.validate().unwrap();
             assert_eq!(ArchitectureConfig::decode(&cfg.encode()).unwrap(), cfg);
@@ -483,6 +516,7 @@ mod tests {
             n_ff: 12,
             normalization: NormalizationKind::LayerNorm,
             position: PositionKind::Alibi,
+            tied_embeddings: false,
         };
         cfg.validate().unwrap();
         let decoded = ArchitectureConfig::decode(&cfg.encode()).unwrap();
@@ -502,6 +536,7 @@ mod tests {
             n_ff: 12,
             normalization: NormalizationKind::LayerNorm,
             position: PositionKind::Rope,
+            tied_embeddings: false,
         };
         assert!(bad.validate().is_err());
 
@@ -539,5 +574,25 @@ mod tests {
         cfg.save(&sidecar).unwrap();
         assert_eq!(ArchitectureConfig::load(&sidecar).unwrap(), cfg);
         let _ = fs::remove_file(sidecar);
+    }
+
+    #[test]
+    fn tied_embeddings_use_schema_6_and_untied_text_is_unchanged() {
+        let untied = ArchitectureConfig::default();
+        let text = untied.encode();
+        assert!(text.starts_with("auralis_architecture=5\n"));
+        assert!(!text.contains("embeddings"));
+        let tied = ArchitectureConfig { tied_embeddings: true, ..untied };
+        let tied_text = tied.encode();
+        assert!(tied_text.starts_with("auralis_architecture=6\n"));
+        assert!(tied_text.ends_with("embeddings=tied\n"));
+        assert_eq!(ArchitectureConfig::decode(&tied_text).unwrap(), tied);
+        assert_eq!(ArchitectureConfig::decode(&text).unwrap(), untied);
+        assert_ne!(tied.fingerprint(), untied.fingerprint());
+        assert!(tied.line().contains("schema=6") && tied.line().contains("embeddings=tied"));
+        // Schema 6 needs embeddings=tied; older schemas reject the field.
+        assert!(ArchitectureConfig::decode(&tied_text.replace("embeddings=tied\n", "")).is_err());
+        assert!(ArchitectureConfig::decode(&tied_text.replace("embeddings=tied", "embeddings=untied")).is_err());
+        assert!(ArchitectureConfig::decode(&format!("{text}embeddings=tied\n")).is_err());
     }
 }
