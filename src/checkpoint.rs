@@ -99,22 +99,27 @@ fn build_model(cfg: Config, n_kv_head: usize) -> std::io::Result<Gpt> {
     ))
 }
 
-fn infer_kv_heads_from_parameter_count(cfg: Config, params: usize) -> std::io::Result<usize> {
+/// KV-head count and tied embeddings (`(n_kv_head, tied)`) that give the
+/// checkpoint's parameter count; refuses a count that two layouts share.
+fn infer_kv_heads_from_parameter_count(cfg: Config, params: usize) -> std::io::Result<(usize, bool)> {
     validate_cfg(cfg)?;
     let mut matched = None;
     for n_kv_head in 1..=cfg.n_head {
         if cfg.n_head % n_kv_head != 0 {
             continue;
         }
-        let expected = Gpt::expected_parameter_count(cfg, n_kv_head)
+        let full = Gpt::expected_parameter_count(cfg, n_kv_head)
             .map_err(invalid_data)?;
-        if expected == params {
-            if matched.is_some() {
-                return Err(invalid_data(
-                    "ambiguous KV-head layout for checkpoint parameter count",
-                ));
+        for tied in [false, true] {
+            let expected = if tied { full - cfg.n_embd * cfg.vocab } else { full };
+            if expected == params {
+                if matched.is_some() {
+                    return Err(invalid_data(
+                        "ambiguous KV-head/embedding layout for checkpoint parameter count",
+                    ));
+                }
+                matched = Some((n_kv_head, tied));
             }
-            matched = Some(n_kv_head);
         }
     }
     matched.ok_or_else(|| {
@@ -282,8 +287,9 @@ pub fn load_full(path: impl AsRef<Path>) -> std::io::Result<(Gpt, AnyTok, Option
     }
 
     let n = read_u32(&mut f)? as usize;
-    let n_kv_head = infer_kv_heads_from_parameter_count(cfg, n)?;
+    let (n_kv_head, tied) = infer_kv_heads_from_parameter_count(cfg, n)?;
     let mut gpt = build_model(cfg, n_kv_head)?;
+    gpt.set_tied_embeddings(tied);
     let expected = gpt.collect_params().len();
     if n != expected {
         return Err(invalid_data(format!(
