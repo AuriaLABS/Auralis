@@ -108,11 +108,38 @@ mediana de 10):
 | ruta | ms por paso | tok/s |
 |---|---:|---:|
 | Adam en CPU: subir pesos, GPU, bajar gradientes, clipping y Adam en CPU | 154,0 | 13 295 |
-| residente: pesos, clipping y Adam en GPU | **64,7** | **31 640** |
+| residente: pesos, clipping y Adam en GPU | 64,7 | 31 640 |
+| residente, varios buffers y atención en tiles | **55,6** | **36 860** |
 
 Con Adam en CPU, 116 ms son backward y transferencias, y el clipping y Adam
 suman otros 30 ms. Bajar a la CPU pesos y momentos cuesta 123 ms; en un
 entrenamiento solo se bajan los pesos cada 20 pasos y todo al final.
+
+### Varios buffers y modelos de tamaño C2
+
+Un buffer de almacenamiento admite como mucho 2 GiB en la RTX 3060, y un paso
+de C2 necesita más. El paso se reparte en hasta 4 buffers (`GPU_MAX_BUFFERS`):
+los shaders leen y escriben con `ld`/`st`, que eligen el buffer con los 3
+bits altos del offset. Ningún tensor cruza buffers, y lo que toca el host
+(parámetros, gradientes, momentos de Adam, norma y pérdidas) va en el buffer
+0. Si falta memoria, `GpuTrainer::new` devuelve un error, no un pánico.
+
+La atención usa un kernel `bmm`: las seis operaciones (Q·Kᵀ, dO·Vᵀ, P·V,
+dS·K, dSᵀ·Q, Pᵀ·dO) como productos por (batch, cabeza) con los tiles de la
+matmul. Las entradas enmascaradas suman ceros exactos, así que el resultado es
+el de los kernels por fila que sustituye.
+
+`auralis-gpu c2-bench [batch...]`: modelo de 46,1 M parámetros (vocabulario
+32 000, 12 × 384, 6 cabezas, contexto 512, ff 1 536), entrenamiento residente:
+
+| batch | memoria | buffers | ms por paso | tok/s |
+|---:|---:|---:|---:|---:|
+| 4 | 1 960 MiB | 1 | 324 | 6 319 |
+| 8 | 3 209 MiB | 2 | 754 | 5 430 |
+| 16 | 5 707 MiB | 3 | sin memoria | — |
+
+En el perfil de batch 4 la matmul es el 59 % del paso (1,8 TFLOP/s), la
+atención el 19 % y la entropía cruzada sobre 32 000 clases el 8 %.
 
 Un tile de 32×32 para salidas pequeñas se probó y se descartó: 932 GFLOP/s
 frente a 1 870 del de 64×64. Las salidas pequeñas con `k` largo (gradientes de
