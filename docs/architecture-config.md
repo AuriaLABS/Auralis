@@ -42,6 +42,11 @@ is recognized as tied (like the K/V-head layout). Untied models keep writing
 schema 5 with the same text, so existing fingerprints do not change; schema 6
 without `embeddings=tied`, or any older schema with `embeddings`, fails closed.
 CPU and GPU (`AURALIS_DEVICE=gpu`, also resident) support it.
+A tied file may add `output_scale=inv_sqrt_d` after `embeddings=tied`: the
+output projection becomes `tok_embᵀ / √n_embd` (its gradient comes back
+scaled the same way). The scale is not visible in the parameters, so it lives
+only in this metadata; any other value, or the line without
+`embeddings=tied`, fails closed.
 
 ```text
 auralis_architecture=6

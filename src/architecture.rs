@@ -28,6 +28,9 @@ pub struct ArchitectureConfig {
     pub position: PositionKind,
     /// Output projection tied to the token embedding.
     pub tied_embeddings: bool,
+    /// With tied embeddings, scale the output projection by `1/√n_embd`
+    /// (`output_scale=inv_sqrt_d`, schema 6 only).
+    pub scaled_tied_output: bool,
 }
 
 impl Default for ArchitectureConfig {
@@ -43,6 +46,7 @@ impl Default for ArchitectureConfig {
             normalization: NormalizationKind::LayerNorm,
             position: PositionKind::LearnedAbsolute,
             tied_embeddings: false,
+            scaled_tied_output: false,
         }
     }
 }
@@ -89,6 +93,7 @@ impl ArchitectureConfig {
             normalization,
             position,
             tied_embeddings: false,
+            scaled_tied_output: false,
         }
     }
 
@@ -154,7 +159,8 @@ impl ArchitectureConfig {
         if self.tied_embeddings {
             let v5 = format!("auralis_architecture={ARCHITECTURE_CONFIG_SCHEMA_VERSION}\n");
             let v6 = format!("auralis_architecture={ARCHITECTURE_TIED_SCHEMA_VERSION}\n");
-            format!("{}embeddings=tied\n", text.replacen(&v5, &v6, 1))
+            let scaled = if self.scaled_tied_output { "output_scale=inv_sqrt_d\n" } else { "" };
+            format!("{}embeddings=tied\n{scaled}", text.replacen(&v5, &v6, 1))
         } else {
             text
         }
@@ -200,6 +206,7 @@ impl ArchitectureConfig {
         let mut normalization = None;
         let mut position = None;
         let mut embeddings = None;
+        let mut output_scale = None;
 
         for (line_index, raw) in text.lines().enumerate() {
             let line = raw.trim();
@@ -223,6 +230,7 @@ impl ArchitectureConfig {
                 "normalization" => set_once(&mut normalization, value, key)?,
                 "position" => set_once(&mut position, value, key)?,
                 "embeddings" => set_once(&mut embeddings, value, key)?,
+                "output_scale" => set_once(&mut output_scale, value, key)?,
                 other => return Err(format!("unknown architecture field {other}")),
             }
         }
@@ -236,6 +244,12 @@ impl ArchitectureConfig {
             (ARCHITECTURE_TIED_SCHEMA_VERSION, None) => return Err("architecture schema 6 requires embeddings=tied".into()),
             (_, Some(_)) => return Err(format!("architecture schema {version} must not contain embeddings")),
             (_, None) => false,
+        };
+        let scaled_tied_output = match output_scale.as_deref() {
+            None => false,
+            Some("inv_sqrt_d") if tied_embeddings => true,
+            Some("inv_sqrt_d") => return Err("output_scale needs embeddings=tied".into()),
+            Some(other) => return Err(format!("output_scale={other} is not supported (inv_sqrt_d)")),
         };
         let n_head_value: usize = required(n_head.clone(), "n_head")?;
         let (normalization, position, n_kv_head_value, attention_window_value) = match version {
@@ -316,6 +330,7 @@ impl ArchitectureConfig {
             normalization,
             position,
             tied_embeddings,
+            scaled_tied_output,
         };
         cfg.validate()?;
         Ok(cfg)
@@ -345,7 +360,11 @@ impl ArchitectureConfig {
 
     pub fn line(&self) -> String {
         let schema = if self.tied_embeddings { ARCHITECTURE_TIED_SCHEMA_VERSION } else { ARCHITECTURE_CONFIG_SCHEMA_VERSION };
-        let tied = if self.tied_embeddings { " embeddings=tied" } else { "" };
+        let tied = match (self.tied_embeddings, self.scaled_tied_output) {
+            (true, true) => " embeddings=tied output_scale=inv_sqrt_d",
+            (true, false) => " embeddings=tied",
+            _ => "",
+        };
         format!(
             "architecture | schema={} n_embd={} n_head={} n_kv_head={} attention_window={} n_layer={} block={} n_ff={} normalization={} position={}{tied} fingerprint={:016x}",
             schema,
@@ -517,6 +536,7 @@ mod tests {
             normalization: NormalizationKind::LayerNorm,
             position: PositionKind::Alibi,
             tied_embeddings: false,
+            scaled_tied_output: false,
         };
         cfg.validate().unwrap();
         let decoded = ArchitectureConfig::decode(&cfg.encode()).unwrap();
@@ -537,6 +557,7 @@ mod tests {
             normalization: NormalizationKind::LayerNorm,
             position: PositionKind::Rope,
             tied_embeddings: false,
+            scaled_tied_output: false,
         };
         assert!(bad.validate().is_err());
 
@@ -594,5 +615,12 @@ mod tests {
         assert!(ArchitectureConfig::decode(&tied_text.replace("embeddings=tied\n", "")).is_err());
         assert!(ArchitectureConfig::decode(&tied_text.replace("embeddings=tied", "embeddings=untied")).is_err());
         assert!(ArchitectureConfig::decode(&format!("{text}embeddings=tied\n")).is_err());
+        let scaled = ArchitectureConfig { scaled_tied_output: true, ..tied };
+        let scaled_text = scaled.encode();
+        assert!(scaled_text.ends_with("embeddings=tied\noutput_scale=inv_sqrt_d\n"));
+        assert_eq!(ArchitectureConfig::decode(&scaled_text).unwrap(), scaled);
+        assert_ne!(scaled.fingerprint(), tied.fingerprint());
+        assert!(ArchitectureConfig::decode(&scaled_text.replace("embeddings=tied\n", "")).is_err());
+        assert!(ArchitectureConfig::decode(&scaled_text.replace("inv_sqrt_d", "two")).is_err());
     }
 }

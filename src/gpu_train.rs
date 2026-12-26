@@ -103,7 +103,7 @@ fn flat(g: vec3<u32>, n: vec3<u32>) -> u32 { return g.x + g.y * n.x * 64u; }
 
 // ---- matmul: out = [add +] (A·B [+ bias]) [+ out]
 // a = (rows, inner, cols, form) b = (a_off, b_off, o_off, bias_off)
-// c = (add_off, accumulate, k_chunk, scratch) d.x = chunks
+// c = (add_off, accumulate, k_chunk, scratch) d = (chunks, scale bits or 0)
 // Split-K: with scratch != NONE, workgroup z sums k in [z·k_chunk, (z+1)·k_chunk)
 // into scratch and matmul_reduce adds the chunks in order, then the epilogue.
 // Register-blocked: a 16×16 workgroup computes a 64×64 tile, each thread the
@@ -132,6 +132,8 @@ fn mm_store(i: u32, j: u32, acc: f32) {
     if (i >= u.a.x || j >= u.a.z) { return; }
     let o = u.b.z + i * u.a.z + j;
     var v = acc;
+    // d.y: optional scale of the product (0 = none), before bias and adds.
+    if (u.d.y != 0u) { v = v * bitcast<f32>(u.d.y); }
     if (u.b.w != NONE) { v = v + ld(u.b.w + j); }
     if (u.c.x != NONE) { v = ld(u.c.x + i * u.a.z + j) + v; }
     if (u.c.y == 1u) { v = ld(o) + v; }
@@ -238,7 +240,8 @@ fn sumsq_final(@builtin(local_invocation_id) l: vec3<u32>) {
     if (l.x == 0u) { st(u.a.z, red[0]); }
 }
 // Clipping and Adam, as crate::optim::Adam::update on clipped gradients.
-// Parameters at 0. a = (n, m, v, norm²) b.x = grads c = (lr, β1, β2, ε) d = (1−β1ᵗ, 1−β2ᵗ, clip)
+// Parameters at 0. a = (n, m, v, norm²) b = (grads, prefix, prefix LR scale)
+// c = (lr, β1, β2, ε) d = (1−β1ᵗ, 1−β2ᵗ, clip). Slots below `prefix` use lr × scale.
 @compute @workgroup_size(64)
 fn adam(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
     let i = flat(g, n);
@@ -247,7 +250,8 @@ fn adam(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n:
     let clip = bitcast<f32>(u.d.z);
     var gi = ld(u.b.x + i);
     if (norm > clip) { gi = gi * (clip / norm); }
-    let lr = bitcast<f32>(u.c.x);
+    var lr = bitcast<f32>(u.c.x);
+    if (i < u.b.y) { lr = lr * bitcast<f32>(u.b.z); }
     let b1 = bitcast<f32>(u.c.y);
     let b2 = bitcast<f32>(u.c.z);
     let eps = bitcast<f32>(u.c.w);
@@ -1149,9 +1153,20 @@ impl GpuTrainer {
             mm(&mut ops, r, ff32, d32, ab, (l.ff_act, b.w2, out), b.b2, l.r1, false);
         }
         one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [x_last, ln_f_g, ln_f_b, h_f], [xhat_f, inv_f, 0, 0], [0; 4]));
+        // Tied output: every product with tok_emb carries gpt.output_scale().
+        let out_scale = gpt.output_scale();
+        let scale_from = |ops: &mut Vec<Op>, from: usize| {
+            if out_scale != 1.0 {
+                for op in &mut ops[from..] {
+                    op.uniform[13] = out_scale.to_bits();
+                }
+            }
+        };
         if tied {
-            // logits = h · tok_embᵀ
+            // logits = s · h · tok_embᵀ
+            let from = ops.len();
             mm(&mut ops, r, d32, v32, abt, (h_f, tok_emb, logits), b_out, NONE, false);
+            scale_from(&mut ops, from);
         } else {
             mm(&mut ops, r, d32, v32, ab, (h_f, w_out, logits), b_out, NONE, false);
         }
@@ -1161,14 +1176,18 @@ impl GpuTrainer {
         // ---------------- backward ----------------
         let dlogits = logits;
         if tied {
-            // d tok_emb += dlogitsᵀ · h (emb_tok adds the input side later).
+            // d tok_emb += s · dlogitsᵀ · h (emb_tok adds the input side later).
+            let from = ops.len();
             mm(&mut ops, v32, r, d32, atb, (dlogits, h_f, tok_emb + gp), NONE, NONE, true);
+            scale_from(&mut ops, from);
         } else {
             mm(&mut ops, d32, r, v32, atb, (h_f, dlogits, w_out + gp), NONE, NONE, true);
         }
         one(&mut ops, Kernel::Colsum, vocab, uni([r, v32, 0, 0], [dlogits, b_out + gp, 0, 0], [0; 4], [0; 4]));
         if tied {
+            let from = ops.len();
             mm(&mut ops, r, v32, d32, ab, (dlogits, tok_emb, tmp), NONE, NONE, false);
+            scale_from(&mut ops, from);
         } else {
             mm(&mut ops, r, v32, d32, abt, (dlogits, w_out, tmp), NONE, NONE, false);
         }
@@ -1511,6 +1530,10 @@ pub struct GpuAdamStep {
     pub bias2: f32,
     /// Global L2 clipping threshold.
     pub clip: f32,
+    /// The first `prefix_len` parameters use `learning_rate × prefix_lr_scale`
+    /// ([`crate::optim::Adam::set_prefix_lr_scale`]).
+    pub prefix_len: u32,
+    pub prefix_lr_scale: f32,
 }
 
 impl GpuTrainer {
@@ -1543,6 +1566,8 @@ impl GpuTrainer {
         let mut u = self.opt_ops[2].uniform;
         u[8..12].copy_from_slice(&[step.learning_rate, step.beta1, step.beta2, step.eps].map(f32::to_bits));
         u[12..15].copy_from_slice(&[step.bias1, step.bias2, step.clip].map(f32::to_bits));
+        u[5] = step.prefix_len;
+        u[6] = step.prefix_lr_scale.to_bits();
         self.queue.write_buffer(&self.adam_uniform, 0, bytemuck::cast_slice(&u));
         let rows = self.batch * self.t;
         let mut enc = self.device.create_command_encoder(&Default::default());

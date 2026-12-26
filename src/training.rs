@@ -227,6 +227,8 @@ pub fn train_step_gpu_resident(
         bias1,
         bias2,
         clip: cfg.grad_clip_norm,
+        prefix_len: u32::try_from(adam.prefix_lr_scale().0).map_err(|_| "learning-rate prefix too long")?,
+        prefix_lr_scale: adam.prefix_lr_scale().1,
     };
     let result = trainer.train_step_resident(&inputs, &targets, step);
     // From the first submission on, the GPU holds the newer state.

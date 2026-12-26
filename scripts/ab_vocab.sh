@@ -7,7 +7,11 @@
 #   SEED     default 659918
 #   OUT_DIR  default runs/ab-vocab
 #   VARIANT  any of m4000 m8000 m16000 (BPE merges) x untied tied, written
-#            MERGES-EMBEDDINGS, e.g. m8000-tied; default all six
+#            MERGES-EMBEDDINGS, e.g. m8000-tied; default all six. An optional
+#            +RECIPE changes how the embedding/output layer trains:
+#              +zeroinit  untied output projection starts at zero
+#              +scaled    tied output scaled by 1/sqrt(n_embd) (output_scale)
+#              +emblr01   token embedding at 0.1 x the learning rate
 # Environment:
 #   AURALIS_DEVICE  gpu (default here) or cpu
 #   CHARS           training characters per variant (default 200000000)
@@ -72,9 +76,21 @@ manifest_for() {
 }
 
 for variant in "${VARIANTS[@]}"; do
-  merges=${variant%%-*}; merges=${merges#m}
-  emb=${variant#*-}
+  base=${variant%%+*}
+  recipe=""
+  [[ "$variant" == *+* ]] && recipe=${variant#*+}
+  merges=${base%%-*}; merges=${merges#m}
+  emb=${base#*-}
   [[ "$emb" == tied || "$emb" == untied ]] || { echo "variante desconocida: $variant" >&2; exit 2; }
+  FRESH_EXTRA=()
+  EXTRA=()
+  case "$recipe" in
+    "") ;;
+    zeroinit) [[ "$emb" == untied ]] || { echo "$variant: zeroinit es para untied" >&2; exit 2; }; FRESH_EXTRA=(--output-init zero) ;;
+    scaled) [[ "$emb" == tied ]] || { echo "$variant: scaled es para tied" >&2; exit 2; } ;;
+    emblr01) EXTRA=(--embedding-lr-scale 0.1) ;;
+    *) echo "receta desconocida: $recipe" >&2; exit 2 ;;
+  esac
   OUT=$ROOT/$variant/seed-$SEED
   mkdir -p "$OUT"
   if [[ -f "$OUT/finished" ]]; then
@@ -90,6 +106,7 @@ for variant in "${VARIANTS[@]}"; do
     printf 'n_embd=384\nn_head=6\nn_kv_head=6\nattention_window=0\nn_layer=6\nblock=%s\nn_ff=1536\n' "$CTX"
     printf 'normalization=layernorm\nposition=learned_absolute\n'
     [[ "$emb" == tied ]] && echo "embeddings=tied"
+    [[ "$recipe" == scaled ]] && echo "output_scale=inv_sqrt_d"
   } > "$arch"
   run=$OUT/run.cfg
   printf 'auralis_run_config=2\nseed=%s\nbatch_size=%s\ngradient_accumulation_steps=1\nlearning_rate=%s\ngrad_clip_norm=1\ngrad_clip_enabled=true\ntrain_fraction=0.96\nvalidation_fraction=0.02\nbpe_merges=%s\n' \
@@ -112,7 +129,7 @@ for variant in "${VARIANTS[@]}"; do
   sched=$OUT/scheduler.cfg
   warm=$(( TOTAL / 10 < 500 ? TOTAL / 10 : 500 ))
   printf 'auralis_scheduler=1\nkind=cosine\nwarmup_steps=%s\ndecay_steps=%s\nmin_lr_ratio=0.1\n' "$warm" $((TOTAL - warm)) > "$sched"
-  CONFIGS=(--config "$run" --dataset "$dataset" --model-config "$arch" --scheduler-config "$sched" --eval-windows "$EVAL_WINDOWS")
+  CONFIGS=(--config "$run" --dataset "$dataset" --model-config "$arch" --scheduler-config "$sched" --eval-windows "$EVAL_WINDOWS" "${EXTRA[@]}")
 
   DONE=0
   [[ -f "$OUT/progress" ]] && DONE=$(cat "$OUT/progress")
@@ -125,7 +142,7 @@ for variant in "${VARIANTS[@]}"; do
     holdout=(--skip-test)
     (( DONE + steps >= TOTAL )) && holdout=()
     if (( DONE == 0 )); then
-      "$BIN" train-fresh "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" "${holdout[@]}" > "$log" 2>&1
+      "$BIN" train-fresh "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" "${FRESH_EXTRA[@]}" "${holdout[@]}" > "$log" 2>&1
     else
       "$BIN" train "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" "${holdout[@]}" > "$log" 2>&1
     fi

@@ -420,6 +420,10 @@ pub struct Adam {
     t: i32,
     m: Vec<f32>,
     v: Vec<f32>,
+    /// The first `.0` parameters use `.1 ×` the learning rate (experimental:
+    /// a smaller step for the token embedding). Not part of the saved state;
+    /// whoever trains sets it again on every resume.
+    prefix_lr: (usize, f32),
 }
 
 impl Adam {
@@ -441,6 +445,7 @@ impl Adam {
             t: 0,
             m: vec![0.0; n],
             v: vec![0.0; n],
+            prefix_lr: (0, 1.0),
         })
     }
 
@@ -454,6 +459,7 @@ impl Adam {
             t,
             m,
             v,
+            prefix_lr: (0, 1.0),
         }
     }
 
@@ -485,7 +491,23 @@ impl Adam {
             t: state.global_step as i32,
             m: state.m,
             v: state.v,
+            prefix_lr: (0, 1.0),
         })
+    }
+
+    /// Scales the learning rate of the first `n` parameters by `scale`
+    /// (experimental, see the field). `scale` must be finite and positive.
+    pub fn set_prefix_lr_scale(&mut self, n: usize, scale: f32) -> Result<(), &'static str> {
+        if !(scale.is_finite() && scale > 0.0) || n > self.m.len() {
+            return Err("invalid learning-rate prefix scale");
+        }
+        self.prefix_lr = (n, scale);
+        Ok(())
+    }
+
+    /// `(n, scale)` set by [`Adam::set_prefix_lr_scale`]; `(0, 1.0)` by default.
+    pub fn prefix_lr_scale(&self) -> (usize, f32) {
+        self.prefix_lr
     }
 
     pub fn state(&self) -> AdamState {
@@ -616,6 +638,8 @@ impl Optimizer for Adam {
         let t = self.t as f32;
         let b1t = 1.0 - self.config.beta1.powf(t);
         let b2t = 1.0 - self.config.beta2.powf(t);
+        let (prefix, scale) = self.prefix_lr;
+        let prefix_lr = self.learning_rate * scale;
         for i in 0..parameters.len() {
             let gi = gradients[i];
             self.m[i] =
@@ -624,8 +648,8 @@ impl Optimizer for Adam {
                 self.config.beta2 * self.v[i] + (1.0 - self.config.beta2) * gi * gi;
             let mhat = self.m[i] / b1t;
             let vhat = self.v[i] / b2t;
-            parameters[i] -=
-                self.learning_rate * mhat / (vhat.sqrt() + self.config.eps);
+            let lr = if i < prefix { prefix_lr } else { self.learning_rate };
+            parameters[i] -= lr * mhat / (vhat.sqrt() + self.config.eps);
         }
         Ok(())
     }
