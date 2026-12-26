@@ -95,6 +95,9 @@ fn new_model(
         &mut rng,
     );
     gpt.set_tied_embeddings(architecture.tied_embeddings);
+    if architecture.scaled_tied_output {
+        gpt.set_output_scale(1.0 / (architecture.n_embd as f32).sqrt())?;
+    }
     Ok((gpt, tok))
 }
 
@@ -182,6 +185,10 @@ fn resolve_model_architecture(
             selected.line(),
             gpt.tied_embeddings(),
         ));
+    }
+    if selected.scaled_tied_output {
+        // Not visible in the parameters: the architecture metadata sets it.
+        gpt.set_output_scale(1.0 / (selected.n_embd as f32).sqrt())?;
     }
     if selected.n_kv_head != gpt.n_kv_head() {
         return Err(format!(
@@ -443,6 +450,13 @@ fn train(
         ));
     }
 
+    if holdout.output_init_zero {
+        if resumed {
+            return Err("--output-init solo vale con train-fresh".into());
+        }
+        gpt.zero_output_projection()?;
+        println!("init | output=zero");
+    }
     let n_params = gpt.collect_params().len();
     let mut grads = vec![0.0; n_params];
     let mut adam = if resumed {
@@ -450,6 +464,11 @@ fn train(
     } else {
         Adam::new(n_params, run.learning_rate)
     };
+    if let Some(scale) = holdout.embedding_lr_scale {
+        // tok_emb is the first block of collect_params.
+        adam.set_prefix_lr_scale(gpt.cfg.vocab * gpt.cfg.n_embd, scale)?;
+        println!("optimizer | embedding_lr_scale={scale} (tok_emb, experimental, no se guarda)");
+    }
     if adam.parameter_count() != n_params {
         return Err(format!(
             "estado optimizer incompatible con parámetros: optimizer={} model={}",
@@ -1514,6 +1533,12 @@ struct HoldoutOptions {
     /// `--skip-test`: evaluate validation only, and skip the n-gram baseline
     /// (which reads test), so intermediate runs never look at test.
     skip_test: bool,
+    /// `--embedding-lr-scale X` (experimental): the token embedding uses
+    /// X × the learning rate. Not saved: pass it on every resume.
+    embedding_lr_scale: Option<f32>,
+    /// `--output-init zero` (experimental, `train-fresh` only): an untied
+    /// output projection starts at zero.
+    output_init_zero: bool,
 }
 
 fn parse_token_ids(spec: &str) -> Result<Vec<usize>, String> {
@@ -1636,6 +1661,8 @@ fn parse_train_args(
     let mut dataset_path: Option<&str> = None;
     let mut eval_windows: Option<usize> = None;
     let mut skip_test = false;
+    let mut embedding_lr_scale: Option<f32> = None;
+    let mut output_init_zero = false;
     let mut diagnostics = false;
     let mut positional: Vec<&str> = Vec::new();
     let mut i = 2;
@@ -1684,6 +1711,24 @@ fn parse_train_args(
                 return Err("--eval-windows must be at least 1".into());
             }
             eval_windows = Some(n);
+            i += 2;
+            continue;
+        }
+        if args[i] == "--embedding-lr-scale" {
+            let raw = args.get(i + 1).ok_or("--embedding-lr-scale requires a number")?;
+            let x: f32 = raw.parse().map_err(|_| format!("--embedding-lr-scale expects a number, got {raw:?}"))?;
+            if !(x.is_finite() && x > 0.0) {
+                return Err("--embedding-lr-scale must be finite and positive".into());
+            }
+            embedding_lr_scale = Some(x);
+            i += 2;
+            continue;
+        }
+        if args[i] == "--output-init" {
+            match args.get(i + 1).map(String::as_str) {
+                Some("zero") => output_init_zero = true,
+                other => return Err(format!("--output-init expects zero, got {other:?}")),
+            }
             i += 2;
             continue;
         }
@@ -1747,7 +1792,7 @@ fn parse_train_args(
             scheduler,
             corpus: corpus_path.map(PathBuf::from),
             dataset: dataset_path.map(PathBuf::from),
-            holdout: HoldoutOptions { eval_windows, skip_test },
+            holdout: HoldoutOptions { eval_windows, skip_test, embedding_lr_scale, output_init_zero },
         },
     ))
 }

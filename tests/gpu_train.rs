@@ -96,6 +96,18 @@ fn gpu_step_matches_cpu_with_tied_embeddings() {
 }
 
 #[test]
+fn gpu_step_matches_cpu_with_scaled_tied_output() {
+    // w_out = tok_embᵀ / √d: the three tied products carry the scale, also
+    // through split-K (560 rows) and the 128×128 kernel.
+    let cfg = Config { vocab: 37, n_embd: 40, n_head: 5, n_layer: 2, block: 72, n_ff: 72 };
+    let mut gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
+    gpt.set_tied_embeddings(true);
+    gpt.set_output_scale(1.0 / 40f32.sqrt()).unwrap();
+    compare_model(gpt.clone(), 8, 70, GpuTrainerOptions::default());
+    compare_model(gpt, 8, 70, GpuTrainerOptions { matmul_big_min_tiles: 1, ..Default::default() });
+}
+
+#[test]
 fn gpu_step_matches_cpu_with_128_tiles() {
     // Every product through the 128×128 kernel, with widths that divide
     // neither 128 nor its 16-wide k block, and split-K on the long ones.

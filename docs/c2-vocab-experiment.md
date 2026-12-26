@@ -44,3 +44,44 @@ Primero una semilla por variante. Las dos mejores en test se repiten con tres
 semillas. Se elige la variante más barata (menos parámetros y más caracteres
 por segundo) que quede a menos de 0,01 bits/carácter de la mejor. Si los
 embeddings compartidos no pierden, C2 los adopta.
+
+## Resultados (RTX 3060, 2026-12-25 a 27)
+
+Test en bits por carácter; tres semillas (659918, 1, 2) en las tres primeras
+filas y una en las demás:
+
+| variante | semillas | test medio | desviación entre semillas | parámetros |
+|---|---:|---:|---:|---:|
+| 4k, separados | 3 | **1,666** | **0,008** | 14,0 M |
+| 4k, compartidos | 3 | 1,719 | 0,070 | 12,4 M |
+| 8k, compartidos | 3 | 1,726 | 0,041 | 13,9 M |
+| 16k, compartidos | 1 | 1,795 | — | 17,0 M |
+| 8k, separados | 1 | 2,110 | — | 17,1 M |
+| 16k, separados | 1 | 2,133 | — | 23,2 M |
+
+- **4k separados** gana y es estable (de 1,657 a 1,672). Por la regla, es la
+  elección si nada cambia.
+- **Compartidos:** son inestables entre semillas. Con 4k, una semilla da
+  1,658 y otra 1,795: va bien hasta el paso 2 000 y se descuelga entre el
+  2 000 y el 4 000.
+- **Separados con 8k y 16k:** se atascan desde el principio (pérdida plana
+  entre los pasos 100 y 300) y aprenden despacio todo el entrenamiento.
+- **No es un fallo de la GPU:** `auralis-gpu check-train` compara 6 pasos en
+  CPU y GPU desde los mismos pesos, al tamaño real, y coinciden (pérdida
+  ≤ 9·10⁻⁷ relativo, pesos ≤ 1·10⁻⁴).
+
+Conclusión: la receta de entrenamiento de la capa de embeddings y salida
+falla con vocabularios grandes o embeddings compartidos, que es justo lo que
+necesita un C2 multilingüe.
+
+## Segunda tanda: recetas para la capa de salida
+
+Con 8k, donde se ve el fallo, y dos semillas cada una:
+
+- `m8000-untied+zeroinit`: la salida separada empieza a cero
+  (`train-fresh --output-init zero`).
+- `m8000-tied+scaled`: la salida compartida escalada por `1/√n_embd`
+  (`output_scale=inv_sqrt_d` en la arquitectura, esquema 6).
+- `m8000-tied+emblr01`: el embedding a 0,1 × el learning rate
+  (`--embedding-lr-scale 0.1`, experimental: no se guarda, el script lo pasa
+  en cada tramo).

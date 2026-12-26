@@ -136,6 +136,8 @@ pub struct Gpt {
     /// `w_out` is then a derived copy, not a parameter, and its gradient is
     /// added (transposed) to the token embedding's.
     tied_embeddings: bool,
+    /// With tied embeddings, `w_out = output_scale · tok_embᵀ` (1 by default).
+    output_scale: f32,
     tok_emb: Vec<f32>,
     pos_emb: Vec<f32>,
     blocks: Vec<Block>,
@@ -475,6 +477,7 @@ impl Gpt {
             n_kv_head,
             attention_window,
             tied_embeddings: false,
+            output_scale: 1.0,
             tok_emb: init_vec(rng, cfg.vocab * d, 0.02),
             pos_emb: init_vec(rng, cfg.block * d, 0.02),
             blocks,
@@ -501,16 +504,50 @@ impl Gpt {
         self.tied_embeddings = tied;
         if tied {
             self.refresh_tied_output();
+        } else {
+            self.output_scale = 1.0;
         }
     }
 
     fn refresh_tied_output(&mut self) {
         let (d, v) = (self.cfg.n_embd, self.cfg.vocab);
+        let s = self.output_scale;
         for tok in 0..v {
             for j in 0..d {
-                self.w_out[j * v + tok] = self.tok_emb[tok * d + j];
+                let e = self.tok_emb[tok * d + j];
+                self.w_out[j * v + tok] = if s == 1.0 { e } else { s * e };
             }
         }
+    }
+
+    /// Zeroes an untied output projection (an initialization choice).
+    pub fn zero_output_projection(&mut self) -> Result<(), &'static str> {
+        if self.tied_embeddings {
+            return Err("--output-init zero needs untied embeddings");
+        }
+        self.w_out.fill(0.0);
+        Ok(())
+    }
+
+    /// Scale of the tied output projection (`w_out = scale · tok_embᵀ`).
+    pub fn output_scale(&self) -> f32 {
+        self.output_scale
+    }
+
+    /// Sets the scale of the tied output projection, e.g. `1/√n_embd` so the
+    /// logits start small; only with tied embeddings.
+    pub fn set_output_scale(&mut self, scale: f32) -> Result<(), &'static str> {
+        if !self.tied_embeddings && scale != 1.0 {
+            return Err("output scale needs tied embeddings");
+        }
+        if !(scale.is_finite() && scale > 0.0) {
+            return Err("output scale must be finite and positive");
+        }
+        self.output_scale = scale;
+        if self.tied_embeddings {
+            self.refresh_tied_output();
+        }
+        Ok(())
     }
 
     pub fn set_normalization(&mut self, normalization: NormalizationKind) {
@@ -1631,7 +1668,7 @@ impl Gpt {
             }
         }
 
-        copy_grads_into(gg, grads, self.tied_embeddings);
+        copy_grads_into(gg, grads, self.tied_embeddings.then_some(self.output_scale));
         loss
     }
 
@@ -1899,7 +1936,7 @@ impl Gpt {
             }
         }
 
-        copy_grads_into(gg, grads, self.tied_embeddings);
+        copy_grads_into(gg, grads, self.tied_embeddings.then_some(self.output_scale));
         Ok(loss)
     }
 
@@ -2387,19 +2424,22 @@ fn copy_grad(src: &[f32], dst: &mut [f32], p: &mut usize) {
     *p = end;
 }
 
-fn copy_grads_into(g: &GptGrad, out: &mut [f32], tied: bool) {
+/// `tied` is the tied output scale (`Some(1.0)` for plain tying).
+fn copy_grads_into(g: &GptGrad, out: &mut [f32], tied: Option<f32>) {
     let mut p = 0usize;
     copy_grad(&g.tok_emb, out, &mut p);
-    if tied {
-        // d/d tok_emb[t][j] gets the output projection's d/d w_out[j][t].
+    if let Some(s) = tied {
+        // d/d tok_emb[t][j] gets s · d/d w_out[j][t].
         let v = g.b_out.len();
         let d = g.ln_f_g.len();
         for t in 0..v {
             for j in 0..d {
-                out[t * d + j] += g.w_out[j * v + t];
+                let gw = g.w_out[j * v + t];
+                out[t * d + j] += if s == 1.0 { gw } else { s * gw };
             }
         }
     }
+    let tied = tied.is_some();
     copy_grad(&g.pos_emb, out, &mut p);
     for b in &g.blocks {
         copy_grad(&b.ln1_g, out, &mut p);
@@ -3975,6 +4015,33 @@ mod tied_embedding_tests {
             let err = (fd - g[i] as f64).abs();
             assert!(err <= 2e-3 + 2e-2 * fd.abs(), "parámetro {i}: analítico {} diferencias {fd}", g[i]);
         }
+    }
+
+    #[test]
+    fn scaled_tied_gradient_matches_finite_differences() {
+        let mut gpt = model();
+        gpt.set_tied_embeddings(true);
+        gpt.set_output_scale(1.0 / (8f32).sqrt()).unwrap();
+        let x = [3usize, 3, 9, 1];
+        let y = [3usize, 9, 1, 5];
+        let params = gpt.collect_params();
+        let mut g = vec![0.0; params.len()];
+        gpt.backward_into(&x, &y, &mut g);
+        let loss = |p: &[f32]| {
+            let mut m = gpt.clone();
+            m.write_params(p);
+            let mut scratch = vec![0.0; p.len()];
+            m.backward_into(&x, &y, &mut scratch) as f64
+        };
+        for &i in &[3 * 8, 9 * 8 + 1, 5 * 8 + 2, 11 * 8 + 7] {
+            let h = 1e-2f32;
+            let (mut plus, mut minus) = (params.clone(), params.clone());
+            plus[i] += h;
+            minus[i] -= h;
+            let fd = (loss(&plus) - loss(&minus)) / (2.0 * h as f64);
+            assert!((fd - g[i] as f64).abs() <= 2e-3 + 2e-2 * fd.abs(), "parámetro {i}: {} vs {fd}", g[i]);
+        }
+        assert!(model().set_output_scale(0.5).is_err());
     }
 
     #[test]
