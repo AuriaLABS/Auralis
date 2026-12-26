@@ -127,3 +127,40 @@ fn gpu_resident_training_matches_cpu_within_tolerance() {
     let b = train_step_reuse(&mut gpu, &mut adam_gpu, &tokens, TrainConfig { gradient_accumulation_steps: 1, ..train }, 60, &mut g, &mut ws_gpu);
     assert!(b.is_err());
 }
+
+/// Resident GPU training against the CPU with a large untied vocabulary
+/// (the output projection and its gradient through the 128×128 matmul).
+#[test]
+#[ignore = "lento: vocabulario de 8 000; AURALIS_GPU_REQUIRED=1 cargo test --features gpu -- --ignored"]
+fn gpu_resident_training_matches_cpu_large_vocab() {
+    use auralis::training::train_step_gpu_resident;
+    std::env::set_var("AURALIS_GPU_ALLOW_SOFTWARE", "1");
+    let vocab = 8269;
+    let cfg = Config { vocab, n_embd: 64, n_head: 4, n_layer: 2, block: 64, n_ff: 128 };
+    // A stream with structure: a Zipf-like token mixed with a repeating pattern.
+    let tokens: Vec<usize> = (0..200_000usize)
+        .map(|i| if i % 3 == 0 { (i / 3) % 97 } else { ((i * 2_654_435_761) % 1_000_003) % (1 + (i % vocab)) })
+        .collect();
+    let train = TrainConfig { seed: 5, batch_size: 16, gradient_accumulation_steps: 1, grad_clip_norm: 1.0 };
+    let mut cpu = Gpt::new(cfg, &mut StdRng::seed_from_u64(3));
+    let gpu = cpu.clone();
+    let mut ws_gpu = TrainWorkspace::new(&gpu);
+    if let Err(e) = ws_gpu.use_gpu(&gpu) {
+        if std::env::var("AURALIS_GPU_REQUIRED").as_deref() == Ok("1") {
+            panic!("AURALIS_GPU_REQUIRED=1 y no hay GPU: {e}");
+        }
+        eprintln!("skip: {e}");
+        return;
+    }
+    let mut ws_cpu = TrainWorkspace::new(&cpu);
+    let n = cpu.collect_params().len();
+    let (mut adam_cpu, mut adam_gpu) = (Adam::new(n, 1e-3), Adam::new(n, 1e-3));
+    let mut g_cpu = vec![0.0; n];
+    for step in 0..40u64 {
+        let a = train_step_reuse(&mut cpu, &mut adam_cpu, &tokens, train, step, &mut g_cpu, &mut ws_cpu).unwrap();
+        let b = train_step_gpu_resident(&gpu, &mut adam_gpu, &tokens, train, step, &mut ws_gpu).unwrap();
+        eprintln!("paso {step}: cpu={:.5} gpu={:.5} norma cpu={:.4} gpu={:.4}", a.loss, b.loss, a.grad_norm_before_clip, b.grad_norm_before_clip);
+        let rel = ((b.loss - a.loss) / a.loss).abs();
+        assert!(rel <= CURVE_REL_TOL, "paso {step}: cpu={} gpu={} rel={rel}", a.loss, b.loss);
+    }
+}
