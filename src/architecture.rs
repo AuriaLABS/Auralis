@@ -489,7 +489,7 @@ mod tests {
         for cfg in [
             ArchitectureConfig { n_embd: 8, n_head: 1, n_kv_head: 1, n_layer: 1, block: 8, n_ff: 16, ..ArchitectureConfig::default() },
             ArchitectureConfig { n_embd: 16, n_head: 2, n_kv_head: 2, n_layer: 3, block: 16, n_ff: 32, ..ArchitectureConfig::default() },
-            ArchitectureConfig { n_embd: 32, n_head: 4, n_kv_head: 4, attention_window: 0, n_layer: 4, block: 32, n_ff: 96, normalization: NormalizationKind::RmsNorm, position: PositionKind::Rope, tied_embeddings: false },
+            ArchitectureConfig { n_embd: 32, n_head: 4, n_kv_head: 4, attention_window: 0, n_layer: 4, block: 32, n_ff: 96, normalization: NormalizationKind::RmsNorm, position: PositionKind::Rope, tied_embeddings: false, scaled_tied_output: false },
         ] {
             cfg.validate().unwrap();
             assert_eq!(ArchitectureConfig::decode(&cfg.encode()).unwrap(), cfg);
