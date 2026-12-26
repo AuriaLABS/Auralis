@@ -35,8 +35,9 @@ fn main() -> ExitCode {
         "bench" => bench(&ctx),
         "train-bench" => train_bench(&ctx),
         "c2-bench" => c2_bench(&ctx),
+        "check-train" => check_train(),
         other => {
-            eprintln!("uso: auralis-gpu info | bench | train-bench [batch] | c2-bench [batch...]  (recibido {other:?})");
+            eprintln!("uso: auralis-gpu info | bench | train-bench [batch] | c2-bench [batch...] | check-train VOCAB [tied] [pasos]  (recibido {other:?})");
             ExitCode::from(2)
         }
     }
@@ -399,4 +400,74 @@ fn c2_bench(ctx: &GpuContext) -> ExitCode {
         let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
     }
     ExitCode::SUCCESS
+}
+
+/// The model of the C2 vocabulary A/B (6 × 384, 6 heads, context 256, ff
+/// 1 536, batch 16) with a given vocabulary, tied or not: the same steps
+/// from the same weights on the CPU and with resident GPU training, comparing
+/// loss and gradient norm per step and the weights at the end.
+fn check_train() -> ExitCode {
+    use auralis::optim::Adam;
+    use auralis::training::{train_step_gpu_resident, train_step_reuse, TrainConfig, TrainWorkspace};
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let vocab: usize = args.first().and_then(|v| v.parse().ok()).unwrap_or(8269);
+    let tied = args.iter().any(|a| a == "tied");
+    let steps: u64 = args.iter().skip(1).filter_map(|a| a.parse().ok()).next().unwrap_or(6);
+    let cfg = Config { vocab, n_embd: 384, n_head: 6, n_layer: 6, block: 256, n_ff: 1536 };
+    let mut cpu = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
+    cpu.set_tied_embeddings(tied);
+    let gpu = cpu.clone();
+    let n = cpu.collect_params().len();
+    println!("check | vocab={vocab} tied={tied} params={n} pasos={steps}");
+    // Zipf-like tokens with local repetition, so the loss can move.
+    let tokens: Vec<usize> = (0..300_000usize)
+        .map(|i| {
+            let r = (i.wrapping_mul(2_654_435_761) >> 7) % 1_000_003;
+            let z = (vocab as f64).powf(r as f64 / 1_000_003.0) as usize - 1;
+            if i % 4 == 0 { (i / 4) % 50 } else { z.min(vocab - 1) }
+        })
+        .collect();
+    let train = TrainConfig { seed: 659_918, batch_size: 16, gradient_accumulation_steps: 1, grad_clip_norm: 1.0 };
+    let mut ws_cpu = TrainWorkspace::new(&cpu);
+    let mut ws_gpu = TrainWorkspace::with_threads(&gpu, 1);
+    if let Err(e) = ws_gpu.use_gpu(&gpu) {
+        eprintln!("auralis-gpu | {e}");
+        return ExitCode::from(3);
+    }
+    let (mut adam_cpu, mut adam_gpu) = (Adam::new(n, 1e-3), Adam::new(n, 1e-3));
+    let mut grads = vec![0.0; n];
+    let mut gpu = gpu;
+    let mut worst = 0.0f32;
+    for step in 0..steps {
+        let a = match train_step_reuse(&mut cpu, &mut adam_cpu, &tokens, train, step, &mut grads, &mut ws_cpu) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("auralis-gpu | cpu: {e}");
+                return ExitCode::from(3);
+            }
+        };
+        let b = match train_step_gpu_resident(&gpu, &mut adam_gpu, &tokens, train, step, &mut ws_gpu) {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("auralis-gpu | gpu: {e}");
+                return ExitCode::from(3);
+            }
+        };
+        let rel = ((b.loss - a.loss) / a.loss).abs();
+        worst = worst.max(rel);
+        println!(
+            "check | paso {step}: pérdida cpu={:.5} gpu={:.5} (rel {rel:.1e}) norma cpu={:.4} gpu={:.4}",
+            a.loss, b.loss, a.grad_norm_before_clip, b.grad_norm_before_clip
+        );
+    }
+    if let Err(e) = ws_gpu.sync_gpu_resident(&mut gpu, &mut adam_gpu) {
+        eprintln!("auralis-gpu | {e}");
+        return ExitCode::from(3);
+    }
+    let (pc, pg) = (cpu.collect_params(), gpu.collect_params());
+    let scale = pc.iter().fold(0.0f32, |m, x| m.max(x.abs()));
+    let diff = pc.iter().zip(&pg).map(|(x, y)| (x - y).abs()).fold(0.0f32, f32::max);
+    let ok = worst <= 1e-3 && diff <= 1e-3 * scale;
+    println!("check | peor pérdida relativa {worst:.1e}; peor peso {diff:.2e} (escala {scale:.3}); coincide={ok}");
+    if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
 }
