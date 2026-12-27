@@ -151,10 +151,10 @@ Ahora tienen que funcionar con máquinas reales.
 
 | Hito | Objetivo |
 |---|---|
-| D1 | Transporte real en LAN (TCP) con los mismos contratos que el simulado. Entrenamiento con datos en paralelo en 2–4 máquinas, con el mismo checkpoint que en una sola máquina, byte a byte, en modo exacto. |
+| D1 | Transporte real en LAN (TCP), autenticado y con mensajes firmados desde el principio, con los mismos contratos que el simulado. Entrenamiento con datos en paralelo en 2–4 máquinas, con el mismo checkpoint que en una sola máquina, byte a byte, en modo exacto. |
 | D2 | Entrenamiento con poca comunicación (estilo DiLoCo): cada nodo da cientos de pasos locales y solo se sincroniza de vez en cuando. Debe funcionar por internet doméstico y perder poco frente a D1. |
 | D3 | Nodos que entran y salen, se caen y se recuperan sin parar el entrenamiento. |
-| D4 | Prueba de aprendizaje: otro nodo reproduce un tramo y comprueba su resultado. Así se puede aceptar trabajo de máquinas de las que no nos fiamos. |
+| D4 | Prueba de aprendizaje: otro nodo reproduce un tramo y comprueba su resultado. Así se puede aceptar trabajo de máquinas de las que no nos fiamos. **Requisito para abrir la red** ([ADR 0003](docs/adr/0003-open-network.md)). |
 | D5 | Expertos (MoE) alojados en nodos distintos, con enrutado y tolerancia a fallos. |
 
 La integración con PulseDAG (registro de trabajo verificado e incentivos) se
@@ -230,8 +230,8 @@ Propuestas para el board; se aplican cuando las acepte.
    [ADR 0002](docs/adr/0002-kernel-numeric-contract.md).
 2. **Adoptar esta visión:** red distribuida como eje, español primero,
    multimodal por etapas.
-3. **Red abierta o de confianza:** ¿D2 y D3 solo con máquinas propias y de
-   colaboradores conocidos, o abiertas desde D4?
+3. ~~**Red abierta o de confianza.**~~ Decidido: red abierta, en el
+   [ADR 0003](docs/adr/0003-open-network.md). Nadie desconocido entra antes de D4.
 4. **Incentivos:** si los nodos reciben algo a cambio y si eso pasa por
    PulseDAG.
 5. **Cuándo abrir a colaboradores** de cómputo y de datos.
