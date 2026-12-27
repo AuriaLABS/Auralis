@@ -25,7 +25,7 @@ fn invalid_input(msg: impl Into<String>) -> std::io::Error {
     std::io::Error::new(std::io::ErrorKind::InvalidInput, msg.into())
 }
 
-fn write_u32(f: &mut File, n: u32) -> std::io::Result<()> {
+fn write_u32(f: &mut impl Write, n: u32) -> std::io::Result<()> {
     f.write_all(&n.to_le_bytes())
 }
 
@@ -35,7 +35,7 @@ fn read_u32(f: &mut File) -> std::io::Result<u32> {
     Ok(u32::from_le_bytes(b))
 }
 
-fn write_str(f: &mut File, s: &str) -> std::io::Result<()> {
+fn write_str(f: &mut impl Write, s: &str) -> std::io::Result<()> {
     let b = s.as_bytes();
     let n = u32::try_from(b.len()).map_err(|_| invalid_input("string too large for checkpoint"))?;
     write_u32(f, n)?;
@@ -154,7 +154,9 @@ pub fn save_full(
         }
     }
 
-    let mut f = File::create(path)?;
+    // Buffered: tens of millions of 4-byte values, one syscall each without
+    // a buffer (minutes on Windows for a 200 MB checkpoint). Same bytes.
+    let mut f = std::io::BufWriter::with_capacity(1 << 20, File::create(path)?);
     f.write_all(if adam.is_some() { MAGIC3 } else { MAGIC2 })?;
 
     let cfg = gpt.cfg;
@@ -220,6 +222,7 @@ pub fn save_full(
         }
     }
 
+    f.flush()?;
     Ok(())
 }
 
