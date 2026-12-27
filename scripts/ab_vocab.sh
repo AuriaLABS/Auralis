@@ -44,6 +44,35 @@ LR=${LR:-0.001}
 BATCH=16
 CTX=256
 export AURALIS_THREADS=${AURALIS_THREADS:-$(nproc)}
+[[ $SEG =~ ^[1-9][0-9]*$ ]] || { echo "SEG inválido: $SEG" >&2; exit 2; }
+
+# The CLI can start from zero if its checkpoint is absent. Never let a
+# resumed segment do that, or overwrite a checkpoint ahead of progress.
+check_checkpoint() {
+  local file=$1 expected=$2
+  if [[ ! -s "$file" || ! -s "$file.manifest" ]] ||
+     ! awk -v step="$expected" '/^global_step=/ { n++; ok = ($0 == "global_step=" step) }
+       END { exit !(n == 1 && ok) }' "$file.manifest"; then
+    echo "$file: checkpoint ausente o incompatible con el paso $expected" >&2
+    exit 1
+  fi
+}
+
+check_result() {
+  local file=$1 expected=$2
+  if [[ ! -s "$file" ]] || ! awk -v step="$expected" '
+      /^run_summary \| / {
+        summaries++
+        for (i = 3; i <= NF; i++) if ($i ~ /^optimizer_steps=/) {
+          n++
+          ok = ($i == "optimizer_steps=" step)
+        }
+      }
+      END { exit !(summaries == 1 && n == 1 && ok) }' "$file"; then
+    echo "$file: se esperaba optimizer_steps=$expected" >&2
+    exit 1
+  fi
+}
 
 if [[ "$DEVICE" == gpu ]]; then
   cargo build --release --quiet --features gpu
@@ -126,6 +155,7 @@ for variant in "${VARIANTS[@]}"; do
     echo "$total" > "$OUT/total_steps"
   fi
   TOTAL=$(cat "$OUT/total_steps")
+  [[ $TOTAL =~ ^[1-9][0-9]*$ ]] || { echo "$OUT: total_steps inválido" >&2; exit 1; }
   sched=$OUT/scheduler.cfg
   warm=$(( TOTAL / 10 < 500 ? TOTAL / 10 : 500 ))
   printf 'auralis_scheduler=1\nkind=cosine\nwarmup_steps=%s\ndecay_steps=%s\nmin_lr_ratio=0.1\n' "$warm" $((TOTAL - warm)) > "$sched"
@@ -133,9 +163,24 @@ for variant in "${VARIANTS[@]}"; do
 
   DONE=0
   [[ -f "$OUT/progress" ]] && DONE=$(cat "$OUT/progress")
+  if [[ ! $DONE =~ ^(0|[1-9][0-9]*)$ ]] || (( DONE > TOTAL )); then
+    echo "$OUT: progreso inválido" >&2
+    exit 1
+  fi
   echo "ab | $variant seed=$SEED device=$DEVICE steps=$DONE/$TOTAL $(tr '\n' ' ' < "$OUT/tokenizer.txt")"
   [[ -f "$OUT/curve.tsv" ]] || printf 'steps\tvalidation_loss\tvalidation_bits_per_char\ttok_per_s\n' > "$OUT/curve.tsv"
   CKPT=$OUT/model.bin
+  if (( DONE == 0 )); then
+    if [[ -e "$CKPT" || -e "$CKPT.manifest" ]]; then
+      echo "$OUT: checkpoint sin progreso, revisa el último tramo" >&2
+      exit 1
+    fi
+  else
+    check_checkpoint "$CKPT" "$DONE"
+    # A stop between the last progress update and finished is recoverable.
+    log=$OUT/segment-$(printf '%06d' "$DONE").log
+    if (( DONE == TOTAL )); then check_result "$log" "$DONE"; fi
+  fi
   while (( DONE < TOTAL )); do
     steps=$(( TOTAL - DONE < SEG ? TOTAL - DONE : SEG ))
     log=$OUT/segment-$(printf '%06d' $((DONE + steps))).log
@@ -146,6 +191,8 @@ for variant in "${VARIANTS[@]}"; do
     else
       "$BIN" train "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" "${holdout[@]}" > "$log" 2>&1
     fi
+    check_result "$log" "$((DONE + steps))"
+    check_checkpoint "$CKPT" "$((DONE + steps))"
     DONE=$((DONE + steps))
     echo "$DONE" > "$OUT/progress.tmp" && mv "$OUT/progress.tmp" "$OUT/progress"
     val=$(sed -n 's/^validation | loss=\([0-9.]*\).*bits_per_char=\([0-9.]*\).*/\1\t\2/p' "$log")
@@ -153,6 +200,7 @@ for variant in "${VARIANTS[@]}"; do
     printf '%s\t%s\t%s\n' "$DONE" "$val" "$tps" >> "$OUT/curve.tsv"
     echo "ab | $variant steps=$DONE/$TOTAL $(tail -1 "$OUT/curve.tsv" | cut -f2-4 | tr '\t' ' ')"
   done
+  result=$(grep '^test | loss=' "$log") || { echo "$log: falta test" >&2; exit 1; }
   date -u +%FT%TZ > "$OUT/finished"
-  echo "ab | $variant terminada: $(grep '^test |' "$log")"
+  echo "ab | $variant terminada: $result"
 done

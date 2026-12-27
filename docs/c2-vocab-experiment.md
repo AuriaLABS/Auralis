@@ -38,7 +38,43 @@ Las variantes son `m4000-untied`, `m4000-tied`, `m8000-untied`, `m8000-tied`,
 `m16000-untied` y `m16000-tied`; por defecto, las seis. Cada una entrena por
 tramos que se reanudan de forma exacta, y una variante terminada se salta.
 
-## Decisión
+## Verificación de nuevas tandas (#106)
+
+El informe sin opciones describe todas las ejecuciones terminadas, por
+variante. Una semilla da una media y deja la desviación sin estimar (—).
+La desviación muestral entre semillas se distingue del error estándar entre
+ventanas (±), que solo aparece en evaluaciones acotadas. La velocidad se
+calcula dividiendo los tokens procesados entre la suma de los segundos de
+entrenamiento. Los caracteres/s se estiman con la relación del corpus.
+
+Para comparar las recetas con la referencia, fija de antemano las mismas
+semillas y variantes. Por ejemplo, si se usaron las semillas 1 y 2, ejecuta
+
+```bash
+SEEDS=1,2 scripts/ab_vocab_report.sh runs/ab-vocab \
+  m4000-untied m8000-untied+zeroinit m8000-tied+scaled m8000-tied+emblr01
+```
+
+La comparación exige todas las ejecuciones indicadas, la misma huella del
+corpus, partición, tasa base y cobertura de validación, y presupuestos de
+caracteres compatibles con el redondeo a pasos. Usa los registros originales
+de todos los tramos, `total_steps`, `progress` y `finished`. Si falta una
+métrica obligatoria o los pasos no cuadran, el comando falla antes de imprimir
+la tabla. Al reanudar, si el checkpoint y su manifiesto no coinciden con el
+progreso, hay que revisar el último tramo antes de continuar.
+
+La tabla ordena las medias por **validación**. Dos semillas sirven para
+explorar. Para confirmar una mejora, repetir con al menos tres semillas
+comunes y mantener el margen de 0,01 bits/carácter. El test de la primera
+tanda ya intervino en la selección y se muestra como dato descriptivo.
+Reservar texto nuevo para la confirmación independiente. El informe no
+elige la configuración ni modifica los entrenamientos.
+
+Pruebas locales con datos simulados mediante `bash scripts/test_ab_vocab.sh`.
+En Linux, `cargo test --test ab_vocab` añade un entrenamiento corto con
+reanudación utilizando el binario real.
+
+## Decisión de la primera tanda
 
 Primero una semilla por variante. Las dos mejores en test se repiten con tres
 semillas. Se elige la variante más barata (menos parámetros y más caracteres
