@@ -13,8 +13,8 @@ python3 -m http.server 8080 --bind 127.0.0.1 --directory web/dist
 ```
 
 En Windows sustituye `python3` por `py -3`. La demostración ofrece ejemplos
-preparados y un resumen por extracción. La opción **Cargar Auralis C1**
-lee un [checkpoint compatible](C1.md) en la memoria del navegador. Los pesos
+preparados y un resumen por extracción. La opción **Cargar un checkpoint en
+el navegador** lee un [checkpoint compatible](C1.md) en la memoria del navegador. Los pesos
 no se incluyen en el repositorio. El modo de demostración no envía mensajes
 al modelo. La conversación temporal se descarta al salir de ella.
 
@@ -56,15 +56,42 @@ python3 web/server.py --bin ./target/release/auralis --checkpoint "$HOME/modelos
 ```
 
 Si ya tienes el binario, omite la compilación y apunta `--bin` a su ruta.
+Puedes repetir `--checkpoint` para ofrecer varios modelos.
 Mantén el archivo `.architecture` junto al checkpoint si el entrenamiento lo creó.
 Por ejemplo, `auralis.bin` y `auralis.bin.architecture` van juntos.
 Conserva el checkpoint fuera de `web/dist/`.
 
-El servidor prueba una generación de un token antes de anunciar la dirección.
-Abre **[http://127.0.0.1:8765/](http://127.0.0.1:8765/)** en el mismo equipo.
-Usa esa dirección para trabajar con el servidor local. Para detenerlo,
-pulsa Ctrl+C en la terminal. Añade `--port 8766` si el puerto está ocupado.
-Si modificas los pesos, la arquitectura o el ejecutable, reinicia el servidor.
+El servidor prueba una generación de un token con cada `--checkpoint` antes de
+anunciar la dirección. Abre **[http://127.0.0.1:8765/](http://127.0.0.1:8765/)**
+en el mismo equipo. Para detenerlo, pulsa Ctrl+C en la terminal. Añade
+`--port 8766` si el puerto está ocupado.
+
+## Probar los modelos de cada entrenamiento
+
+Con `--runs` el servidor recorre una carpeta de entrenamientos y ofrece cada
+checkpoint `.bin` que tenga su `.architecture` al lado. Omite las carpetas
+`dry/` de `scripts/ab_vocab.sh`. La carpeta se vuelve a recorrer en cada
+consulta, así que los modelos nuevos aparecen sin reiniciar.
+
+```bash
+python3 web/server.py --bin ./target/release/auralis --runs runs
+```
+
+- El selector de modelo muestra el nombre relativo (`ab-vocab/m8000-tied/seed-1`
+  para `runs/ab-vocab/m8000-tied/seed-1/model.bin`), los parámetros, la forma,
+  el vocabulario, si los embeddings son compartidos, los bits por carácter de
+  la última validación de `curve.tsv` y si el entrenamiento terminó.
+- El botón ⇆ marca otros modelos para comparar. Cada mensaje se envía al modelo
+  elegido y después a los marcados, y cada respuesta lleva su nombre y su tiempo.
+  Cada modelo ve solo sus propias respuestas anteriores.
+- El modo **Completar texto** (en Herramientas o en Ajustes) envía tu texto tal
+  cual, sin las etiquetas `Usuario:` y `Auralis:`. Es la forma justa de probar
+  modelos que solo han aprendido a continuar texto.
+- Cuando el entrenamiento guarda un checkpoint nuevo, el servidor lo vuelve a
+  leer. Si el archivo cambió hace menos de 3 segundos responde 503 y pide
+  esperar, porque puede estar a medio escribir.
+- Las generaciones usan la CPU, una cada vez. Pueden ralentizar un poco un
+  entrenamiento que esté en marcha en el mismo equipo.
 
 ## Prueba sin pesos entrenados
 
@@ -83,12 +110,19 @@ seguir instrucciones.
 
 ## Comportamiento del servidor
 
-- `GET /api/status` informa de la disponibilidad y el nombre del checkpoint.
+- `GET /api/status` informa de la disponibilidad y el nombre del modelo
+  predeterminado: el primer `--checkpoint`, o el guardado más reciente.
+- `GET /api/models` lista los modelos con su ficha y el predeterminado.
 - `POST /api/chat` requiere JSON y un encabezado `Origin` del mismo origen.
   Acepta hasta 40 mensajes con los roles `user` y `assistant`. El último debe
   ser del usuario. Admite 16 000 caracteres por mensaje y 256 KiB por petición.
-- Como `src/agent.rs`, toma los 400 caracteres finales del diálogo con sus
-  etiquetas y añade `Auralis: `. El modelo aplica además su ventana de tokens.
+- `model` elige el modelo por su nombre de `/api/models`; sin él se usa el
+  predeterminado. Un nombre desconocido devuelve 404.
+- Como `src/agent.rs`, toma el final del diálogo con sus etiquetas y añade
+  `Auralis: `: 400 caracteres con contexto de 128 tokens y 3 caracteres por
+  token en modelos mayores, hasta 4000. El modelo aplica además su ventana.
+- Con `"mode": "complete"` el campo `prompt` sustituye a `messages` y se envía
+  sin etiquetas. La continuación conserva su espacio inicial.
   El historial visible puede ser mucho más largo que el contexto efectivo.
 - `max_tokens` admite 1–512, con 96 por defecto. `temperature` admite 0–2,
   con 0,7 por defecto. Cero solicita selección determinista mediante el umbral
@@ -108,7 +142,7 @@ La petición de ejemplo
 {"messages":[{"role":"user","content":"Escribe una frase sobre la lluvia."}],"max_tokens":96,"temperature":0.7}
 ```
 
-recibe un objeto con el campo `text`. Los errores devuelven un estado HTTP
+recibe un objeto con los campos `text`, `model` y `ms`. Los errores devuelven un estado HTTP
 4xx o 5xx y el campo `error`.
 
 ## Privacidad y pruebas

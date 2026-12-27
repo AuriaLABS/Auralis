@@ -23,7 +23,8 @@ async function main() {
   const ask = {type:'generate', prompt, maxTokens:5, temperature:0};
   assert.equal((await send(ask)).type, 'error');
   console.time('Load');
-  assert.deepEqual(await send({type:'load', file}), {type:'ready', model:'Auralis C1'});
+  assert.deepEqual(await send({type:'load', file, name:'Auralis C1'}), {type:'ready', model:'Auralis C1',
+    parameters:n, vocab:1293, n_embd:256, n_head:8, n_layer:6, block:128, tied:false});
   console.timeEnd('Load');
   const ids = model().encode(prompt);
   assert.deepEqual(ids, [267,267,1,335,1227,30]);
@@ -47,7 +48,7 @@ async function main() {
   assert.deepEqual(await send({...ask, prompt:' '.repeat(126)+'abcd', maxTokens:3}),
     {type:'done',text:'AyAyAy'});
   console.timeEnd('Sliding context');
-  for (const extra of [{maxTokens:129},{maxTokens:0},{prompt:''},{prompt:'x'.repeat(8193)},
+  for (const extra of [{maxTokens:513},{maxTokens:0},{prompt:''},{prompt:'x'.repeat(8193)},
                         {temperature:NaN},{temperature:2.1}]) {
     assert.equal((await send({...ask,...extra})).type,'error');
   }

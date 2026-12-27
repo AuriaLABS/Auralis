@@ -1,20 +1,24 @@
 /*
- * Local Auralis C1 inference. No fetch, external dependencies or persistence.
- * Matches Auralis ce8e818d, src/{checkpoint,bpe,model,attention}.rs.
- * Only for reference C1: dense MHA, untied, learned absolute positions,
- * LayerNorm. The architecture sidecar is NOT embedded in AURLIS03.
+ * Local Auralis inference. No fetch, external dependencies or persistence.
+ * Matches src/{checkpoint,bpe,model,attention}.rs: AURLIS02/03 checkpoints of
+ * any size with dense multi-head attention and learned absolute positions,
+ * LayerNorm or RMSNorm, and an untied or tied output projection. The
+ * architecture sidecar is not embedded in the checkpoint: tied models need it
+ * for output_scale, and with it the worker refuses options it cannot run.
  */
 'use strict';
-const V = 1293, D = 256, H = 8, L = 6, B = 128, F = 1024, HD = D / H;
-const PARAMETERS = V * (2 * D + 1) + D * (B + 2) +
-  L * (4 * D * D + 5 * D + 2 * D * F + F);
-const BYTES = PARAMETERS * 4;
 const f = Math.fround;
+const MAX_PARAMETERS = 256 * 1024 * 1024;
 const fail = message => { throw new Error(message); };
-const invalid = () => fail('El archivo está incompleto o no es un checkpoint AURLIS03 de Auralis C1.');
+const invalid = () => fail('El archivo está incompleto o no es un checkpoint AURLIS02 o AURLIS03 de Auralis.');
 const numerical = () => fail('El modelo produjo un valor numérico inválido. Comprueba los pesos.');
 
-function tokenizer(buffer) {
+function parameterCount({V, D, L, B, F}, tied) {
+  return V * (2 * D + 1) + D * (B + 2) + L * (4 * D * D + 5 * D + 2 * D * F + F) - (tied ? D * V : 0);
+}
+
+// Variable-length header: dimensions, tokenizer and parameter count.
+function header(buffer) {
   const view = new DataView(buffer);
   const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
   let index = 0;
@@ -25,34 +29,43 @@ function tokenizer(buffer) {
     return start;
   }
   const int = () => view.getUint32(bytes(4), true);
-  function str(n = int()) {
-    if (n === 0 || n > 4096) invalid();
+  function str(limit, n = int()) {
+    if (n === 0 || n > limit) invalid();
     const start = bytes(n);
     try { return utf8.decode(new Uint8Array(buffer, start, n)); }
     catch { invalid(); }
   }
-  if (str(8) !== 'AURLIS03') invalid();
-  for (const n of [V, D, H, L, B, F, 1, V]) if (int() !== n) invalid();
-
-  const tokens = [], ids = new Map(), formed = new Set(), merges = [];
-  for (let id = 0; id < V; id++) {
-    const s = str();
-    if (ids.has(s)) invalid();
-    ids.set(s, id);
-    tokens.push(s);
-    if ([...s].length === 1 || s === '<|unk|>') formed.add(id);
+  const magic = str(8, 8);
+  if (magic !== 'AURLIS02' && magic !== 'AURLIS03') invalid();
+  const [V, D, H, L, B, F, kind] = Array.from({length: 7}, int);
+  if (V < 2 || V > 65536 || !D || D > 8192 || !H || D % H || !L || L > 256 ||
+      !B || B > 65536 || !F || F > 65536 || kind > 1) invalid();
+  const tokens = [], ids = new Map(), merges = [];
+  if (kind === 0) {
+    for (const ch of str(4 * V)) { ids.set(ch, tokens.length); tokens.push(ch); }
+    if (tokens.length !== V || ids.size !== V) invalid();
+  } else {
+    if (int() !== V) invalid();
+    const formed = new Set();
+    for (let id = 0; id < V; id++) {
+      const s = str(16384);
+      if (ids.has(s)) invalid();
+      ids.set(s, id);
+      tokens.push(s);
+      if ([...s].length === 1 || s === '<|unk|>') formed.add(id);
+    }
+    const count = int();
+    if (count > 65536) invalid();
+    for (let i = 0; i < count; i++) {
+      const a = str(16384), b = str(16384);
+      const left = ids.get(a), right = ids.get(b), merged = ids.get(a + b);
+      if (!formed.has(left) || !formed.has(right) || merged === undefined) invalid();
+      formed.add(merged);
+      merges.push([left, right, merged]);
+    }
+    if (formed.size !== V) invalid();
   }
-  if (!ids.has('<|unk|>') || !ids.has(' ') || !ids.has('\n')) invalid();
-  if (int() !== 1024) invalid();
-  for (let i = 0; i < 1024; i++) {
-    const a = str(), b = str();
-    const left = ids.get(a), right = ids.get(b), merged = ids.get(a + b);
-    if (!formed.has(left) || !formed.has(right) || merged === undefined) invalid();
-    formed.add(merged);
-    merges.push([left, right, merged]);
-  }
-  if (formed.size !== V || int() !== PARAMETERS || index !== buffer.byteLength) invalid();
-
+  const unknown = ids.get('<|unk|>');
   function encode(prompt) {
     const seq = Array.from(prompt, ch => ids.get(ch) ?? -1);
     // Each learned pair is applied in rank order, left to right, without overlap.
@@ -66,37 +79,76 @@ function tokenizer(buffer) {
       }
       seq.length = out;
     }
-    return seq.map(x => x < 0 ? ids.get('<|unk|>') : x);
+    // Unknown characters become <|unk|> with BPE and are dropped otherwise.
+    return seq.map(x => x < 0 ? unknown ?? -1 : x).filter(x => x >= 0);
   }
-  return { tokens, encode };
+  return {cfg: {V, D, H, L, B, F, HD: D / H}, adam: magic === 'AURLIS03',
+          tokens, encode, parameters: int(), size: index};
 }
 
-async function load(file) {
+// key=value sidecar written next to the checkpoint (auralis_architecture=5/6).
+function architecture(text, cfg) {
+  const out = {normalization: 'layernorm', tied: false, scale: 1};
+  if (text == null) return out;
+  const unsupported = what => fail('El navegador no admite ' + what + '. Usa el servidor local de Rust.');
+  const values = new Map();
+  for (const line of String(text).split(/\r?\n/)) {
+    const at = line.indexOf('=');
+    if (at > 0) values.set(line.slice(0, at).trim(), line.slice(at + 1).trim());
+  }
+  if (!values.has('auralis_architecture')) fail('El archivo de arquitectura no es de Auralis.');
+  for (const [key, dim] of [['n_embd', 'D'], ['n_head', 'H'], ['n_layer', 'L'], ['block', 'B'], ['n_ff', 'F']])
+    if (values.has(key) && +values.get(key) !== cfg[dim]) fail('La arquitectura no corresponde a este checkpoint.');
+  if (values.has('n_kv_head') && +values.get('n_kv_head') !== cfg.H) unsupported('la atención con cabezas KV agrupadas');
+  if (values.has('attention_window') && +values.get('attention_window') !== 0) unsupported('la atención con ventana');
+  if (values.has('position') && values.get('position') !== 'learned_absolute') unsupported('las posiciones ' + values.get('position'));
+  const norm = values.get('normalization') ?? 'layernorm';
+  if (norm !== 'layernorm' && norm !== 'rmsnorm') unsupported('la normalización ' + norm);
+  out.normalization = norm;
+  out.tied = values.get('embeddings') === 'tied';
+  if (values.has('output_scale')) {
+    if (values.get('output_scale') !== 'inv_sqrt_d' || !out.tied) unsupported('esa escala de salida');
+    out.scale = f(1 / f(Math.sqrt(cfg.D)));
+  }
+  return out;
+}
+
+async function load(file, architectureText) {
   if (!(file instanceof Blob) || new Uint8Array(new Uint16Array([1]).buffer)[0] !== 1) invalid();
-  // Size the variable-length header from the fixed C1 tensor and Adam layouts.
-  // Never allocate a tensor from an unchecked dimension from the input.
-  const header = file.size - 3 * BYTES - 12;
-  if (header < 48 + 5 * V + 10 * 1024 || header > 2 * 1024 * 1024) invalid();
   const read = async (start, length) => {
     const data = await file.slice(start, start + length).arrayBuffer();
     if (data.byteLength !== length) invalid();
     return data;
   };
-  const bpe = tokenizer(await read(0, header));
-  const adam = new DataView(await read(header + BYTES, 12));
-  const lr = adam.getFloat32(0, true);
-  if (!Number.isFinite(lr) || lr < 0 || adam.getInt32(4, true) < 0 ||
-      adam.getUint32(8, true) !== PARAMETERS) invalid();
-  // Adam is validated in chunks and not retained. Only the weights remain.
-  for (let i = 0; i < BYTES * 2; i += 1024 * 1024) {
-    const part = new Float32Array(await read(header + BYTES + 12 + i, Math.min(1024 * 1024, BYTES * 2 - i)));
-    for (let j = 0; j < part.length; j++)
-      if (!Number.isFinite(part[j]) || (i + j * 4 >= BYTES && part[j] < 0)) invalid();
+  // The tokenizer is at most a few MB; never allocate from an unchecked size.
+  const head = header(await read(0, Math.min(file.size, 16 * 1024 * 1024)));
+  const {cfg, parameters: n} = head;
+  const {V, D, L, B, F} = cfg;
+  const arch = architecture(architectureText, cfg);
+  const tied = n === parameterCount(cfg, true);
+  if (!tied && n !== parameterCount(cfg, false)) invalid();
+  if (n > MAX_PARAMETERS) fail('El modelo es demasiado grande para el navegador. Usa el servidor local de Rust.');
+  if (tied && architectureText == null)
+    fail('Este modelo comparte los embeddings de entrada y salida. Selecciona también su archivo .architecture.');
+  if (architectureText != null && tied !== arch.tied) fail('La arquitectura no corresponde a este checkpoint.');
+  const bytes = n * 4;
+  if (file.size !== head.size + bytes + (head.adam ? 12 + 2 * bytes : 0)) invalid();
+  if (head.adam) {
+    const adam = new DataView(await read(head.size + bytes, 12));
+    const lr = adam.getFloat32(0, true);
+    if (!Number.isFinite(lr) || lr < 0 || adam.getInt32(4, true) < 0 || adam.getUint32(8, true) !== n) invalid();
+    // Adam is validated in chunks and not retained. Only the weights remain.
+    const base = head.size + bytes + 12;
+    for (let i = 0; i < bytes * 2; i += 4 * 1024 * 1024) {
+      const part = new Float32Array(await read(base + i, Math.min(4 * 1024 * 1024, bytes * 2 - i)));
+      for (let j = 0; j < part.length; j++)
+        if (!Number.isFinite(part[j]) || (i + j * 4 >= bytes && part[j] < 0)) invalid();
+    }
   }
-  const weights = new Float32Array(await read(header, BYTES));
+  const weights = new Float32Array(await read(head.size, bytes));
   for (let i = 0; i < weights.length; i++) if (!Number.isFinite(weights[i])) invalid();
   let index = 0;
-  const take = n => weights.subarray(index, index += n);
+  const take = k => weights.subarray(index, index += k);
   const tok = take(V * D), pos = take(B * D);
   const layers = Array.from({length: L}, () => ({
     g1: take(D), b1: take(D),
@@ -104,12 +156,31 @@ async function load(file) {
     g2: take(D), b2: take(D),
     up: take(D * F), upBias: take(F), down: take(F * D), downBias: take(D)
   }));
-  const g = take(D), b = take(D), out = take(D * V), bias = take(V);
-  if (index !== PARAMETERS) invalid();
-  return { ...bpe, tok, pos, layers, g, b, out, bias };
+  const g = take(D), b = take(D);
+  let out;
+  if (tied) {
+    // w_out[j][t] = scale · tok_emb[t][j], as refresh_tied_output in model.rs.
+    out = new Float32Array(D * V);
+    for (let t = 0; t < V; t++)
+      for (let j = 0; j < D; j++) out[j * V + t] = arch.scale === 1 ? tok[t * D + j] : f(arch.scale * tok[t * D + j]);
+  } else out = take(D * V);
+  const bias = take(V);
+  if (index !== n) invalid();
+  return {cfg, rms: arch.normalization === 'rmsnorm', tied, parameters: n,
+          tokens: head.tokens, encode: head.encode, tok, pos, layers, g, b, out, bias};
+}
+
+function rmsnorm(x, gain, y) {
+  const D = x.length;
+  let sum = 0;
+  for (let i = 0; i < D; i++) sum = f(sum + f(x[i] * x[i]));
+  if (!Number.isFinite(sum)) numerical();
+  const inv = f(1 / f(Math.sqrt(f(f(sum / D) + f(1e-5)))));
+  for (let i = 0; i < D; i++) y[i] = f(f(x[i] * inv) * gain[i]);
 }
 
 function norm(x, gain, bias, y) {
+  const D = x.length;
   let mean = 0, variance = 0;
   for (let i = 0; i < D; i++) mean = f(mean + x[i]);
   mean /= D;
@@ -131,7 +202,8 @@ function linear(x, weights, out) {
     for (let j = 0; j < width; j++) out[j] += f(a * weights[k++]);
   }
 }
-function attention(q, keys, values, n, scores, result) {
+function attention(q, keys, values, n, scores, result, HD) {
+  const D = q.length;
   const scale = f(1 / f(Math.sqrt(HD)));
   result.fill(0);
   for (let h = 0; h < D; h += HD) {
@@ -155,6 +227,8 @@ function attention(q, keys, values, n, scores, result) {
 }
 
 function decoder(model) {
+  const {V, D, L, B, F, HD} = model.cfg;
+  const normalize = model.rms ? (x, g, b, y) => rmsnorm(x, g, y) : norm;
   const array = (size = D) => new Float32Array(size);
   const x = array(), h = array(), q = array(), att = array(), projection = array();
   const scores = array(B), ff = array(F), logits = array(V);
@@ -164,14 +238,14 @@ function decoder(model) {
     for (let j = 0; j < D; j++) x[j] = model.tok[id * D + j] + model.pos[offset + j];
     for (let i = 0; i < L; i++) {
       const layer = model.layers[i], {k, v} = cache[i];
-      norm(x, layer.g1, layer.b1, h);
+      normalize(x, layer.g1, layer.b1, h);
       linear(h, layer.wq, q);
       linear(h, layer.wk, k.subarray(offset, offset + D));
       linear(h, layer.wv, v.subarray(offset, offset + D));
-      attention(q, k, v, t + 1, scores, att);
+      attention(q, k, v, t + 1, scores, att, HD);
       linear(att, layer.wo, projection);
       for (let j = 0; j < D; j++) x[j] += projection[j];
-      norm(x, layer.g2, layer.b2, h);
+      normalize(x, layer.g2, layer.b2, h);
       linear(h, layer.up, ff);
       for (let j = 0; j < F; j++) {
         const a = f(ff[j] + layer.upBias[j]);
@@ -183,7 +257,7 @@ function decoder(model) {
       for (let j = 0; j < D; j++) x[j] += f(projection[j] + layer.downBias[j]);
     }
     if (!project) return;
-    norm(x, model.g, model.b, h);
+    normalize(x, model.g, model.b, h);
     linear(h, model.out, logits);
     for (let j = 0; j < V; j++) {
       logits[j] += model.bias[j];
@@ -194,6 +268,7 @@ function decoder(model) {
 }
 
 function sample(logits, temperature) {
+  const V = logits.length;
   let best = 0;
   for (let i = 1; i < V; i++) if (logits[i] >= logits[best]) best = i;
   if (temperature <= 1e-6) return best;
@@ -206,11 +281,12 @@ function sample(logits, temperature) {
 }
 
 function generate(model, {prompt, temperature = 0.7, maxTokens = 32}) {
+  const {B} = model.cfg;
   if (typeof prompt !== 'string' || !prompt.length || prompt.length > 8192)
     fail('El texto debe tener entre 1 y 8192 caracteres.');
-  if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > B ||
+  if (!Number.isInteger(maxTokens) || maxTokens < 1 || maxTokens > 512 ||
       !Number.isFinite(temperature) || temperature < 0 || temperature > 2)
-    fail('Elige entre 1 y 128 tokens y una temperatura de 0 a 2.');
+    fail('Elige entre 1 y 512 tokens y una temperatura de 0 a 2.');
   const ids = model.encode(prompt).slice(-B);
   const step = decoder(model);
   let text = '', cached = 0;
@@ -234,10 +310,12 @@ self.onmessage = async ({data}) => {
     if (data?.type === 'load') {
       active = null;
       loading = true;
-      try { active = await load(data.file); } finally { loading = false; }
-      self.postMessage({type: 'ready', model: 'Auralis C1'});
+      try { active = await load(data.file, data.architecture); } finally { loading = false; }
+      const {V, D, H, L, B} = active.cfg;
+      self.postMessage({type: 'ready', model: data.name || 'Auralis', parameters: active.parameters,
+                        vocab: V, n_embd: D, n_head: H, n_layer: L, block: B, tied: active.tied});
     } else if (data?.type === 'generate') {
-      if (!active) fail('Carga un checkpoint C1 antes de generar.');
+      if (!active) fail('Carga un checkpoint antes de generar.');
       generate(active, data);
     } else fail('Operación no reconocida.');
   } catch (e) {

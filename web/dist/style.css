@@ -126,3 +126,8 @@ dialog .primary,dialog .secondary{padding:11px 16px;border-radius:12px;font-weig
 @media(max-height:440px){.wave,footer{display:none}.view:not(.chat){justify-content:flex-start}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .command{font-size:.83rem;white-space:pre-wrap;overflow-wrap:anywhere;padding:12px;background:var(--side);border-radius:11px}
+.pick{display:flex;align-items:center;gap:6px}.pick .option{flex:1;min-width:0}
+.pick .option b{overflow-wrap:anywhere}
+.icon.compare{flex:none;font-size:1.1rem;border:1px solid var(--rule)}
+.icon.compare.on{color:var(--accent);outline:1px solid var(--accent);background:var(--tint)}
+dialog h3{font-size:.95rem;margin:16px 0 2px}.hint{font-size:.855rem;margin:2px 0 6px}

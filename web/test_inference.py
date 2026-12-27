@@ -88,3 +88,44 @@ class NativeInference(unittest.TestCase):
                 "--prompt", "abab cdé😀",
             ], cwd=tmp, encoding="utf-8", timeout=90)
             self.assertEqual(result.split("\n", 2)[2].rstrip("\n"), "abab cdé<|unk|>nvnvnvQQ")
+
+    def test_browser_matches_native_tied_rmsnorm(self):
+        # A trained model with the options of the C2 experiments: tied and
+        # scaled output, plus RMSNorm. Greedy continuations must agree.
+        import shutil
+        node = shutil.which("node")
+        if not node or int(subprocess.check_output([node, "-p", "process.versions.node.split('.')[0]"])) < 20:
+            self.skipTest("Node 20+ required for the browser worker")
+        binary = os.environ["AURALIS_TEST_BIN"]
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp) / "corpus.txt"
+            corpus.write_text("".join(
+                f"En un lugar de la Mancha vivía un hidalgo {i}. ¿Qué tal? Bien, gracias.\n"
+                for i in range(400)), encoding="utf-8")
+            arch = Path(tmp) / "arch.cfg"
+            arch.write_text("auralis_architecture=6\nn_embd=32\nn_head=4\nn_kv_head=4\n"
+                            "attention_window=0\nn_layer=2\nblock=32\nn_ff=64\n"
+                            "normalization=rmsnorm\nposition=learned_absolute\n"
+                            "embeddings=tied\noutput_scale=inv_sqrt_d\n", encoding="utf-8")
+            checkpoint = Path(tmp) / "tied.bin"
+            subprocess.run([
+                binary, "train-fresh", "30", str(checkpoint), "7", "4", "1",
+                "--corpus", str(corpus), "--model-config", str(arch),
+                "--eval-windows", "2", "--skip-test",
+            ], cwd=tmp, stdout=subprocess.DEVNULL, check=True, timeout=120)
+            sidecar = Path(str(checkpoint) + ".architecture")
+            self.assertIn("embeddings=tied", sidecar.read_text())
+            prompt = "En un lugar de la"
+            native = subprocess.check_output([
+                binary, "sample", str(checkpoint), "--seed", "1", "--tokens", "20",
+                "--temperature", "0.000001", "--prompt", prompt,
+            ], cwd=tmp, encoding="utf-8", timeout=60).split("\n", 2)[2].rstrip("\n")
+            browser = json.loads(subprocess.check_output([
+                node, "checks/run-worker.cjs", str(checkpoint), str(sidecar), prompt, "20",
+            ], encoding="utf-8", timeout=60))
+            self.assertEqual(prompt + browser, native)
+            # Without the sidecar the output scale is unknown: refuse.
+            refused = subprocess.run([node, "checks/run-worker.cjs", str(checkpoint), "-", prompt],
+                                     capture_output=True, encoding="utf-8", timeout=60)
+            self.assertNotEqual(refused.returncode, 0)
+            self.assertIn(".architecture", refused.stderr)

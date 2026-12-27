@@ -63,7 +63,7 @@ const samples=[
  ['Una historia en Galicia',starters[0][3],'La primera vez que el faro de Sálvora se apagó, Lúa tenía siete años y su padre todavía vivía en la isla. La segunda fue anoche.\n\nDesde la ventana de la cocina contó los segundos de oscuridad. A los doce, cuando la luz debía volver, sonó el teléfono que llevaba veinte años desconectado.\n\n—Lúa, baja al muelle. Y trae la llave.'],
  ['Contar palabras en Python',starters[1][3],'Puedes usar split() para separar el texto por espacios y len() para contar las partes.\n\n~~~python\ndef contar_palabras(texto: str) -> int:\n    return len(texto.split())\n\nprint(contar_palabras("Una tarde en Galicia"))  # 4\n~~~\n\nLa función también admite saltos de línea y varios espacios seguidos. Si le pasas una cadena vacía, devuelve cero.'],
  ['Ideas para el fin de semana',starters[2][3],'1. Fotografía una calle a tres horas distintas. Compara la luz, las sombras y el movimiento.\n\n2. Graba cinco sonidos cotidianos y úsalos para crear un ritmo de treinta segundos.\n\n3. Construye una pequeña web sobre un lugar que te guste. Empieza por una foto, una historia y un mapa.'],
- ['Conoce Auralis','¿Qué es Auralis?','Auralis es un modelo de lenguaje experimental desarrollado en Rust por AuriaLABS. Su primera etapa de entrenamiento en español se llama C1.\n\nC1 tiene 5,4 millones de parámetros y aprende a continuar textos. Todavía puede perder el hilo de una conversación.\n\nEn el selector superior puedes cargar un archivo C1 compatible. Las respuestas de la demostración son ejemplos escritos previamente.']
+ ['Conoce Auralis','¿Qué es Auralis?','Auralis es un modelo de lenguaje experimental desarrollado en Rust por AuriaLABS. Su primera etapa de entrenamiento en español se llama C1.\n\nC1 tiene 5,4 millones de parámetros y aprende a continuar textos. Todavía puede perder el hilo de una conversación.\n\nEn el selector superior puedes cargar un checkpoint compatible. Las respuestas de la demostración son ejemplos escritos previamente.']
 ];
 const starterText=starters.map(x=>x[3]);
 $('#suggestions').innerHTML=starters.map(([i,l,c],j)=>'<button data-act="starter" data-id="'+j+'" style="--tone:'+c+'">'+icon(i)+l+'</button>').join('');
@@ -71,8 +71,9 @@ const key='auralis.web.v1';
 let saved={};
 try{saved=JSON.parse(localStorage.getItem(key))||{}}catch{}
 let chats=Array.isArray(saved.chats)?saved.chats:[];
-const prefs={theme:'light',name:'',temp:.7,tokens:32,...saved.prefs};
-let current=null,temporary=false,attachment=null,busy=false,engine='demo',local=null,worker=null,weights=null,operation=null,toastTimer,rec;
+const prefs={theme:'light',name:'',temp:.7,tokens:32,mode:'chat',model:'',compare:[],...saved.prefs};
+if(!Array.isArray(prefs.compare))prefs.compare=[];
+let current=null,temporary=false,attachment=null,busy=false,engine='demo',local=null,worker=null,weights=null,weightsInfo=null,operation=null,toastTimer,rec;
 const mobile=matchMedia('(max-width:780px)');
 const id=()=>crypto.randomUUID?.()??Math.random().toString(36).slice(2);
 const blank=()=>({id:id(),title:'Nuevo chat',messages:[],time:Date.now()});
@@ -90,10 +91,41 @@ function profile(){
  $('#profileName').textContent=prefs.name||'Mi perfil';
  $('#avatar').innerHTML=prefs.name?esc(prefs.name[0].toUpperCase()):icon('user');
 }
+const completing=()=>prefs.mode==='complete'&&engine!=='demo';
 function updateEngine(){
- $('#modelName').textContent=engine==='worker'?'Auralis C1':'Auralis';
- $('#mode').textContent={demo:'Demo',local:'Rust local',worker:'Navegador'}[engine];
- $('#notice').innerHTML=engine==='demo'?'Modo demo · Respuestas de ejemplo. <button data-act="models">Conectar modelo</button>':'Modelo experimental · El contexto es limitado. <button data-act="settings">Ajustes</button>';
+ const compare=engine==='local'?targets().length-1:0;
+ $('#modelName').textContent=engine==='worker'?weightsInfo?.model||'Auralis':engine==='local'&&local?.selected?local.selected:'Auralis';
+ $('#mode').textContent={demo:'Demo',local:'Rust local',worker:'Navegador'}[engine]+(completing()?' · Completar':'')+(compare?' · +'+compare:'');
+ $('#notice').innerHTML=engine==='demo'?'Modo demo · Respuestas de ejemplo. <button data-act="models">Conectar modelo</button>':
+  'Modelo experimental · '+(completing()?'Continúa tu texto':'El contexto es limitado')+'. <button data-act="togglemode">'+(completing()?'Modo conversación':'Modo completar texto')+'</button> · <button data-act="settings">Ajustes</button>';
+ field.placeholder=completing()?'Escribe el inicio de un texto para que Auralis lo continúe…':'Escribe un mensaje a Auralis…';
+}
+// Server models to ask: the selected one first, then those marked to compare.
+function targets(){
+ if(!local?.selected)return [];
+ const names=new Set(local.models.map(m=>m.id));
+ return [local.selected,...prefs.compare.filter(x=>x!==local.selected&&names.has(x))];
+}
+async function refreshModels(){
+ const r=await fetch('/api/models',{cache:'no-store'});
+ if(!r.ok)throw new Error('El servidor local no respondió.');
+ const data=await r.json();
+ const names=data.models.map(m=>m.id);
+ local={...data,selected:names.includes(prefs.model)?prefs.model:names.includes(local?.selected)?local.selected:data.default};
+ return local;
+}
+const nf=(x,d=0)=>Number(x).toLocaleString('es-ES',{maximumFractionDigits:d,minimumFractionDigits:d});
+function describe(m){
+ const parts=[];
+ if(m.parameter_count)parts.push(nf(m.parameter_count/1e6,1)+' M parám.');
+ if(m.n_layer)parts.push(m.n_layer+'×'+m.n_embd+' · ctx '+m.block+' · vocab '+nf(m.vocab));
+ if(m.embeddings==='tied')parts.push(m.output_scale?'compartidos y escalados':'compartidos');
+ if(m.normalization&&m.normalization!=='layernorm')parts.push(m.normalization);
+ if(m.validation_bits_per_char!=null)parts.push(nf(m.validation_bits_per_char,3)+' bpc val.');
+ if(m.finished)parts.push('terminado');
+ else if(m.total_steps)parts.push('en curso · paso '+nf(m.global_step??m.validation_step??0)+' de '+nf(m.total_steps));
+ parts.push('guardado '+new Date(m.modified*1000).toLocaleString('es-ES',{dateStyle:'short',timeStyle:'short'}));
+ return parts.join(' · ');
 }
 function sidebar(){
  let content='';
@@ -125,7 +157,7 @@ function render(){
   let actions=ib('copy','copy','Copiar',i);
   if(mine)actions+=ib('edit','pen','Editar como mensaje nuevo',i);
   if(i===messages.length-1)actions+=ib('retry','refresh',mine?'Reintentar':'Regenerar respuesta',i);
-  const title=mine?'':'<div class="byline"><img src="favicon.svg" alt="">Auralis <small>'+esc(m.label||'Demo')+'</small></div>';
+  const title=mine?'':'<div class="byline"><img src="favicon.svg" alt="">Auralis <small>'+esc(m.label||'Demo')+(m.meta?' · '+esc(m.meta):'')+'</small></div>';
   const file=m.file?'<div class="attached">'+icon('file')+esc(m.file.name)+'</div>':'';
   return '<article class="msg '+m.role+'">'+title+file+'<div class="bubble" dir="auto">'+(mine?esc(m.content):rich(m.content))+'</div>'+(busy?'':'<div class="actions">'+actions+'</div>')+'</article>';
  }).join('');
@@ -157,7 +189,7 @@ function example(n){
  const [title,question,answer]=samples[n];
  openChat({...blank(),title,messages:[{role:'user',content:question},{role:'assistant',content:answer,label:'Ejemplo'}]},temporary);
 }
-function modelLabel(){return {demo:'Demo',worker:'C1 · Navegador',local:'Rust local'}[engine]}
+function modelLabel(){return engine==='local'?local?.selected||'Rust local':engine==='worker'?(weightsInfo?.model||'Auralis')+' · Navegador':'Demo'}
 
 function dialog(title,content){
  menu.hidden=true;
@@ -167,17 +199,26 @@ function dialog(title,content){
 }
 const button=(act,label,cls='primary')=>'<button class="'+cls+'" data-act="'+act+'">'+label+'</button>';
 const option=(act,ic,label,desc,sel=false)=>'<button class="option'+(sel?' current':'')+'" data-act="'+act+'">'+icon(ic)+'<span><b>'+esc(label)+'</b><small>'+esc(desc)+'</small></span></button>';
-function models(){
- dialog('Modelo de conversación',
+async function models(){
+ if(local){try{await refreshModels()}catch(e){toast(e.message)}}
+ const compare=new Set(prefs.compare);
+ const list=local?.models.length?'<h3>Modelos en este equipo</h3><p class="hint">Pulsa un modelo para usarlo. Marca ⇆ en otros para recibir también su respuesta y compararlos.</p>'+
+  local.models.map((m,i)=>'<div class="pick">'+option('pick','folder',m.id,describe(m),engine==='local'&&local.selected===m.id).replace('data-act="pick"','data-act="pick" data-id="'+i+'"')+
+   (m.id===local.selected?'':'<button type="button" class="icon compare'+(compare.has(m.id)?' on':'')+'" data-act="compare" data-id="'+i+'" aria-pressed="'+compare.has(m.id)+'" title="Comparar con el modelo elegido" aria-label="Comparar '+esc(m.id)+'">⇆</button>')+'</div>').join('')+
+  button('refresh','Actualizar lista','secondary'):
+  local?'<p>El servidor no encuentra checkpoints todavía. Aparecerán aquí cuando el entrenamiento guarde el primero.</p>'+button('refresh','Actualizar lista','secondary'):
+  option('connect','folder','Usar el servidor local de Rust','Instrucciones para ejecutar la interfaz en tu equipo.');
+ dialog('Modelo',
  option('demo','sparkle','Demostración','Ejemplos guiados y resumen de texto en tu navegador.',engine==='demo')+
- option('load','chip','Cargar Auralis C1','Archivo .bin de referencia con estado Adam · AURLIS03 · 5,4 M de parámetros.',engine==='worker')+
- (local?option('connect','folder','Auralis en este equipo',local.model||'Servidor Rust',engine==='local'):option('connect','folder','Usar el servidor local de Rust','Instrucciones para ejecutar la interfaz en tu equipo.'))+
- '<p>Los pesos de C1 se leen en memoria y se liberan al cerrar la pestaña. C1 continúa texto y puede perder el hilo. Su contexto es de 128 tokens.</p>');
+ option('load','chip','Cargar un checkpoint en el navegador','Selecciona el .bin y, si lo tiene, su .architecture. Arquitecturas densas con posiciones aprendidas.',engine==='worker')+
+ list+
+ '<p>Los modelos de Auralis continúan texto y pueden perder el hilo. En el navegador los pesos se leen en memoria y se liberan al cerrar la pestaña.</p>');
 }
 function settings(){
  dialog('Ajustes', '<label for="username">Nombre en este dispositivo</label><input id="username" maxlength="30" value="'+esc(prefs.name)+'" placeholder="Mi perfil">'+
  '<label for="temp">Temperatura · <span id="tv">'+prefs.temp+'</span></label><input id="temp" type="range" min="0" max="2" step=".1" value="'+prefs.temp+'">'+
- '<label for="length">Tokens por respuesta · <span id="lv">'+prefs.tokens+'</span></label><input id="length" type="range" min="8" max="128" step="8" value="'+prefs.tokens+'">'+
+ '<label for="length">Tokens por respuesta · <span id="lv">'+prefs.tokens+'</span></label><input id="length" type="range" min="8" max="256" step="8" value="'+prefs.tokens+'">'+
+ '<label for="genmode">Modo</label><select id="genmode"><option value="chat"'+(prefs.mode==='chat'?' selected':'')+'>Conversación (Usuario: / Auralis:)</option><option value="complete"'+(prefs.mode==='complete'?' selected':'')+'>Completar texto</option></select>'+
  '<small>Estos dos ajustes se aplican al modelo real. Una temperatura baja hace más predecible la respuesta.</small><p>El historial y los adjuntos se guardan en este navegador. Activa el chat temporal para conversar sin guardarlos.</p>'+
  '<div class="buttons">'+button('clear','Borrar historial','secondary danger')+button('save','Guardar')+'</div>');
  $('#temp').oninput=e=>$('#tv').textContent=e.target.value;
@@ -233,29 +274,36 @@ function demo(message){
  if(/python|contar palabras/.test(s))return samples[2][2];
  if(/fin de semana|tres ideas/.test(s))return samples[3][2];
  if(/^(hola|buenas|hey|qué tal|buen[ao]s?\s)/.test(s))return '¡Hola'+(prefs.name?', '+prefs.name:'')+'! Estás en la demostración de Auralis. Puedes probar un cuento sobre un faro, preguntar cómo aprende una IA o adjuntar un texto para resumirlo.\n\nPara generar respuestas con tus propios pesos, abre el selector de modelo de la parte superior.';
- return 'La demostración solo incluye ejemplos preparados y resúmenes por extracción. Prueba «¿Cómo aprende una IA?» o abre la Biblioteca para elegir un ejemplo.\n\nPara probar tu propio mensaje con Auralis, selecciona «Cargar Auralis C1» en el menú superior.';
+ return 'La demostración solo incluye ejemplos preparados y resúmenes por extracción. Prueba «¿Cómo aprende una IA?» o abre la Biblioteca para elegir un ejemplo.\n\nPara probar tu propio mensaje con Auralis, abre el selector de modelo de la parte superior.';
 }
 function dispose(){
  if(worker)worker.terminate();
  worker=null;weights=null;
 }
-function createWorker(file){
+function createWorker(file,architecture,name){
  return new Promise((resolve,reject)=>{
   const w=new Worker('auralis-worker.js');
   const bad=msg=>{w.terminate();reject(new Error(msg))};
-  w.onerror=()=>bad('Error al iniciar el motor de C1. Abre la versión web o el servidor local.');
-  w.onmessage=({data})=>data.type==='ready'?resolve(w):bad(data.message);
-  w.postMessage({type:'load',file});
+  w.onerror=()=>bad('Error al iniciar el motor del navegador. Abre la versión web o el servidor local.');
+  w.onmessage=({data})=>data.type==='ready'?resolve([w,data]):bad(data.message);
+  w.postMessage({type:'load',file,architecture,name});
  });
 }
-async function loadWeights(file){
- if(!file||busy)return;
- dialog('Cargando Auralis C1','<p>Comprobando el archivo en la memoria del navegador…</p>');
+async function loadWeights(files){
+ files=[...files];
+ const file=files.find(f=>/\.bin$/i.test(f.name))||files.find(f=>!/\.architecture$/i.test(f.name));
+ const sidecar=files.find(f=>/\.architecture$/i.test(f.name));
+ if(!file||busy)return file||toast('Selecciona el archivo .bin del checkpoint.');
+ const title='Cargando el checkpoint';
+ dialog(title,'<p>Comprobando '+esc(file.name)+' en la memoria del navegador…</p>');
  try{
-  const w=await createWorker(file);
-  if(!box.open||$('#modalTitle').textContent!=='Cargando Auralis C1'){w.terminate();return}
-  dispose();weights=file;worker=w;engine='worker';updateEngine();box.close();toast('Auralis C1 se ha cargado en tu navegador.');
- }catch(e){if(box.open)dialog('No se pudo cargar C1','<p>'+esc(e.message)+'</p><p>Selecciona un archivo C1 de referencia, AURLIS03 con estado Adam, BPE de 1.293 entradas, 6 capas y 8 cabezas.</p>'+button('load','Elegir otro archivo'))}
+  const architecture=sidecar?await sidecar.text():undefined;
+  const name=file.name.replace(/\.bin$/i,'')+(file.name==='model.bin'&&sidecar?'':'');
+  const [w,info]=await createWorker(file,architecture,name);
+  if(!box.open||$('#modalTitle').textContent!==title){w.terminate();return}
+  dispose();weights={file,architecture,name};weightsInfo=info;worker=w;engine='worker';updateEngine();box.close();
+  toast(name+' · '+nf(info.parameters/1e6,1)+' M parámetros cargados en tu navegador.');
+ }catch(e){if(box.open)dialog('No se pudo cargar el checkpoint','<p>'+esc(e.message)+'</p><p>Selecciona el .bin junto con su .architecture (puedes elegir los dos a la vez). El navegador admite atención densa, posiciones aprendidas, LayerNorm o RMSNorm, y embeddings compartidos o no. Para el resto usa el servidor local.</p>'+button('load','Elegir otros archivos'))}
 }
 function workerText(request,onUpdate,signal){
  return new Promise((resolve,reject)=>{
@@ -277,48 +325,59 @@ function controls(){
  $('#send').setAttribute('aria-label',$('#send').title);
  $('.model').disabled=busy;resize();
 }
-async function respond(){
- const thread=current;
- if(busy||!thread?.messages.length)return;
- const ctrl=new AbortController();operation=ctrl;busy=true;controls();render();
- const m=thread.messages.at(-1), label=modelLabel();
+function bubble(label){
  const waiting=document.createElement('article');
  waiting.className='msg assistant';
  waiting.innerHTML='<div class="byline"><img src="favicon.svg" alt="">Auralis <small>'+esc(label)+'</small></div><div class="bubble pending">Generando…</div>';
  $('#messages').append(waiting);
  scroller.scrollTop=scroller.scrollHeight;
- const update=text=>{
-  const bubble=waiting.lastElementChild;
+ return text=>{
+  const el=waiting.lastElementChild;
   const follow=scroller.scrollHeight-scroller.scrollTop-scroller.clientHeight<70;
-  bubble.classList.remove('pending');bubble.textContent=text;
+  el.classList.remove('pending');el.textContent=text;
   if(follow)scroller.scrollTop=scroller.scrollHeight;
  };
- const messages=thread.messages.filter(msg=>msg.role==='user'||msg.label===label).slice(-20).map(v=>({role:v.role,content:(v.content+(v.file?'\n'+v.file.text:'')).slice(-16000)}));
+}
+const full=v=>v.content+(v.file?'\n'+v.file.text:'');
+async function respond(){
+ const thread=current;
+ if(busy||!thread?.messages.length)return;
+ const ctrl=new AbortController();operation=ctrl;busy=true;controls();render();
+ const m=thread.messages.at(-1), complete=completing();
+ // Each model sees only its own earlier answers.
+ const history=label=>thread.messages.filter(msg=>msg.role==='user'||msg.label===label).slice(-20).map(v=>({role:v.role,content:full(v).slice(-16000)}));
+ const runs=engine==='local'?targets():[modelLabel()];
  try{
-  let answer;
-  if(engine==='demo'){
-   answer=demo(m);
-   for(let p=10;p<answer.length;p+=14){
-    await new Promise(r=>setTimeout(r,23));if(ctrl.signal.aborted)return;
-    update(answer.slice(0,p));
+  if(engine==='local'&&!runs.length)throw new Error('El servidor no tiene ningún modelo. Actualiza la lista en el selector.');
+  for(const label of runs){
+   const update=bubble(label), start=performance.now();
+   let answer;
+   if(engine==='demo'){
+    answer=demo(m);
+    for(let p=10;p<answer.length;p+=14){
+     await new Promise(r=>setTimeout(r,23));if(ctrl.signal.aborted)return;
+     update(answer.slice(0,p));
+    }
+   }else if(engine==='local'){
+    const body=complete?{mode:'complete',prompt:full(m).slice(-16000)}:{messages:history(label).slice(-12)};
+    const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...body,model:label,max_tokens:prefs.tokens,temperature:prefs.temp}),signal:ctrl.signal});
+    const data=await response.json();
+    if(!response.ok)throw new Error(label+': '+(data.error||'El servidor local no respondió.'));
+    answer=data.text;
+   }else{
+    if(!worker){
+     const [w]=await createWorker(weights.file,weights.architecture,weights.name);
+     if(ctrl.signal.aborted){w.terminate();return}
+     worker=w;
+    }
+    const prompt=complete?full(m):history(label).map(v=>(v.role==='user'?'Usuario: ':'Auralis: ')+v.content).join('\n')+'\nAuralis: ';
+    answer=await workerText({type:'generate',prompt:prompt.slice(-8192),maxTokens:prefs.tokens,temperature:prefs.temp},update,ctrl.signal);
    }
-  }else if(engine==='local'){
-   const response=await fetch('/api/chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({messages:messages.slice(-8).map(m=>({...m,content:Array.from(m.content).slice(-400).join('')})),max_tokens:prefs.tokens,temperature:prefs.temp}),signal:ctrl.signal});
-   const data=await response.json();
-   if(!response.ok)throw new Error(data.error||'El servidor local no respondió.');
-   answer=data.text;
-  }else{
-   if(!worker){
-    const w=await createWorker(weights);
-    if(ctrl.signal.aborted){w.terminate();return}
-    worker=w;
-   }
-   const prompt=messages.map(v=>(v.role==='user'?'Usuario: ':'Auralis: ')+v.content).join('\n')+'\nAuralis: ';
-   answer=await workerText({type:'generate',prompt:prompt.slice(-8192),maxTokens:prefs.tokens,temperature:prefs.temp},update,ctrl.signal);
-  }
-  if(!ctrl.signal.aborted){
-   if(!answer?.trim())throw new Error('El modelo devolvió texto vacío. Prueba con otra frase.');
-   thread.messages.push({role:'assistant',content:answer,label});makePersistent();
+   if(ctrl.signal.aborted)return;
+   if(!answer?.trim())throw new Error(label+': el modelo devolvió texto vacío. Prueba con otra frase.');
+   update(answer);
+   thread.messages.push({role:'assistant',content:answer,label,meta:engine==='demo'?'':nf((performance.now()-start)/1000,1)+' s'});
+   makePersistent();
   }
  }catch(e){if(!ctrl.signal.aborted)toast(e.message||'La generación se interrumpió.')}
  finally{if(operation===ctrl){operation=null;busy=false;controls();render()}}
@@ -365,14 +424,18 @@ async function action(el){
  case 'search':findChats();break;
  case 'prompts':library();break;
  case 'settings':settings();break;
- case 'save':prefs.name=$('#username').value.trim();prefs.temp=+$('#temp').value;prefs.tokens=+$('#length').value;profile();save();toast('Ajustes guardados');break;
+ case 'save':prefs.name=$('#username').value.trim();prefs.temp=+$('#temp').value;prefs.tokens=+$('#length').value;prefs.mode=$('#genmode').value;profile();updateEngine();save();toast('Ajustes guardados');break;
+ case 'togglemode':prefs.mode=prefs.mode==='complete'?'chat':'complete';updateEngine();save();toast(prefs.mode==='complete'?'Modo completar texto':'Modo conversación');break;
+ case 'pick':{const m=local?.models[+k];if(m){dispose();engine='local';local.selected=prefs.model=m.id;prefs.compare=prefs.compare.filter(x=>x!==m.id);updateEngine();save()}break}
+ case 'compare':{const m=local?.models[+k];if(m){prefs.compare=prefs.compare.includes(m.id)?prefs.compare.filter(x=>x!==m.id):[...prefs.compare,m.id];save();updateEngine();await models()}break}
+ case 'refresh':await models();break;
  case 'models':if(!busy)models();else toast('Detén la generación antes de cambiar de modelo.');break;
  case 'demo':dispose();engine='demo';updateEngine();break;
  case 'load':$('#weights').click();break;
  case 'connect':
   if(local){dispose();engine='local';updateEngine()}
-  else dialog('Servidor en tu equipo','<p>Abre la interfaz desde el servidor local de Auralis para usar el binario de Rust. En la raíz del proyecto, ejecuta este comando con las rutas de tu modelo y tu binario.</p><pre class="command">python web/server.py --bin ./target/release/auralis --checkpoint modelo.bin</pre><p>Después, abre http://127.0.0.1:8765 en el mismo equipo. En Windows, usa auralis.exe.</p>'+button('models','Volver al selector'));break;
- case 'tools':popup(el,[['prompts','grid','Biblioteca de ideas'],['choose3','file','Resumir un texto'],['models','chip','Elegir modelo'],['settings','sliders','Ajustes de generación']]);break;
+  else dialog('Servidor en tu equipo','<p>Abre la interfaz desde el servidor local de Auralis para usar el binario de Rust. En la raíz del proyecto, ejecuta este comando con las rutas de tu modelo y tu binario.</p><pre class="command">python web/server.py --bin ./target/release/auralis --runs runs</pre><p>El servidor muestra cada checkpoint de la carpeta, también los que se guarden después. Abre http://127.0.0.1:8765 en el mismo equipo. En Windows, usa auralis.exe.</p>'+button('models','Volver al selector'));break;
+ case 'tools':popup(el,[['prompts','grid','Biblioteca de ideas'],['choose3','file','Resumir un texto'],['models','chip','Elegir modelo'],['togglemode','pen',prefs.mode==='complete'?'Modo conversación':'Modo completar texto'],['settings','sliders','Ajustes de generación']]);break;
  case 'starter':startPrompt(+k);break;
  case 'options':target=t;popup(el,[['pin','pin',t.pinned?'Desfijar':'Fijar chat'],['rename','pen','Cambiar nombre'],['download','download','Descargar'],['remove','trash','Eliminar']]);break;
  case 'pin':target.pinned=!target.pinned;save();sidebar();break;
@@ -389,7 +452,7 @@ async function action(el){
   catch{toast('Selecciona el texto para copiarlo manualmente.')}break;
  case 'edit':editPrompt(current.messages[k].content);attach(current.messages[k].file);break;
  case 'retry':
-  if(!busy){if(current.messages.at(-1)?.role==='assistant')current.messages.pop();respond()}break;
+  if(!busy){while(current.messages.at(-1)?.role==='assistant')current.messages.pop();respond()}break;
  case 'attach':$('#file').click();break;
  case 'detach':attach(null);break;
  case 'mic':
@@ -417,7 +480,7 @@ document.addEventListener('keydown',e=>{
  }
 });
 $('#form').onsubmit=e=>{e.preventDefault();submit()};
-$('#weights').onchange=e=>{const f=e.target.files[0];e.target.value='';loadWeights(f)};
+$('#weights').onchange=e=>{const f=[...e.target.files];e.target.value='';loadWeights(f)};
 $('#file').onchange=async e=>{
  const f=e.target.files[0];e.target.value='';
  if(!f)return;
@@ -434,6 +497,7 @@ window.addEventListener('resize',()=>{menu.hidden=true;resize()});
 profile();updateEngine();render();resize();
 if(['127.0.0.1','localhost'].includes(location.hostname)){
  fetch('/api/status',{cache:'no-store'}).then(r=>r.ok?r.json():null).then(data=>{
-  if(data?.ready){local=data;if(!current&&!busy&&engine==='demo'){engine='local';updateEngine()}}
+  if(!data)return;
+  return refreshModels().then(()=>{if(local.models.length&&!current&&!busy&&engine==='demo'){engine='local';updateEngine()}});
  }).catch(()=>{});
 }
