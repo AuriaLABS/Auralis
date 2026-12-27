@@ -396,7 +396,7 @@ pub fn checklist_rows(gates: &[Gate]) -> Vec<(&'static str, &'static str, String
     const ROWS: &[(&str, &str)] = &[
         ("commit/tag RC", "rc_tag"),
         ("CI requerida", "live_ci"),
-        ("suites/evals", "suites_evals"),
+        ("evidencia C1", "c1_evidence"),
         ("benchmarks", "benchmarks"),
         ("artifacts/checksums", "artifacts_checksums"),
         ("compatibility fixtures", "compatibility_fixtures"),
@@ -476,7 +476,7 @@ pub fn check_release_full(
     ci: Option<&[CiRun]>,
     stored_manifest: Option<&str>,
     compat: Option<crate::release_compat::CompatFixture>,
-    suites: Option<&[crate::release_suites::SuiteRun]>,
+    c1: Option<&[crate::release_c1::C1Seed]>,
     benches: Option<&[crate::release_benchmarks::BenchRun]>,
     blockers: Option<&[crate::release_blockers::DeclaredBlocker]>,
 ) -> ReleaseReport {
@@ -493,7 +493,7 @@ pub fn check_release_full(
         stored_manifest,
     ));
     gates.push(crate::release_compat::compatibility_fixtures_gate(compat));
-    gates.push(crate::release_suites::suites_evals_gate(suites));
+    gates.push(crate::release_c1::c1_evidence_gate(c1));
     gates.push(crate::release_benchmarks::benchmarks_gate(benches));
     gates.push(crate::release_blockers::declared_blockers_gate(blockers));
     gates.push(Gate {

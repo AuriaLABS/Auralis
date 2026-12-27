@@ -1,0 +1,5 @@
+# Evidencia C1 para la release v1.0 (docs/c1-evidence.md).
+# El checkpoint publicado es la mejor semilla en test (decisión de Víctor).
+seed=1 test=3.3235 bar=3.6302 checkpoint=84a2e33c473b84a7 published=false
+seed=2 test=3.3118 bar=3.6302 checkpoint=50669aaae70e6f41 published=true
+seed=659918 test=3.3200 bar=3.6302 checkpoint=6fbc330d50df3650 published=false

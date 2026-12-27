@@ -1,4 +1,5 @@
-//! Suites/evals gate for local release-check.
+//! Suites/evals gate (C3). Since v1.0 is the C1 release, `release-check`
+//! uses [`crate::release_c1`] instead; this gate is kept for C3.
 //!
 //! Required ids match the capability battery: reasoning, code, memory, agent.
 //! Does not invent scores, ppl, or SOTA.
@@ -135,31 +136,6 @@ mod tests {
         assert_eq!(suites_evals_gate(Some(&parsed)).status, GateStatus::Pass);
         assert!(parse_suites("suite=sota complete=true\n").is_err());
 
-        let root = std::env::temp_dir().join(format!(
-            "auralis-release-suites-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&root);
-        for rel in crate::release::DEFAULT_RELEASE_ARTIFACTS {
-            let path = root.join(rel);
-            if let Some(parent) = path.parent() {
-                std::fs::create_dir_all(parent).unwrap();
-            }
-            std::fs::write(path, "ok\n").unwrap();
-        }
-        crate::release_card::write_stub(&root);
-        let local = crate::release::check_release(&root);
-        let pass = crate::release::check_release_full(&root, None, None, None, None, Some(&green), None, None);
-        let fail =
-            crate::release::check_release_full(&root, None, None, None, None, Some(&missing), None, None);
-        let _ = std::fs::remove_dir_all(&root);
-        assert!(local.automated_pass);
-        assert!(local
-            .gates
-            .iter()
-            .any(|g| g.id == "suites_evals" && g.status == GateStatus::Pending));
-        assert!(pass.automated_pass);
-        assert!(!fail.automated_pass);
 
         let docs = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/docs/rc-gate.md"));
         assert!(docs.contains("does not invent scores"));

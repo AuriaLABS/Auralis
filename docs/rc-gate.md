@@ -73,13 +73,22 @@ También presente: [`docs/model-card.md`](model-card.md) (contenido Genesis, no 
 - version 0 o desconocida → fail-closed;
 - `check_release_full` aplica el fixture; ausente sigue pending.
 
-## Gate `suites_evals`
+## Gate `c1_evidence`
+
+v1.0 es la plataforma reproducible más el modelo C1 publicado (ROADMAP,
+Release), así que el gate de capacidad de la v1 es la evidencia de C1.
 
 - sin snapshot → pending; release-check does not invent scores;
-- `--suites FILE` aplica ese snapshot; ausente sigue pending; no inventa scores;
-- reasoning/code/memory/agent complete → pass;
-- suite requerida ausente o incompleta → fail-closed;
-- el CLI no inventa resultados.
+- `--c1 FILE` aplica ese snapshot; ausente sigue pending; no entrena ni evalúa;
+- línea `seed=N test=F bar=F checkpoint=<16 hex> [published=true|false]`, copiada de [c1-evidence.md](c1-evidence.md);
+- al menos 3 semillas distintas (`C1_MIN_SEEDS`), un solo listón y todas con test ≤ listón → pass;
+- exactamente un checkpoint publicado: el que va adjunto a la release;
+- menos semillas, listones distintos, una semilla por encima o 0/varios publicados → fail-closed;
+- `C1_RELEASE_SCHEMA_VERSION = 1`; la snapshot de la v1.0 está en `release/v1.0/c1` y un test comprueba que coincide con `docs/c1-evidence.md`.
+
+Las suites reasoning/code/memory/agent (`release_suites`, `--suites` ya no
+existe) pertenecen a C3 y no son gate de la v1. El módulo se conserva y sigue
+sin inventar scores.
 
 ## Gate `benchmarks`
 
@@ -110,7 +119,7 @@ También presente: [`docs/model-card.md`](model-card.md) (contenido Genesis, no 
 - `live_ci` — pending si no hay snapshot; no hay red
 - `artifacts_checksums` — pending si no hay manifiesto almacenado
 - `compatibility_fixtures` — pending si no hay fixture
-- `suites_evals` — pending si no hay snapshot; no inventa scores
+- `c1_evidence` — pending si no hay snapshot; no inventa scores
 - `benchmarks` — pending si no hay snapshot; no inventa números
 - `declared_blockers` — pending si no hay snapshot; no consulta GitHub; #68 is not a v1 release gate
 - `human_approval` — revisión humana (#84)
@@ -128,7 +137,7 @@ También presente: [`docs/model-card.md`](model-card.md) (contenido Genesis, no 
 - `checkpoint_id` y `model_id` vacíos no inventan pesos;
 - si hay `--manifest`, el report copia esos ids del manifiesto; no inventa pesos;
 - `provenance_source` es `manifest`, `capture` o `unrecorded`; no inventa el origen;
-- `--snapshot-dir DIR` lee `manifest`, `blockers`, `suites`, `benches`, `ci`, `compat` y `tag` si existen; un fichero ausente sigue pending;
+- `--snapshot-dir DIR` lee `manifest`, `blockers`, `c1`, `benches`, `ci`, `compat` y `tag` si existen; un fichero ausente sigue pending;
 - el checklist nombra los ítems de issue 121; `human approval` sigue pending; no cierra la issue;
 - `--approve` es fail-closed en `release-check` y `release-manifest`; approval forbidden;
 - `--create-tag` es fail-closed en ambos; tag creation forbidden;
