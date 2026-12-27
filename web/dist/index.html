@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#ffffff">
+<title>Auralis · Nuevo chat</title>
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="preload" href="dm-400.woff" as="font" type="font/woff" crossorigin>
+<link rel="preload" href="dm-700.woff" as="font" type="font/woff" crossorigin>
+<link rel="stylesheet" href="style.css">
+<script defer src="app.js"></script>
+</head>
+<body>
+<div class="shell">
+<div class="veil" data-act="panel"></div>
+<aside id="side" aria-label="Conversaciones">
+ <div class="brand"><img src="favicon.svg" width="34" height="33" alt="">Auralis<button class="icon" data-act="panel" data-i="panel" aria-label="Ocultar barra lateral" title="Ocultar barra lateral"></button></div>
+ <nav>
+  <button class="nav new" data-act="new"><i data-i="plus"></i>Nuevo chat<kbd>Ctrl O</kbd></button>
+  <button class="nav" data-act="search"><i data-i="search"></i>Buscar chats<kbd>Ctrl K</kbd></button>
+  <button class="nav" data-act="prompts"><i data-i="grid"></i>Biblioteca</button>
+ </nav>
+ <div class="history" id="history"></div>
+ <button class="profile" data-act="settings"><span id="avatar" data-i="user"></span><span class="profileText"><b id="profileName">Mi perfil</b><span>En este dispositivo</span></span><i data-i="gear"></i></button>
+</aside>
+<main>
+ <header>
+  <button class="icon" id="open" data-act="panel" data-i="panel" title="Mostrar barra lateral" aria-label="Mostrar barra lateral"></button>
+  <button class="model" data-act="models"><span id="modelName">Auralis</span><span class="badge" id="mode">Demo</span><i data-i="down"></i></button>
+  <div class="spacer"></div>
+  <button class="icon" id="export" data-act="export" data-i="download" title="Descargar conversación" aria-label="Descargar conversación" hidden></button>
+  <button class="icon" id="temporary" data-act="temp" data-i="temp" title="Chat temporal" aria-label="Chat temporal" aria-pressed="false"></button>
+  <button class="icon" id="theme" data-act="theme" data-i="moon" title="Cambiar tema" aria-label="Cambiar tema"></button>
+ </header>
+ <section class="view" id="view" aria-label="Chat">
+  <div class="landing">
+   <div class="wave" id="wave" aria-hidden="true"></div>
+   <h1 id="greeting">¿En qué puedo ayudarte?</h1>
+   <p id="tempNote" hidden>Esta conversación no se guardará en el historial.</p>
+  </div>
+  <div id="scroll" hidden><div id="messages" role="log" aria-label="Mensajes"></div></div>
+  <div class="entry">
+   <form id="form">
+    <div id="attachment" hidden></div>
+    <textarea id="prompt" rows="1" placeholder="Escribe un mensaje a Auralis…" aria-label="Mensaje para Auralis" maxlength="16000" dir="auto"></textarea>
+    <div class="bar">
+     <button type="button" class="icon attach" data-act="attach" data-i="plus" title="Adjuntar texto" aria-label="Adjuntar archivo de texto"></button>
+     <button type="button" class="tools" data-act="tools"><i data-i="sliders"></i>Herramientas</button>
+     <div class="spacer"></div>
+     <button type="button" id="mic" class="icon" data-act="mic" data-i="mic" title="Dictar" aria-label="Dictar mensaje" hidden></button>
+     <button type="submit" class="send" id="send" data-i="send" aria-label="Enviar mensaje" title="Enviar mensaje"></button>
+    </div>
+   </form>
+   <div class="suggestions" id="suggestions"></div>
+  </div>
+ </section>
+ <footer id="notice"></footer>
+</main>
+</div>
+<dialog id="dialog" aria-labelledby="modalTitle"></dialog>
+<div id="menu" hidden></div>
+<div role="status" id="toast" hidden></div>
+<input type="file" id="file" hidden accept=".txt,.md,.csv,.log,.json">
+<input type="file" id="weights" hidden accept=".bin,application/octet-stream">
+</body>
+</html>
