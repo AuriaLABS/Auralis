@@ -31,7 +31,7 @@ Binario auxiliar (no está en `fn usage()`): `cargo run --release --bin auralis_
 
 ## Flags reconocidos
 
-`--config`, `--model-config`, `--scheduler-config`, `--corpus`, `--dataset`, `--eval-windows`, `--skip-test`, `--diagnostics`, `--json`, `--csv`, `--out`, `--verify`, `--help`/`-h`/`help`.
+`--config`, `--model-config`, `--scheduler-config`, `--corpus`, `--dataset`, `--eval-windows`, `--skip-test`, `--embedding-lr-scale`, `--output-init`, `--diagnostics`, `--json`, `--csv`, `--out`, `--verify`, `--help`/`-h`/`help`.
 
 `AURALIS_THREADS=N` (1..=8, por defecto 1) reparte los ejemplos de cada
 batch entre N threads. El resultado es idéntico bit a bit; con N > 1 `train`
@@ -69,3 +69,23 @@ Gradient clipping policy (RunConfig schema 2): [gradient-clipping.md](gradient-c
 `--eval-windows N` acota cada evaluación de holdout (validación y test) a N ventanas repartidas uniformemente entre las de la evaluación completa (`floor(j · total / N)`), deterministas e independientes del modelo. La línea de cada split añade `total_windows` y `stderr`, el error estándar de la media de las pérdidas por ventana. Sin la opción, o con N mayor o igual que el total, la evaluación es completa y su salida no cambia. En ambos casos las ventanas se evalúan en `AURALIS_THREADS` threads y se acumulan en orden, así que el resultado no depende del número de threads. El baseline n-grama sigue usando los splits completos.
 
 `--skip-test` evalúa solo validación y no calcula el baseline n-grama (que lee el test): imprime `test | skipped (--skip-test)` y `ngram_baseline | skipped (--skip-test)`, y `run_summary` da `test_loss=skipped test_ppl=skipped`. Sirve para los tramos intermedios de un entrenamiento largo, que así no miran el test hasta el final y se ahorran esa evaluación.
+
+**Caché de tokens.** `train` y `train-fresh` guardan los splits tokenizados
+junto al checkpoint (`<checkpoint>.tokens`, [token_cache](../src/token_cache.rs))
+y los reutilizan al reanudar: `tokens | cache=hit` en lugar de volver a
+codificar el corpus. La clave cubre el tokenizador entero (vocabulario y
+merges en orden) y el texto exacto de cada split, y los tokens llevan su
+propia huella, así que un tokenizador, corpus o split distinto, o un archivo
+dañado, da `cache=miss` y se recodifica. Los tokens de un acierto son los
+mismos que los recodificados. `AURALIS_TOKEN_CACHE=0` la desactiva.
+
+**Tiempos.** Cada `train` termina con `timing | prepare_ms tokens_ms setup_ms
+train_ms after_train_ms validation_ms save_ms total_ms`: preparar (dataset,
+checkpoint o ajuste del tokenizador), tokenizar, montar el modelo y la GPU, el
+bucle de entrenamiento, todo lo posterior (validación, test, baseline), la
+validación sola y el guardado.
+
+`--embedding-lr-scale X` (experimental) multiplica por X el learning rate del
+embedding de tokens. No se guarda: hay que pasarlo en cada reanudación.
+`--output-init zero` (experimental, solo `train-fresh`) inicializa a cero una
+proyección de salida separada.
