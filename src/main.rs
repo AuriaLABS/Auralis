@@ -1086,7 +1086,7 @@ fn run_release_check(args: &[String]) {
     let mut json = false;
     let mut manifest: Option<PathBuf> = None;
     let mut blockers: Option<PathBuf> = None;
-    let mut suites: Option<PathBuf> = None;
+    let mut c1: Option<PathBuf> = None;
     let mut benches: Option<PathBuf> = None;
     let mut ci: Option<PathBuf> = None;
     let mut compat: Option<PathBuf> = None;
@@ -1120,9 +1120,9 @@ fn run_release_check(args: &[String]) {
             i += 2;
             continue;
         }
-        if args[i] == "--suites" {
-            let path = args.get(i + 1).expect("--suites requires a path");
-            suites = Some(PathBuf::from(path));
+        if args[i] == "--c1" {
+            let path = args.get(i + 1).expect("--c1 requires a path");
+            c1 = Some(PathBuf::from(path));
             i += 2;
             continue;
         }
@@ -1166,7 +1166,7 @@ fn run_release_check(args: &[String]) {
         }
         fill_snapshot(&dir, &mut manifest, "manifest");
         fill_snapshot(&dir, &mut blockers, "blockers");
-        fill_snapshot(&dir, &mut suites, "suites");
+        fill_snapshot(&dir, &mut c1, "c1");
         fill_snapshot(&dir, &mut benches, "benches");
         fill_snapshot(&dir, &mut ci, "ci");
         fill_snapshot(&dir, &mut compat, "compat");
@@ -1205,7 +1205,7 @@ fn run_release_check(args: &[String]) {
     } else {
         None
     };
-    let suite_text = if let Some(path) = suites {
+    let c1_text = if let Some(path) = c1 {
         match fs::read_to_string(&path) {
             Ok(text) => Some(text),
             Err(e) => {
@@ -1216,8 +1216,8 @@ fn run_release_check(args: &[String]) {
     } else {
         None
     };
-    let parsed_suites = if let Some(text) = suite_text.as_deref() {
-        match auralis::release_suites::parse_suites(text) {
+    let parsed_c1 = if let Some(text) = c1_text.as_deref() {
+        match auralis::release_c1::parse_c1(text) {
             Ok(items) => Some(items),
             Err(e) => {
                 eprintln!("error: {e}");
@@ -1321,7 +1321,7 @@ fn run_release_check(args: &[String]) {
         parsed_ci.as_deref(),
         stored.as_deref(),
         parsed_compat,
-        parsed_suites.as_deref(),
+        parsed_c1.as_deref(),
         parsed_benches.as_deref(),
         parsed_blockers.as_deref(),
     );
@@ -2138,7 +2138,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--suites FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
     );
 }
 
