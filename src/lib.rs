@@ -112,6 +112,7 @@ pub mod sec;
 pub mod sec_overflow;
 pub mod sec_path;
 pub mod tensor;
+pub mod token_cache;
 pub mod tokenizer;
 pub mod tool_protocol;
 pub mod tool_provider;

@@ -218,6 +218,34 @@ fn encode_split(tok: &AnyTok, raw: &auralis::experiment::TextSplit) -> TokenSpli
     }
 }
 
+/// [`encode_split`] through the cache next to the checkpoint
+/// (`<checkpoint>.tokens`, [`auralis::token_cache`]): its key covers the
+/// tokenizer and the exact split texts, so a hit gives the same tokens.
+/// `AURALIS_TOKEN_CACHE=0` turns it off. A cache that cannot be written is
+/// only a warning: training goes on with the tokens just encoded.
+fn encode_split_cached(tok: &AnyTok, raw: &auralis::experiment::TextSplit, ckpt: &Path) -> TokenSplit {
+    use auralis::token_cache;
+    let start = std::time::Instant::now();
+    if std::env::var("AURALIS_TOKEN_CACHE").as_deref() == Ok("0") {
+        let split = encode_split(tok, raw);
+        println!("tokens | cache=off encode_ms={}", start.elapsed().as_millis());
+        return split;
+    }
+    let path = token_cache::cache_path(ckpt);
+    let key = token_cache::cache_key(tok, raw);
+    if let Some(split) = token_cache::load(&path, key, tok.vocab_size()) {
+        println!("tokens | cache=hit key={key:016x} load_ms={}", start.elapsed().as_millis());
+        return split;
+    }
+    let split = encode_split(tok, raw);
+    let encode_ms = start.elapsed().as_millis();
+    match token_cache::store(&path, key, &split) {
+        Ok(()) => println!("tokens | cache=miss key={key:016x} encode_ms={encode_ms} → {}", path.display()),
+        Err(e) => println!("tokens | cache=miss key={key:016x} encode_ms={encode_ms} (no se pudo escribir {}: {e})", path.display()),
+    }
+    split
+}
+
 /// Holdout evaluation. Window losses run on `AURALIS_THREADS` threads and
 /// are accumulated in order, so the result does not depend on the thread
 /// count. With `--eval-windows N` only N evenly spread windows are evaluated
@@ -338,6 +366,7 @@ fn train(
     dataset: Option<&Path>,
     holdout: HoldoutOptions,
 ) -> Result<(), String> {
+    let t_begin = std::time::Instant::now();
     let mut run = run;
     let verified = match dataset {
         Some(path) => {
@@ -406,7 +435,10 @@ fn train(
             (g, t, None, false, selected, architecture.is_some())
         };
 
-    let split = encode_split(&tok, &raw_split);
+    let t_tokens = std::time::Instant::now();
+    let load_ms = t_tokens.duration_since(t_begin).as_millis();
+    let split = encode_split_cached(&tok, &raw_split, ckpt);
+    let tokens_ms = t_tokens.elapsed().as_millis();
     let identity = ExperimentIdentity::from_raw(run.seed, &text, &split);
     let total_tokens = split.total_len();
 
@@ -622,6 +654,8 @@ fn train(
         sync_resident(&mut workspace, &mut gpt, &mut adam).map_err(|e| format!("sincronizar GPU: {e}"))?;
     }
     let throughput = Throughput::from_duration(processed_tokens, t0.elapsed());
+    let t_eval = std::time::Instant::now();
+    let setup_ms = t0.duration_since(t_tokens).as_millis().saturating_sub(tokens_ms);
     println!(
         "train | tiempo={:.3}s tokens={} {:.0} tok/s optimizer_step={}",
         throughput.elapsed_seconds,
@@ -630,6 +664,7 @@ fn train(
         adam.global_step()
     );
 
+    let t_validation = std::time::Instant::now();
     let validation = evaluate_holdout(
         "validation",
         &gpt,
@@ -637,6 +672,7 @@ fn train(
         raw_split.validation.chars().count(),
         holdout.eval_windows,
     )?;
+    let validation_ms = t_validation.elapsed().as_millis();
     let test = if holdout.skip_test {
         println!("test | skipped (--skip-test)");
         println!("ngram_baseline | skipped (--skip-test)");
@@ -655,6 +691,8 @@ fn train(
     };
     let fmt6 = |v: Option<f32>| v.map_or_else(|| "skipped".to_string(), |v| format!("{v:.6}"));
 
+    let eval_ms = t_eval.elapsed().as_millis();
+    let t_save = std::time::Instant::now();
     checkpoint::save_full(ckpt, &gpt, &tok, Some(&adam))
         .map_err(|e| format!("no se pudo guardar {ckpt:?}: {e}"))?;
 
@@ -725,6 +763,15 @@ fn train(
         fmt6(test.map(|t| t.perplexity)),
         checkpoint_bytes,
         manifest_bytes,
+    );
+    // Where the run's wall time went, phase by phase: prepare (dataset,
+    // checkpoint or tokenizer fit), tokens, setup (model, GPU), the training
+    // loop, everything after it (validation, test, baseline) and the save.
+    println!(
+        "timing | prepare_ms={load_ms} tokens_ms={tokens_ms} setup_ms={setup_ms} train_ms={} after_train_ms={eval_ms} validation_ms={validation_ms} save_ms={} total_ms={}",
+        (throughput.elapsed_seconds * 1000.0) as u128,
+        t_save.elapsed().as_millis(),
+        t_begin.elapsed().as_millis()
     );
     Ok(())
 }
