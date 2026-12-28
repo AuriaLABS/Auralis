@@ -164,4 +164,4 @@ El objetivo no es copiar indefinidamente arquitecturas existentes. Primero const
 
 ## Licencia
 
-MIT
+Desde el 28 de diciembre de 2026, el código es **AGPL-3.0-only**, con licencia comercial aparte para quien no quiera cumplir la AGPL. Las versiones anteriores siguen bajo MIT. Los pesos de los modelos no se publican. Todo el detalle está en [LICENSING.md](LICENSING.md).
