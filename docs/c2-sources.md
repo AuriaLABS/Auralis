@@ -22,7 +22,8 @@ se vuelven a comprobar al fijar la revisión.
 
 ## Common Crawl con Auralis-Crawl
 
-Aceptada para C2 (decisión de diciembre de 2026). Los WARC de Common Crawl
+Aceptada para C2 (decisión de diciembre de 2026). El rastreo propio con
+Auralis-Crawl también está permitido, con las mismas condiciones. Los WARC de Common Crawl
 se procesan con [Auralis-Crawl](https://github.com/AuriaLABS/Auralis-Crawl),
 que los lee en streaming sin guardarlos y:
 

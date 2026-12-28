@@ -101,8 +101,13 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
     exclusiones de IA y de minería de datos (`noai`, TDMRep), borra datos
     personales y deja la procedencia de cada documento (URL, fecha, registro
     WARC). Condiciones en [c2-sources.md](docs/c2-sources.md#common-crawl-con-auralis-crawl).
-  - No se rastrea la web por cuenta propia: Common Crawl es un rastreo ya
-    publicado, y Auralis-Crawl solo lo lee.
+  - Se puede rastrear la web por cuenta propia (decisión de diciembre de
+    2026), solo con el rastreador de Auralis-Crawl y sus reglas, que no se
+    pueden desactivar: robots.txt (RFC 9309) y `Crawl-delay`, reservas de
+    minería de datos (TDMRep, `noai`), nada detrás de registro, muro de pago
+    o CAPTCHA, user-agent identificable con contacto para pedir exclusiones,
+    y como mínimo 1 s entre peticiones a un mismo sitio. Lo rastreado pasa por
+    el mismo pipeline y las mismas condiciones que Common Crawl.
 - **Listón:** test por debajo del 5-grama interpolado en cada lengua con peso
   propio, con la misma metodología que C1. Además, una evaluación propia en
   español, que se publica antes de puntuar: completar frases, seguir un hilo
