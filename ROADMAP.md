@@ -80,8 +80,8 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
 ## C2 — Escribe párrafos, en español y otras lenguas
 
 - **Modelo:** 25–50 M parámetros, contexto 512.
-- **Diseño previo:** vocabulario y embeddings compartidos se deciden con un
-  A/B sobre `c1-es` medido en bits por carácter
+- **Diseño previo:** decidido con un A/B sobre `c1-es` medido en bits por
+  carácter: embeddings separados y unos 4k de vocabulario
   ([c2-vocab-experiment.md](docs/c2-vocab-experiment.md)).
 - **Tokenizador:** BPE sobre bytes, de unos 32k tokens, entrenado con la mezcla
   multilingüe. Así ningún texto queda fuera del vocabulario.
@@ -165,8 +165,9 @@ decide después de D4.
 - Dataset manifest v2 (#123, PR #388): identidad verificable del corpus.
 - **Corpus C1:** hecho. `c1-es`: 173 libros de dominio público, 77 M
   caracteres (`scripts/fetch_c1_corpus.sh`).
-- **Corpus C2:** scripts que descargan, filtran (lengua, calidad,
-  duplicados) y escriben shards con su manifest, para cada fuente aceptada.
+- **Corpus C2:** `c2-es` con Wikipedia y FineWeb-2 en español, 1 500 M
+  caracteres en 64 shards (`scripts/fetch_c2_corpus.py`,
+  [dataset.md](docs/dataset.md#corpus-c2-c2-es)). Faltan las demás lenguas.
 - BPE incremental y exacto, en versión sobre bytes, para el tokenizador de C2.
 - Evaluación acotada y paralela (`--eval-windows N`, #401).
 - #124: lectura por shards con reanudación exacta.

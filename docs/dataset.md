@@ -111,6 +111,48 @@ N ventanas repartidas por el split. De punta a punta sobre el corpus completo
 `--eval-windows 256`): 80 s y 2,1 GB de pico; 27,0 M tokens; trigrama
 interpolado en test 3,880 nats/token (validación 3,822).
 
+## Corpus C2 (`c2-es`)
+
+Español para C2 ([ROADMAP](../ROADMAP.md)), de dos conjuntos publicados para
+entrenar modelos, con su procedencia documentada:
+
+| Fuente | Repositorio (Hugging Face) | Licencia | Objetivo |
+|---|---|---|---|
+| Wikipedia en español | `wikimedia/wikipedia`, `20231101.es` | CC BY-SA 4.0 y GFDL | 400 M caracteres |
+| FineWeb-2 español | `HuggingFaceFW/fineweb-2`, `data/spa_Latn/train` | ODC-By 1.0, más los términos de Common Crawl | 1 100 M caracteres |
+
+`scripts/fetch_c2_corpus.py` (Python 3.10+ y `pyarrow`) lo reconstruye:
+
+1. Fija la revisión de cada repositorio y el sha256 de cada parquet en
+   `data/c2-sources.tsv`, con cuántos documentos se leyeron de cada uno. Con la
+   tabla presente, las siguientes ejecuciones leen exactamente lo mismo
+   (`--refresh` toma la revisión actual).
+2. Descarga con reanudación y comprueba el sha256. Borra cada parquet tras
+   leerlo, salvo con `--keep-parquet`.
+3. Normaliza (NFC, saltos de línea, NUL y BOM), quita las secciones finales de
+   referencias de Wikipedia y deja un párrafo por línea, con los documentos
+   separados por una línea vacía.
+4. Filtra: longitud mínima (500 caracteres en Wikipedia, 300 en la web), al
+   menos un 60 % de letras, menos de un 30 % de líneas repetidas, y
+   `language_score` ≥ 0,9 en FineWeb-2, que ya viene filtrado y deduplicado.
+5. Deduplica por texto normalizado entre las dos fuentes; Wikipedia va primero.
+6. Reparte los documentos en 64 shards por su huella, así las dos fuentes
+   quedan mezcladas en todos los splits. Los sha256 de los shards van a
+   `data/c2-shards.tsv`; si una reconstrucción no coincide, falla.
+7. Escribe `data/c2-es.dataset` con `auralis dataset build`: splits 98 / 1 / 1
+   y BPE de 4 000 merges ([decisión de vocabulario](c2-vocab-experiment.md)).
+
+Los textos (`data/c2/`, unos 1,5 GB) no se versionan; las tablas y el manifest
+sí, tras la primera ejecución. Pruebas sin red: `scripts/test_fetch_c2_corpus.py`.
+
+**Atribución.** CC BY-SA y ODC-By obligan a citar las fuentes; el model card
+de C2 las lista con estas tablas.
+
+**Límite actual.** El motor carga el corpus entero y ajusta el BPE sobre todo
+el split de train (pico de unos 23 bytes por carácter con C1). Para 1 500 M
+caracteres hace falta ajustar el BPE sobre una muestra y codificar por shards
+(#124) antes de entrenar.
+
 ## Migración desde v1
 
 `dataset::migrate_v1` construye un v2 a partir del fichero y de la
