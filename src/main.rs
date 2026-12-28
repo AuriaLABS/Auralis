@@ -255,6 +255,9 @@ fn encode_split_cached(tok: &AnyTok, raw: &auralis::experiment::TextSplit, ckpt:
 /// `bits_per_char`, the mean loss per token times the split's tokens per
 /// character, in bits. Unlike the loss per token it compares models with
 /// different tokenizers on the same text.
+/// Most train tokens the n-gram baseline is fitted on.
+const NGRAM_MAX_TRAIN_TOKENS: usize = 100_000_000;
+
 fn evaluate_holdout(
     name: &str,
     gpt: &Gpt,
@@ -738,8 +741,15 @@ fn train(
         None
     } else {
         let test = evaluate_holdout_on("test", &gpt, &split.test, test_chars, holdout.eval_windows, Some(&mut workspace))?;
+        // Los conteos de trigramas crecen con el texto: con c2-es (unos 770 M
+        // tokens) no cabrían en 16 GB. Por encima de NGRAM_MAX_TRAIN_TOKENS se
+        // ajustan sobre el prefijo de train, y se dice; C1 no llega al tope.
+        let fit = &split.train[..split.train.len().min(NGRAM_MAX_TRAIN_TOKENS)];
+        if fit.len() < split.train.len() {
+            println!("ngram | fit_tokens={} of {} (prefijo de train)", fit.len(), split.train.len());
+        }
         let ngram = auralis::ngram::baseline_report(
-            &split.train,
+            fit,
             &split.validation,
             &split.test,
             tok.vocab_size(),
