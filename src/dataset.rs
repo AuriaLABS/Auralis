@@ -80,6 +80,50 @@ pub struct Transform {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preprocess {
     pub bpe_merges: usize,
+    /// `Some(n)`: the BPE is fitted on the first `n` characters of train
+    /// (`fit_on=train_prefix:n`), so a large corpus does not need memory for
+    /// the whole split. `None`: on all of train (`fit_on=train`).
+    pub fit_chars: Option<usize>,
+}
+
+/// `bpe merges=N fit_on=train` or `… fit_on=train_prefix:N`, canonical
+/// (decimal without sign or leading zeros), as [`DatasetManifest::encode`]
+/// writes it.
+fn parse_preprocess(line: &str) -> Option<Preprocess> {
+    let canonical = |text: &str| -> Option<usize> {
+        let n: usize = text.parse().ok()?;
+        (n.to_string() == text).then_some(n)
+    };
+    let (merges, on) = line.strip_prefix("bpe merges=")?.split_once(" fit_on=")?;
+    let fit_chars = match on {
+        "train" => None,
+        _ => Some(canonical(on.strip_prefix("train_prefix:")?).filter(|&n| n > 0)?),
+    };
+    Some(Preprocess { bpe_merges: canonical(merges)?, fit_chars })
+}
+
+impl Preprocess {
+    pub fn new(bpe_merges: usize) -> Self {
+        Self { bpe_merges, fit_chars: None }
+    }
+
+    fn fit_on(&self) -> String {
+        match self.fit_chars {
+            None => "train".into(),
+            Some(n) => format!("train_prefix:{n}"),
+        }
+    }
+
+    /// The text the tokenizer is fitted on.
+    pub fn fit_text<'a>(&self, train: &'a str) -> &'a str {
+        match self.fit_chars {
+            None => train,
+            Some(n) => match train.char_indices().nth(n) {
+                Some((at, _)) => &train[..at],
+                None => train,
+            },
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,13 +281,14 @@ impl DatasetManifest {
             out.push_str(&format!("entry={} {} {:016x}\n", e.path, e.bytes, e.fingerprint));
         }
         out.push_str(&format!(
-            "concat=bytes\nsplit=contiguous_chars train_bits={:08x} validation_bits={:08x}\nsplit_fingerprints=train:{:016x} validation:{:016x} test:{:016x}\npreprocess=bpe merges={} fit_on=train\ncontent_chars={}\ncontent_fingerprint={:016x}\n",
+            "concat=bytes\nsplit=contiguous_chars train_bits={:08x} validation_bits={:08x}\nsplit_fingerprints=train:{:016x} validation:{:016x} test:{:016x}\npreprocess=bpe merges={} fit_on={}\ncontent_chars={}\ncontent_fingerprint={:016x}\n",
             self.split.train.to_bits(),
             self.split.validation.to_bits(),
             self.split_fingerprints.train,
             self.split_fingerprints.validation,
             self.split_fingerprints.test,
             self.preprocess.bpe_merges,
+            self.preprocess.fit_on(),
             self.content_chars,
             self.content_fingerprint,
         ));
@@ -344,11 +389,7 @@ impl DatasetManifest {
             return Err(schema("invalid split_fingerprints"));
         }
         let pre = get("preprocess")?;
-        let merges = pre
-            .strip_prefix("bpe merges=")
-            .and_then(|r| r.strip_suffix(" fit_on=train"))
-            .and_then(|m| m.parse().ok())
-            .ok_or_else(|| schema("invalid preprocess"))?;
+        let preprocess = parse_preprocess(&pre).ok_or_else(|| schema("invalid preprocess"))?;
 
         let m = Self {
             name: valid_name(&get("name")?)?,
@@ -357,7 +398,7 @@ impl DatasetManifest {
             transforms,
             entries,
             split,
-            preprocess: Preprocess { bpe_merges: merges },
+            preprocess,
             content_fingerprint: hex(&get("content_fingerprint")?, "content_fingerprint")?,
             split_fingerprints,
             content_chars: get("content_chars")?.parse().map_err(|_| schema("invalid content_chars"))?,
@@ -467,7 +508,7 @@ mod tests {
                 Transform { name: "unwrap-paragraphs".into(), detail: "one paragraph per line".into() },
             ],
             SplitConfig { train: 0.8, validation: 0.1 },
-            Preprocess { bpe_merges: 64 },
+            Preprocess::new(64),
         )
         .unwrap()
     }
@@ -487,6 +528,27 @@ mod tests {
         let other = DatasetManifest { source: "otra copia".into(), ..m.clone() };
         assert_eq!(other.id(), m.id());
         assert_ne!(other.metadata_fingerprint(), m.metadata_fingerprint());
+        let _ = fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn bpe_fit_prefix_round_trips_canonically() {
+        let d = dir("fitprefix");
+        let m = DatasetManifest { preprocess: Preprocess { bpe_merges: 64, fit_chars: Some(5) }, ..build(&d) };
+        let text = m.encode();
+        assert!(text.contains("\npreprocess=bpe merges=64 fit_on=train_prefix:5\n"));
+        assert_eq!(DatasetManifest::decode(&text).unwrap(), m);
+        // Default manifests keep the old line, so their IDs do not change.
+        assert!(build(&d).encode().contains("\npreprocess=bpe merges=64 fit_on=train\n"));
+        for bad in ["bpe merges=64 fit_on=train_prefix:0", "bpe merges=64 fit_on=train_prefix:05",
+                    "bpe merges=64 fit_on=train_prefix:", "bpe merges=064 fit_on=train",
+                    "bpe merges=64 fit_on=test", "bpe merges=64 fit_on=train_prefix:+5"] {
+            assert_eq!(parse_preprocess(bad), None, "{bad}");
+        }
+        let p = Preprocess { bpe_merges: 1, fit_chars: Some(3) };
+        assert_eq!(p.fit_text("añbcd"), "añb");
+        assert_eq!(p.fit_text("ab"), "ab");
+        assert_eq!(Preprocess::new(1).fit_text("añbcd"), "añbcd");
         let _ = fs::remove_dir_all(d);
     }
 
@@ -535,7 +597,7 @@ mod tests {
     fn paths_are_confined_and_validated() {
         let d = dir("paths");
         let split = SplitConfig { train: 0.8, validation: 0.1 };
-        let p = Preprocess { bpe_merges: 8 };
+        let p = Preprocess::new(8);
         for bad in ["../x.txt", "/etc/passwd", "raw/../../x", "raw/a b.txt", ""] {
             let r = DatasetManifest::build("x", "s", "l", &d, &[bad], vec![], split, p);
             assert!(matches!(r, Err(DatasetError::InvalidPath(_) | DatasetError::MissingEntry(_))), "{bad}: {r:?}");
@@ -552,7 +614,7 @@ mod tests {
         let bytes = fs::read(d.join("raw/a.txt")).unwrap();
         let v1 = fingerprint_bytes(&bytes);
         let split = SplitConfig { train: 0.8, validation: 0.1 };
-        let p = Preprocess { bpe_merges: 64 };
+        let p = Preprocess::new(64);
         let m = migrate_v1("legacy", "manifest v4", "unknown", &d, "raw/a.txt", v1, split, p).unwrap();
         assert_eq!(m.content_fingerprint, v1, "v2 content fingerprint equals the v4 dataset_fingerprint");
         assert_eq!(m.transforms[0].name, "migrated-from-v1");

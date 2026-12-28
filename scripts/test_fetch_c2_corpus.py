@@ -142,11 +142,12 @@ class FetchC2Test(unittest.TestCase):
         if not binary:
             self.skipTest("AURALIS_TEST_BIN no definido")
         stats = self.run_fetch()
-        args = argparse.Namespace(bin=binary, bpe_merges=50)
+        args = argparse.Namespace(bin=binary, bpe_merges=50, bpe_fit_chars=2000)
         fetch.build_manifest(args, stats)
         manifest = fetch.MANIFEST.read_text()
         self.assertIn("name=c2-es", manifest)
         self.assertIn("ODC-By", manifest)
+        self.assertIn("fit_on=train_prefix:2000", manifest)
         subprocess.run([binary, "dataset", "verify", str(fetch.MANIFEST)], check=True,
                        stdout=subprocess.DEVNULL)
 

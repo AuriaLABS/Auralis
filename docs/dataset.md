@@ -140,7 +140,9 @@ entrenar modelos, con su procedencia documentada:
    quedan mezcladas en todos los splits. Los sha256 de los shards van a
    `data/c2-shards.tsv`; si una reconstrucción no coincide, falla.
 7. Escribe `data/c2-es.dataset` con `auralis dataset build`: splits 98 / 1 / 1
-   y BPE de 4 000 merges ([decisión de vocabulario](c2-vocab-experiment.md)).
+   y BPE de 4 000 merges ([decisión de vocabulario](c2-vocab-experiment.md))
+   ajustado sobre los primeros 100 M caracteres de train
+   (`--bpe-fit-chars`, `fit_on=train_prefix:100000000`).
 
 Los textos (`data/c2/`, unos 1,5 GB) no se versionan; las tablas y el manifest
 sí, tras la primera ejecución. Pruebas sin red: `scripts/test_fetch_c2_corpus.py`.
@@ -148,10 +150,12 @@ sí, tras la primera ejecución. Pruebas sin red: `scripts/test_fetch_c2_corpus.
 **Atribución.** CC BY-SA y ODC-By obligan a citar las fuentes; el model card
 de C2 las lista con estas tablas.
 
-**Límite actual.** El motor carga el corpus entero y ajusta el BPE sobre todo
-el split de train (pico de unos 23 bytes por carácter con C1). Para 1 500 M
-caracteres hace falta ajustar el BPE sobre una muestra y codificar por shards
-(#124) antes de entrenar.
+**Memoria.** Con `--dataset` el entrenamiento reutiliza el texto y el split
+verificados sin copiarlos. El BPE se ajusta solo sobre el prefijo y la
+codificación va por trozos de 2 M caracteres en `AURALIS_THREADS` hilos, con
+los mismos tokens que de una vez (`BpeTokenizer::encode_chunked`). Con 300 M
+caracteres sintéticos, 50 M de ajuste y 4 000 merges, el pico fue de 1,8 GB y
+la codificación tardó 22 s en 2 hilos; para `c2-es` se esperan unos 8 GB.
 
 ## Migración desde v1
 

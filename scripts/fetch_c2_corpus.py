@@ -316,6 +316,7 @@ def build_manifest(args, stats):
         "--transform", f"shard-by-hash:{SHARD_COUNT} shards by document hash, mixing sources",
         "--split", "0.98,0.01",
         "--bpe-merges", str(args.bpe_merges),
+        "--bpe-fit-chars", str(args.bpe_fit_chars),
     ] + [f"c2/{i:04d}.txt" for i in range(SHARD_COUNT)]
     subprocess.run(command, check=True)
     log(f"manifest {MANIFEST.name} (wiki {wiki[0] / 1e6:.0f} M, web {web[0] / 1e6:.0f} M caracteres)")
@@ -326,6 +327,9 @@ def main():
     parser.add_argument("--chars-wiki", type=float, default=400e6)
     parser.add_argument("--chars-web", type=float, default=1100e6)
     parser.add_argument("--bpe-merges", type=int, default=4000)
+    # Con 16 GB: el BPE se ajusta sobre los primeros 100 M caracteres de train
+    # (los shards ya mezclan las fuentes) y codifica el resto por trozos.
+    parser.add_argument("--bpe-fit-chars", type=int, default=100_000_000)
     parser.add_argument("--bin", default=str(ROOT / "target" / "release" /
                                              ("auralis.exe" if os.name == "nt" else "auralis")))
     parser.add_argument("--keep-parquet", action="store_true", help="no borrar los parquet descargados")

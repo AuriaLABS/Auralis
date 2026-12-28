@@ -405,19 +405,27 @@ fn train(
     let effective_batch = run
         .effective_batch_size()
         .map_err(|e| format!("configuración inválida: {e}"))?;
-    let text = match (&verified, corpus) {
-        (Some(v), _) => v.text.clone(),
-        (None, Some(path)) => load_corpus_file(path)?,
-        (None, None) => load_corpus(),
+    // Con --dataset se reutilizan el texto y el split ya verificados, sin
+    // copiarlos: con c2-es son 1,5 GB cada uno.
+    let (text, raw_split, preprocess) = match (verified, corpus) {
+        (Some(v), _) => {
+            if v.split.train.len() + v.split.validation.len() + v.split.test.len() != v.text.len() {
+                return Err("el split del run no coincide con el del dataset".into());
+            }
+            (v.text, v.split, Some(v.manifest.preprocess))
+        }
+        (None, Some(path)) => {
+            let text = load_corpus_file(path)?;
+            let split = split_text(&text, run.split_config()).map_err(|e| format!("dataset inválido: {e}"))?;
+            (text, split, None)
+        }
+        (None, None) => {
+            let text = load_corpus();
+            let split = split_text(&text, run.split_config()).map_err(|e| format!("dataset inválido: {e}"))?;
+            (text, split, None)
+        }
     };
     let dataset_fingerprint = fingerprint_bytes(text.as_bytes());
-    let raw_split = split_text(&text, run.split_config())
-        .map_err(|e| format!("dataset inválido: {e}"))?;
-    if let Some(v) = &verified {
-        if auralis::dataset::SplitFingerprints::of(&raw_split) != v.manifest.split_fingerprints {
-            return Err("el split del run no coincide con el del dataset".into());
-        }
-    }
 
     let (mut gpt, tok, saved_adam, resumed, selected_architecture, persist_architecture) =
         if !fresh && ckpt.exists() {
@@ -431,7 +439,11 @@ fn train(
             (g, t, a, true, selected, persist)
         } else {
             let selected = architecture.unwrap_or_default();
-            let (g, t) = new_model(&raw_split.train, &run, selected)?;
+            let fit = preprocess.map_or(raw_split.train.as_str(), |p| p.fit_text(&raw_split.train));
+            if fit.len() < raw_split.train.len() {
+                println!("bpe | fit_on=train_prefix chars={} of {}", fit.chars().count(), raw_split.train.chars().count());
+            }
+            let (g, t) = new_model(fit, &run, selected)?;
             (g, t, None, false, selected, architecture.is_some())
         };
 
@@ -2077,13 +2089,14 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
             Ok(())
         }
         Some("build") => {
-            let usage = "usage: auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...";
+            let usage = "usage: auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] [--bpe-fit-chars N] FILE...";
             let name = args.get(3).ok_or(usage)?;
             let out = PathBuf::from(args.get(4).ok_or(usage)?);
             let (mut source, mut license) = (None, None);
             let mut transforms = Vec::new();
             let mut split = auralis::experiment::SplitConfig::default();
             let mut merges = RunConfig::default().bpe_merges;
+            let mut fit_chars = None;
             let mut files: Vec<String> = Vec::new();
             let mut i = 5;
             while i < args.len() {
@@ -2103,6 +2116,13 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
                         };
                     }
                     "--bpe-merges" => merges = value()?.parse().map_err(|_| "invalid --bpe-merges")?,
+                    "--bpe-fit-chars" => {
+                        let n: usize = value()?.parse().map_err(|_| "invalid --bpe-fit-chars")?;
+                        fit_chars = Some(n).filter(|&n| n > 0);
+                        if fit_chars.is_none() {
+                            return Err("--bpe-fit-chars must be positive".into());
+                        }
+                    }
                     other if other.starts_with("--") => return Err(format!("unknown flag {other}")),
                     other => {
                         files.push(other.to_string());
@@ -2125,7 +2145,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
                 &paths,
                 transforms,
                 split,
-                Preprocess { bpe_merges: merges },
+                Preprocess { bpe_merges: merges, fit_chars },
             )
             .map_err(|e| e.to_string())?;
             fs::write(&out, m.encode()).map_err(|e| e.to_string())?;
