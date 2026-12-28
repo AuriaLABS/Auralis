@@ -20,6 +20,53 @@ se vuelven a comprobar al fijar la revisión.
 | Common Corpus (`PleIAs/common_corpus`) | más de 10 000 M tokens (no publica la cifra exacta) | Dominio público o licencias libres, filtrable por licencia | La parte con derechos más claros: libros, prensa antigua, textos públicos y científicos |
 | API de datos abiertos del BOE | legislación consolidada y sumarios | Condiciones de reutilización del BOE, **por leer** | API REST oficial, en XML, HTML y PDF |
 
+## Common Crawl con Auralis-Crawl
+
+Aceptada para C2 (decisión de diciembre de 2026). Los WARC de Common Crawl
+se procesan con [Auralis-Crawl](https://github.com/AuriaLABS/Auralis-Crawl),
+que los lee en streaming sin guardarlos y:
+
+- descarta las páginas con `X-Robots-Tag`/`<meta name="robots">` `noai` o
+  reserva TDM (`tdm-reservation`);
+- se queda con el contenido principal, sin menús, pies ni avisos de cookies;
+- aplica reglas de calidad tipo Gopher/C4 y descarta el texto de relleno;
+- detecta la lengua con un modelo propio de 23 lenguas entrenado con
+  Wikipedia (99,6 % en párrafos) y deja solo las de C2;
+- borra correos, teléfonos, DNI/NIE e IBAN;
+- deduplica con MinHash entre todos los WARC;
+- guarda por documento la URL, la fecha y el registro WARC de origen.
+
+**Condiciones para entrar en un manifest:**
+
+1. Se usan los términos de uso de Common Crawl; la licencia de cada página
+   es la de su autor y no se redistribuye el texto: el repositorio guarda
+   solo la lista de WARC, el commit de Auralis-Crawl, el sha256 del modelo
+   de idioma y el de cada shard.
+2. Al mezclar, la deduplicación entre fuentes da prioridad, por este orden,
+   a Wikipedia, FineWeb-2 y Common Crawl: entre dos copias se queda la de la
+   fuente con la licencia más clara.
+3. Mismo volcado y mismas opciones de Auralis-Crawl para todo el corpus, para
+   que se pueda reconstruir.
+
+**Medida** (CC-MAIN-2026-30, 8 WARC, en el PC de Víctor con 4 hilos,
+4 min 49 s): 516 374 registros; 49 016 documentos en las lenguas de C2 y
+46 785 tras deduplicar (4,6 % de duplicados entre WARC); 179,7 M de
+caracteres.
+
+| Lengua | Documentos | Caracteres |
+|---|---|---|
+| Inglés | 32 858 | 129,6 M |
+| Francés | 4 540 | 17,9 M |
+| Español | 4 534 | 15,9 M |
+| Portugués | 2 370 | 7,8 M |
+| Italiano | 2 283 | 7,7 M |
+| Catalán | 200 | 0,7 M |
+
+Unos 2 M de caracteres de español por WARC: los 3 000 M de `c2-es` se
+doblarían con unos 1 500 WARC (≈ 15 h en ese PC, limitado por la descarga).
+El catalán sale muy poco: para C2 hay que sacarlo de Wikipedia y CATalog.
+Falta medir el solape con FineWeb-2, que sale de los mismos rastreos.
+
 ## Demás lenguas de C2
 
 | Lengua | Fuente propuesta | Licencia | Estado |
@@ -46,7 +93,8 @@ FineWeb-2, FinePDFs y, en parte, HPLT salen de Common Crawl. Al mezclarlos no
 basta la deduplicación de cada uno: hace falta una entre fuentes, con un
 orden de prioridad fijo. `fetch_c2_corpus.py` ya deduplica por texto exacto
 entre Wikipedia y FineWeb-2; la deduplicación aproximada (MinHash) está en
-[Auralis-Crawl](https://github.com/AuriaLABS/Auralis-Crawl).
+[Auralis-Crawl](https://github.com/AuriaLABS/Auralis-Crawl) (`dedup`, con
+prioridad por el orden de los directorios).
 
 ## Audio (C4)
 

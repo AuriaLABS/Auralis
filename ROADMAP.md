@@ -96,7 +96,13 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
   - El texto en bruto no se sube al repositorio: solo los manifests y los
     scripts que lo reconstruyen.
   - El model card lista las fuentes y sus obligaciones de atribución.
-  - No se rastrea la web por cuenta propia.
+  - También se acepta Common Crawl procesado con nuestra herramienta,
+    [Auralis-Crawl](https://github.com/AuriaLABS/Auralis-Crawl): respeta las
+    exclusiones de IA y de minería de datos (`noai`, TDMRep), borra datos
+    personales y deja la procedencia de cada documento (URL, fecha, registro
+    WARC). Condiciones en [c2-sources.md](docs/c2-sources.md#common-crawl-con-auralis-crawl).
+  - No se rastrea la web por cuenta propia: Common Crawl es un rastreo ya
+    publicado, y Auralis-Crawl solo lo lee.
 - **Listón:** test por debajo del 5-grama interpolado en cada lengua con peso
   propio, con la misma metodología que C1. Además, una evaluación propia en
   español, que se publica antes de puntuar: completar frases, seguir un hilo
