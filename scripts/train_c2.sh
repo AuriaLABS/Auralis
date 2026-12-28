@@ -16,6 +16,7 @@
 #   LR             peak learning rate (default 0.0006)
 #   EVAL_WINDOWS   holdout windows per evaluation (default 1024)
 #   DATASET, ARCH  another manifest or architecture file (tests)
+#   RETRY_SLEEP    seconds before retrying a segment after a GPU failure (30)
 #
 # First a short dry run: it counts the tokens (total steps = one pass over
 # train), measures speed and memory, and leaves the token cache that every
@@ -119,11 +120,23 @@ while (( DONE < TOTAL )); do
   log=$OUT/segment-$(printf '%06d' $((DONE + steps))).log
   holdout=(--skip-test)
   (( DONE + steps >= TOTAL )) && holdout=()
-  if (( DONE == 0 )); then
-    "$RUN_BIN" train-fresh "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" "${holdout[@]}" > "$log" 2>&1 || true
-  else
-    "$RUN_BIN" train "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" "${holdout[@]}" > "$log" 2>&1 || true
-  fi
+  # A GPU that stops answering (a driver reset) ends the process with an
+  # error after AURALIS_GPU_TIMEOUT_S; the segment is then run again from the
+  # same checkpoint, up to 3 times. Any other failure stops the script.
+  for attempt in 1 2 3 4; do
+    if (( DONE == 0 )); then
+      "$RUN_BIN" train-fresh "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" "${holdout[@]}" > "$log" 2>&1 && break
+    else
+      "$RUN_BIN" train "$steps" "$CKPT" "$SEED" "$BATCH" 1 "${CONFIGS[@]}" "${holdout[@]}" > "$log" 2>&1 && break
+    fi
+    if (( attempt < 4 )) && grep -qE "la GPU no respondió|Device lost|device lost|fallo al leer el resultado de la GPU" "$log"; then
+      cp "$log" "$log.fallo-$attempt"
+      echo "c2 | la GPU falló en el tramo hasta $((DONE + steps)); reintento $attempt de 3 en 30 s ($(date +%H:%M))"
+      sleep ${RETRY_SLEEP:-30}
+      continue
+    fi
+    break
+  done
   check_result "$log" "$((DONE + steps))"
   check_checkpoint "$CKPT" "$((DONE + steps))"
   DONE=$((DONE + steps))

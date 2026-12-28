@@ -1536,9 +1536,7 @@ impl GpuTrainer {
             let mut enc = self.device.create_command_encoder(&Default::default());
             self.encode_step(&mut enc);
             self.queue.submit([enc.finish()]);
-            self.device
-                .poll(wgpu::PollType::wait_indefinitely())
-                .map_err(|e| GpuError::Readback(e.to_string()))?;
+            crate::gpu_wgpu::wait_gpu(&self.device)?;
             times.push(start.elapsed().as_secs_f64());
         }
         Ok(times)
@@ -1701,9 +1699,7 @@ impl GpuTrainer {
                     }
                 }
                 self.queue.submit([enc.finish()]);
-                self.device
-                    .poll(wgpu::PollType::wait_indefinitely())
-                    .map_err(|e| GpuError::Readback(e.to_string()))?;
+                crate::gpu_wgpu::wait_gpu(&self.device)?;
                 best = best.min(start.elapsed().as_secs_f64() / reps as f64);
             }
             let name = KERNELS[op.kernel as usize].1;
@@ -1727,9 +1723,7 @@ fn read_back(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<f32>, GpuE
     slice.map_async(wgpu::MapMode::Read, move |r| {
         let _ = tx.send(r);
     });
-    device
-        .poll(wgpu::PollType::wait_indefinitely())
-        .map_err(|e| GpuError::Readback(e.to_string()))?;
+    crate::gpu_wgpu::wait_gpu(device)?;
     rx.recv()
         .map_err(|e| GpuError::Readback(e.to_string()))?
         .map_err(|e| GpuError::Readback(e.to_string()))?;
