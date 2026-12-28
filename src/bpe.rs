@@ -8,6 +8,11 @@ use std::collections::HashMap;
 
 const UNK: &str = "<|unk|>";
 
+/// Texts longer than this (in bytes) are encoded in chunks of about this many
+/// characters. Each chunk needs about 23 bytes per character while it is
+/// encoded.
+pub const ENCODE_CHUNK_CHARS: usize = 1 << 21;
+
 #[derive(Clone, Debug)]
 pub struct BpeTokenizer {
     pub itos: Vec<String>,
@@ -74,7 +79,78 @@ impl BpeTokenizer {
     /// Applies every merge in order, each left to right without overlaps,
     /// then maps tokens to ids (`<|unk|>` for strings outside the vocab).
     /// Identical to rewriting the whole sequence once per merge.
+    ///
+    /// Long texts are encoded in chunks of about [`ENCODE_CHUNK_CHARS`]
+    /// characters on `AURALIS_THREADS` threads, with the same result: see
+    /// [`BpeTokenizer::encode_chunked`].
     pub fn encode(&self, text: &str) -> Vec<usize> {
+        if text.len() <= ENCODE_CHUNK_CHARS {
+            return self.encode_whole(text);
+        }
+        self.encode_chunked(text, ENCODE_CHUNK_CHARS, crate::threads::effective_threads(None))
+    }
+
+    /// Encodes `text` in pieces of at least `chunk_chars` characters, cut only
+    /// between two characters `x`, `y` such that no vocabulary string contains
+    /// `xy`. Every token the whole-text encoding forms is a single character
+    /// or a vocabulary string, so none can span such a cut, no occurrence of
+    /// a merge pair straddles it, and the left-to-right choices on each side
+    /// are independent: the tokens are exactly those of encoding the whole
+    /// text at once. Memory is bounded by `threads` chunks, not by the text.
+    pub fn encode_chunked(&self, text: &str, chunk_chars: usize, threads: usize) -> Vec<usize> {
+        use std::collections::HashSet;
+        let joined: HashSet<(char, char)> = self
+            .itos
+            .iter()
+            .flat_map(|s| {
+                let chars: Vec<char> = s.chars().collect();
+                chars.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
+            })
+            .collect();
+        let mut cuts = vec![0usize];
+        let (mut count, mut prev) = (0usize, None::<char>);
+        for (at, c) in text.char_indices() {
+            if count >= chunk_chars.max(1) {
+                if let Some(p) = prev {
+                    if !joined.contains(&(p, c)) {
+                        cuts.push(at);
+                        count = 0;
+                    }
+                }
+            }
+            count += 1;
+            prev = Some(c);
+        }
+        cuts.push(text.len());
+        let pieces: Vec<&str> = cuts.windows(2).map(|w| &text[w[0]..w[1]]).collect();
+        let threads = threads.clamp(1, pieces.len().max(1));
+        let mut parts: Vec<Vec<usize>> = vec![Vec::new(); pieces.len()];
+        if threads == 1 {
+            for (part, piece) in parts.iter_mut().zip(&pieces) {
+                *part = self.encode_whole(piece);
+            }
+        } else {
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let done = std::sync::Mutex::new(&mut parts);
+            std::thread::scope(|scope| {
+                for _ in 0..threads {
+                    scope.spawn(|| loop {
+                        let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(piece) = pieces.get(i) else { break };
+                        let tokens = self.encode_whole(piece);
+                        done.lock().expect("encode worker panicked")[i] = tokens;
+                    });
+                }
+            });
+        }
+        let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum());
+        for part in parts {
+            out.extend(part);
+        }
+        out
+    }
+
+    fn encode_whole(&self, text: &str) -> Vec<usize> {
         let mut seq = Sequence::new(text);
         for (a, b) in &self.merges {
             // A side that never formed in this text: the pair cannot occur.
@@ -227,6 +303,36 @@ impl Sequence {
 #[cfg(test)]
 mod tests {
     use super::{BpeTokenizer, UNK};
+
+    #[test]
+    fn chunked_encoding_is_identical() {
+        let alphabets: [&[char]; 3] = [&['a', 'b', ' '], &['a', 'b', 'c', 'ñ', ' ', '\n'], &['x', 'x', 'y', '\n', '\n']];
+        for (k, alphabet) in alphabets.iter().enumerate() {
+            for seed in 0..6u64 {
+                let text = pseudo_text(seed * 7 + k as u64, 3000, alphabet);
+                let t = BpeTokenizer::fit(&text[..1500], 40);
+                let whole = t.encode_whole(&text);
+                // Text with characters the tokenizer never saw, too.
+                let other = format!("{text}zé{text}");
+                let whole_other = t.encode_whole(&other);
+                for chunk in [1, 2, 3, 17, 100, 999] {
+                    for threads in [1, 3] {
+                        assert_eq!(t.encode_chunked(&text, chunk, threads), whole, "chunk {chunk}");
+                        assert_eq!(t.encode_chunked(&other, chunk, threads), whole_other);
+                    }
+                }
+            }
+        }
+        let t = BpeTokenizer::fit("", 4);
+        assert!(t.encode_chunked("", 3, 2).is_empty());
+        // Real Spanish prose with many merges, cut every few hundred characters.
+        let quijote = include_str!("../data/quijote-i-x.txt");
+        let t = BpeTokenizer::fit(&quijote[..60_000], 300);
+        let whole = t.encode_whole(quijote);
+        for chunk in [50, 400, 5000] {
+            assert_eq!(t.encode_chunked(quijote, chunk, 4), whole, "chunk {chunk}");
+        }
+    }
 
     fn apply_merge(tokens: Vec<String>, a: &str, b: &str, merged: &str) -> Vec<String> {
         let mut out = Vec::with_capacity(tokens.len());
