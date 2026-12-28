@@ -121,3 +121,27 @@ Con 8k, donde se ve el fallo, y dos semillas cada una:
 - `m8000-tied+emblr01`: el embedding a 0,1 × el learning rate
   (`--embedding-lr-scale 0.1`, experimental: no se guarda, el script lo pasa
   en cada tramo).
+
+## Resultados de la segunda tanda (semilla 659918)
+
+| Variante | Validación | Test (bits/carácter) |
+|---|---:|---:|
+| m4000-untied (media de 3 semillas, referencia) | 1,5815 | 1,666 ± 0,008 |
+| m8000-tied (media de 3 semillas) | — | 1,726 |
+| m8000-untied+zeroinit | 1,8167 | 1,899 |
+| m8000-tied+scaled | 1,8659 | 1,946 |
+| m8000-tied+emblr01 | 2,0422 | 2,118 |
+
+La semilla 1 no se ejecutó: con diferencias de 0,2–0,4 bits por carácter
+frente a una desviación entre semillas de 0,008 no cambiaría el orden.
+
+## Decisión para C2
+
+- **Embeddings separados, vocabulario de unos 4k** (4 000 merges). Ninguna
+  receta para la capa de salida recupera los vocabularios de 8k; la mejor
+  (salida a cero) queda 0,23 bits por carácter por detrás.
+- Bajar la tasa de aprendizaje de los embeddings es lo peor: apenas aprenden.
+- **Alcance:** medido con 14 M parámetros y 77 M caracteres. C2 tiene unos
+  46 M parámetros y 20 veces más texto, así que un vocabulario mayor podría
+  rendir mejor allí. Se volverá a medir con un tramo corto de 8k sobre
+  `c2-es` antes de fijar el tokenizador de C3.
