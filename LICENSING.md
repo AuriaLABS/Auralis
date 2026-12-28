@@ -13,7 +13,7 @@ licencia comercial, el contrato que se firme.
   AuriaLABS (contacto: [@kalekoi](https://github.com/kalekoi) en GitHub).
 - **Versiones anteriores.** Lo publicado hasta el commit `c31da60` incluido se
   publicó bajo MIT y sigue bajo MIT para quien lo obtuvo.
-- **Titular.** Copyright (C) 2026 kalekói (AuriaLABS). Todo el código lo ha
+- **Titular.** Copyright (C) 2026 Víctor Hermida Prada (kalekói, AuriaLABS). Todo el código lo ha
   escrito el mantenedor o se ha generado a petición suya.
 - **Dependencias.** Las dependencias de Rust son MIT, Apache-2.0 o BSD,
   compatibles con la AGPL. La fuente de `web/dist` va bajo SIL OFL
