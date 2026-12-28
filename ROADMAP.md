@@ -248,6 +248,14 @@ y post-tag ([post-tag.md](docs/post-tag.md)).
 
 #146 auditoría de parsers, #92 errores estables, #126 migraciones de formatos.
 
+## 7. Seguridad y control (desde C6)
+
+Antes de que el modelo actúe con herramientas o se mejore a sí mismo:
+evaluaciones de seguridad propias que se fijan antes de entrenar, permisos
+explícitos para cada herramienta (ya hay contrato de permisos del agente),
+registro auditable de lo que hace, y la regla de que ningún hito se publica si
+empeora una evaluación de seguridad.
+
 ---
 
 # Qué se reactiva y cuándo
@@ -333,14 +341,6 @@ técnico del motor: [docs/ENGINE_ARCHITECTURE.md](docs/ENGINE_ARCHITECTURE.md).
 7. **Mejora controlada del propio sistema:** candidatos de Auralis, decisión
    de una evaluación independiente.
 8. **Capacidades de frontera,** afirmadas solo con datos reproducibles.
-
-## 7. Seguridad y control (desde C6)
-
-Antes de que el modelo actúe con herramientas o se mejore a sí mismo:
-evaluaciones de seguridad propias que se fijan antes de entrenar, permisos
-explícitos para cada herramienta (ya hay contrato de permisos del agente),
-registro auditable de lo que hace, y la regla de que ningún hito se publica si
-empeora una evaluación de seguridad.
 
 # Regla de oro
 
