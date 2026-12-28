@@ -5,7 +5,7 @@ edition = "2021"
 default-run = "auralis"
 authors = ["Auralis — diseñado por IA"]
 description = "Motor cognitivo mínimo: transformer decoder-only desde cero en Rust"
-license = "MIT"
+license = "AGPL-3.0-only"
 
 [features]
 default = []

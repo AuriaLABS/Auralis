@@ -4,7 +4,7 @@
 
 What a v1 source/binary drop must contain before it can be published.
 
-- LICENSE is MIT and ships with the artifact;
+- LICENSE is AGPL-3.0-only (see LICENSING.md) and ships with the artifact;
 - checksums and the release manifest travel with the payload;
 - missing license or checksum blocks publish;
 - secrets in artifact metadata fail closed;

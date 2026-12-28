@@ -255,8 +255,9 @@ se mide contra el olvido de lo aprendido antes.
 
 ## 5. Release
 
-**v1.0 = plataforma reproducible + modelo C1 publicado**, con los checkpoints
-como adjuntos. Las herramientas ya existen ([rc-gate.md](docs/rc-gate.md),
+**v1.0 = plataforma reproducible + modelo C1 evaluado**. Los pesos son privados
+(decisión de diciembre de 2026, [LICENSING.md](LICENSING.md)): la release publica
+la evidencia y el hash del checkpoint elegido, no el fichero. Las herramientas ya existen ([rc-gate.md](docs/rc-gate.md),
 [baselines.md](docs/baselines.md)): #121, #122, freeze, candidato con umbrales
 publicados antes de puntuar, soak, go/no-go humano ([rc.md](docs/rc.md)), tag
 y post-tag ([post-tag.md](docs/post-tag.md)).

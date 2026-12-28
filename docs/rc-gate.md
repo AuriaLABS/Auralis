@@ -82,7 +82,7 @@ Release), así que el gate de capacidad de la v1 es la evidencia de C1.
 - `--c1 FILE` aplica ese snapshot; ausente sigue pending; no entrena ni evalúa;
 - línea `seed=N test=F bar=F checkpoint=<16 hex> [published=true|false]`, copiada de [c1-evidence.md](c1-evidence.md);
 - al menos 3 semillas distintas (`C1_MIN_SEEDS`), un solo listón y todas con test ≤ listón → pass;
-- exactamente un checkpoint publicado: el que va adjunto a la release;
+- exactamente un checkpoint publicado: el que identifica la release por su hash. Los pesos son privados y no se adjuntan ([LICENSING.md](../LICENSING.md));
 - menos semillas, listones distintos, una semilla por encima o 0/varios publicados → fail-closed;
 - `C1_RELEASE_SCHEMA_VERSION = 1`; la snapshot de la v1.0 está en `release/v1.0/c1` y un test comprueba que coincide con `docs/c1-evidence.md`.
 

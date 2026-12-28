@@ -1,7 +1,7 @@
 //! #303 packaging and install-smoke contract.
 
 pub const PACKAGING_SCHEMA_VERSION: u32 = 1;
-pub const LICENSE_ID: &str = "MIT";
+pub const LICENSE_ID: &str = "AGPL-3.0-only";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -45,7 +45,7 @@ mod tests {
 
     #[test]
     fn license_blocks_publish_and_smoke_rejects_dev_tree() {
-        assert_eq!(LICENSE_ID, "MIT");
+        assert_eq!(LICENSE_ID, "AGPL-3.0-only");
         assert!(layout().iter().any(|s| s.name == "LICENSE"));
         assert!(publish_ok(true, true, false));
         assert!(!publish_ok(false, true, false));
@@ -69,7 +69,7 @@ mod tests {
         }
         assert!(root.join("LICENSE").is_file(), "missing LICENSE");
         let license = fs::read_to_string(root.join("LICENSE")).expect("LICENSE");
-        assert!(license.contains("MIT License"));
+        assert!(license.contains("GNU AFFERO GENERAL PUBLIC LICENSE"));
         let readme = fs::read_to_string(root.join("README.md")).expect("README.md");
         assert!(readme.contains("docs/packaging.md"));
         let versions = fs::read_to_string(root.join("docs/versions.md")).expect("versions.md");
