@@ -149,6 +149,8 @@ entrenar modelos, con su procedencia documentada:
 
 Los textos (`data/c2/`) no se versionan; las tablas y el manifest sí.
 
+Fuentes revisadas para ampliarlo y para las demás lenguas: [c2-sources.md](c2-sources.md).
+
 **Construcción (2026-12-28):** `c2-es@58c1ff68f18ebab1`, 3 000 M caracteres
 (3,06 GB) en 64 shards: 304 442 artículos de Wikipedia de sus 13 parquet y
 530 921 documentos de los 4 primeros de FineWeb-2. Una primera construcción

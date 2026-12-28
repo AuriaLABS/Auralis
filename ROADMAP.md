@@ -165,7 +165,8 @@ Ahora tienen que funcionar con máquinas reales.
 - **Corpus C2:** `c2-es` con Wikipedia y FineWeb-2 en español, 3 000 M
   caracteres en 64 shards; entrenamiento con `scripts/train_c2.sh` (12 × 512,
   contexto 512, una pasada) (`scripts/fetch_c2_corpus.py`,
-  [dataset.md](docs/dataset.md#corpus-c2-c2-es)). Faltan las demás lenguas.
+  [dataset.md](docs/dataset.md#corpus-c2-c2-es)). Faltan las demás lenguas:
+  fuentes candidatas y descartadas en [c2-sources.md](docs/c2-sources.md).
 - BPE incremental y exacto, en versión sobre bytes, para el tokenizador de C2.
 - Evaluación acotada y paralela (`--eval-windows N`, #401).
 - #124: lectura por shards con reanudación exacta.
