@@ -155,21 +155,49 @@ fn matmul(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: 
         ke = min(u.a.y, kb + u.c.z);
     }
     let tiles = (ke - kb + BK - 1u) / BK;
+    // Fixed slots per thread; the next k-tile is read into registers while
+    // this one is multiplied (as in matmul_big). Same sums, same order.
+    var sa_slot: array<u32, 4>;
+    var sb_slot: array<u32, 4>;
+    var a_row: array<u32, 4>;
+    var a_k: array<u32, 4>;
+    var b_col: array<u32, 4>;
+    var b_k: array<u32, 4>;
+    for (var r = 0u; r < 4u; r = r + 1u) {
+        let e = tid + r * 256u;
+        // Walk memory contiguously in whichever layout A and B are stored.
+        var ii = e / BK;
+        var ka = e % BK;
+        if (u.a.w == 2u) { ii = e % BM; ka = e / BM; }
+        sa_slot[r] = ka * BM + ii;
+        a_row[r] = row0 + ii;
+        a_k[r] = ka;
+        var jj = e % BM;
+        var kk_b = e / BM;
+        if (u.a.w == 1u) { jj = e / BK; kk_b = e % BK; }
+        sb_slot[r] = kk_b * BM + jj;
+        b_col[r] = col0 + jj;
+        b_k[r] = kk_b;
+    }
+    var pa: array<f32, 4>;
+    var pb: array<f32, 4>;
+    for (var r = 0u; r < 4u; r = r + 1u) {
+        pa[r] = mm_a(a_row[r], kb + a_k[r], ke);
+        pb[r] = mm_b(kb + b_k[r], b_col[r], ke);
+    }
     for (var t = 0u; t < tiles; t = t + 1u) {
-        let k0 = kb + t * BK;
         for (var r = 0u; r < 4u; r = r + 1u) {
-            let e = tid + r * 256u;
-            // Walk memory contiguously in whichever layout A and B are stored.
-            var ii = e / BK;
-            var ka = e % BK;
-            if (u.a.w == 2u) { ii = e % BM; ka = e / BM; }
-            sa[ka * BM + ii] = mm_a(row0 + ii, k0 + ka, ke);
-            var jj = e % BM;
-            var kk_b = e / BM;
-            if (u.a.w == 1u) { jj = e / BK; kk_b = e % BK; }
-            sb[kk_b * BM + jj] = mm_b(k0 + kk_b, col0 + jj, ke);
+            sa[sa_slot[r]] = pa[r];
+            sb[sb_slot[r]] = pb[r];
         }
         workgroupBarrier();
+        if (t + 1u < tiles) {
+            let k1 = kb + (t + 1u) * BK;
+            for (var r = 0u; r < 4u; r = r + 1u) {
+                pa[r] = mm_a(a_row[r], k1 + a_k[r], ke);
+                pb[r] = mm_b(k1 + b_k[r], b_col[r], ke);
+            }
+        }
         for (var kk = 0u; kk < BK; kk = kk + 1u) {
             let bo = kk * BM + l.x;
             let bv = vec4<f32>(sb[bo], sb[bo + 16u], sb[bo + 32u], sb[bo + 48u]);
@@ -308,20 +336,47 @@ fn bmm(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec
     var acc2 = vec4<f32>(0.0);
     var acc3 = vec4<f32>(0.0);
     let tiles = (u.a.y + BK - 1u) / BK;
+    // Register prefetch of the next k-tile, as in matmul. Same sums, same order.
+    var sa_slot: array<u32, 4>;
+    var sb_slot: array<u32, 4>;
+    var a_row: array<u32, 4>;
+    var a_k: array<u32, 4>;
+    var b_col: array<u32, 4>;
+    var b_k: array<u32, 4>;
+    for (var r = 0u; r < 4u; r = r + 1u) {
+        let e = tid + r * 256u;
+        var ii = e / BK;
+        var ka = e % BK;
+        if (u.a.w == 2u) { ii = e % BM; ka = e / BM; }
+        sa_slot[r] = ka * BM + ii;
+        a_row[r] = row0 + ii;
+        a_k[r] = ka;
+        var jj = e % BM;
+        var kb = e / BM;
+        if (u.a.w == 1u) { jj = e / BK; kb = e % BK; }
+        sb_slot[r] = kb * BM + jj;
+        b_col[r] = col0 + jj;
+        b_k[r] = kb;
+    }
+    var pa: array<f32, 4>;
+    var pb: array<f32, 4>;
+    for (var r = 0u; r < 4u; r = r + 1u) {
+        pa[r] = bm_a(z, a_row[r], a_k[r]);
+        pb[r] = bm_b(z, b_k[r], b_col[r]);
+    }
     for (var t = 0u; t < tiles; t = t + 1u) {
-        let k0 = t * BK;
         for (var r = 0u; r < 4u; r = r + 1u) {
-            let e = tid + r * 256u;
-            var ii = e / BK;
-            var ka = e % BK;
-            if (u.a.w == 2u) { ii = e % BM; ka = e / BM; }
-            sa[ka * BM + ii] = bm_a(z, row0 + ii, k0 + ka);
-            var jj = e % BM;
-            var kb = e / BM;
-            if (u.a.w == 1u) { jj = e / BK; kb = e % BK; }
-            sb[kb * BM + jj] = bm_b(z, k0 + kb, col0 + jj);
+            sa[sa_slot[r]] = pa[r];
+            sb[sb_slot[r]] = pb[r];
         }
         workgroupBarrier();
+        if (t + 1u < tiles) {
+            let k1 = (t + 1u) * BK;
+            for (var r = 0u; r < 4u; r = r + 1u) {
+                pa[r] = bm_a(z, a_row[r], k1 + a_k[r]);
+                pb[r] = bm_b(z, k1 + b_k[r], b_col[r]);
+            }
+        }
         for (var kk = 0u; kk < BK; kk = kk + 1u) {
             let bo = kk * BM + l.x;
             let bv = vec4<f32>(sb[bo], sb[bo + 16u], sb[bo + 32u], sb[bo + 48u]);
@@ -378,20 +433,51 @@ fn matmul_big(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id)
         ke = min(u.a.y, kb + u.c.z);
     }
     let tiles = (ke - kb + BK - 1u) / BK;
+    // Each thread moves the same 8 elements of A and of B in every k-tile:
+    // their shared-memory slots and offsets are fixed, so compute them once.
+    // The next tile is read into registers while this one is multiplied,
+    // which hides the latency of global memory. Same products, same k order
+    // per cell: the result is unchanged.
+    var sa_slot: array<u32, 8>;
+    var sb_slot: array<u32, 8>;
+    var a_row: array<u32, 8>;
+    var a_k: array<u32, 8>;
+    var b_col: array<u32, 8>;
+    var b_k: array<u32, 8>;
+    for (var r = 0u; r < 8u; r = r + 1u) {
+        let e = tid + r * 256u;
+        var ii = e / BK;
+        var ka = e % BK;
+        if (u.a.w == 2u) { ii = e % BB; ka = e / BB; }
+        sa_slot[r] = ka * 128u + ii;
+        a_row[r] = row0 + ii;
+        a_k[r] = ka;
+        var jj = e % BB;
+        var kk_b = e / BB;
+        if (u.a.w == 1u) { jj = e / BK; kk_b = e % BK; }
+        sb_slot[r] = kk_b * 128u + jj;
+        b_col[r] = col0 + jj;
+        b_k[r] = kk_b;
+    }
+    var pa: array<f32, 8>;
+    var pb: array<f32, 8>;
+    for (var r = 0u; r < 8u; r = r + 1u) {
+        pa[r] = mm_a(a_row[r], kb + a_k[r], ke);
+        pb[r] = mm_b(kb + b_k[r], b_col[r], ke);
+    }
     for (var t = 0u; t < tiles; t = t + 1u) {
-        let k0 = kb + t * BK;
         for (var r = 0u; r < 8u; r = r + 1u) {
-            let e = tid + r * 256u;
-            var ii = e / BK;
-            var ka = e % BK;
-            if (u.a.w == 2u) { ii = e % BB; ka = e / BB; }
-            ta4[ka * 32u + ii / 4u][ii % 4u] = mm_a(row0 + ii, k0 + ka, ke);
-            var jj = e % BB;
-            var kk_b = e / BB;
-            if (u.a.w == 1u) { jj = e / BK; kk_b = e % BK; }
-            tb4[kk_b * 32u + jj / 4u][jj % 4u] = mm_b(k0 + kk_b, col0 + jj, ke);
+            ta4[sa_slot[r] / 4u][sa_slot[r] % 4u] = pa[r];
+            tb4[sb_slot[r] / 4u][sb_slot[r] % 4u] = pb[r];
         }
         workgroupBarrier();
+        if (t + 1u < tiles) {
+            let k1 = kb + (t + 1u) * BK;
+            for (var r = 0u; r < 8u; r = r + 1u) {
+                pa[r] = mm_a(a_row[r], k1 + a_k[r], ke);
+                pb[r] = mm_b(k1 + b_k[r], b_col[r], ke);
+            }
+        }
         for (var kk = 0u; kk < BK; kk = kk + 1u) {
             let a0 = ta4[kk * 32u + l.y];
             let a1 = ta4[kk * 32u + 16u + l.y];
