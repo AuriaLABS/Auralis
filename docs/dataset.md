@@ -149,8 +149,11 @@ entrenar modelos, con su procedencia documentada:
 
 Los textos (`data/c2/`) no se versionan; las tablas y el manifest sí.
 
-Una primera construcción (1 500 M caracteres, solo el primer parquet de cada
-fuente) se sustituyó por esta, más grande y variada, el mismo día.
+**Construcción (2026-12-28):** `c2-es@58c1ff68f18ebab1`, 3 000 M caracteres
+(3,06 GB) en 64 shards: 304 442 artículos de Wikipedia de sus 13 parquet y
+530 921 documentos de los 4 primeros de FineWeb-2. Una primera construcción
+de 1 500 M, solo con el primer parquet de cada fuente, se sustituyó por esta
+el mismo día.
 
 **Atribución.** CC BY-SA y ODC-By obligan a citar las fuentes; el model card
 de C2 las lista con estas tablas.
