@@ -116,6 +116,18 @@ pub fn fingerprint_bytes(bytes: &[u8]) -> u64 {
     h
 }
 
+/// [`fingerprint_bytes`] of the concatenation of `parts`, without building it.
+pub fn fingerprint_parts(parts: &[&[u8]]) -> u64 {
+    let mut h = 0xcbf29ce484222325u64;
+    for part in parts {
+        for &b in *part {
+            h ^= b as u64;
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+    h
+}
+
 pub fn fingerprint_tokens(tokens: &[usize]) -> u64 {
     let mut h = 0xcbf29ce484222325u64;
     for &token in tokens {
@@ -167,9 +179,15 @@ impl ExperimentIdentity {
     }
 
     pub fn from_raw(seed: u64, raw_text: &str, split: &TokenSplit) -> Self {
+        Self::from_fingerprint(seed, fingerprint_bytes(raw_text.as_bytes()), split)
+    }
+
+    /// As [`ExperimentIdentity::from_raw`], with the text's fingerprint
+    /// already computed, so the text itself need not be kept.
+    pub fn from_fingerprint(seed: u64, dataset_fingerprint: u64, split: &TokenSplit) -> Self {
         Self {
             seed,
-            dataset_fingerprint: fingerprint_bytes(raw_text.as_bytes()),
+            dataset_fingerprint,
             train_tokens: split.train.len(),
             validation_tokens: split.validation.len(),
             test_tokens: split.test.len(),
@@ -224,6 +242,16 @@ mod tests {
         assert_eq!(a, b);
         assert!(a.iter().all(|&x| x < 17));
         assert!(a.windows(2).any(|w| w[0] != w[1]));
+    }
+
+    #[test]
+    fn fingerprint_of_parts_is_that_of_the_concatenation() {
+        let text = "añbc\ndef ghí";
+        for cut in [0, 1, 3, 6, text.len()] {
+            let (a, b) = text.split_at(cut);
+            assert_eq!(fingerprint_parts(&[a.as_bytes(), b.as_bytes()]), fingerprint_bytes(text.as_bytes()));
+        }
+        assert_eq!(fingerprint_parts(&[]), fingerprint_bytes(b""));
     }
 
     #[test]

@@ -94,7 +94,8 @@ class FetchC2Test(unittest.TestCase):
         self.tmp.cleanup()
 
     def run_fetch(self, **kw):
-        args = argparse.Namespace(chars_wiki=1e9, chars_web=1e9, bpe_merges=50, bin="",
+        args = argparse.Namespace(chars_wiki=1e9, chars_web=1e9, files_wiki=13, files_web=4,
+                                  bpe_merges=50, bin="",
                                   keep_parquet=False, refresh=False, manifest_only=False)
         for k, v in kw.items():
             setattr(args, k, v)
@@ -127,7 +128,7 @@ class FetchC2Test(unittest.TestCase):
             self.run_fetch()
 
     def test_char_limit_is_pinned(self):
-        stats = self.run_fetch(chars_wiki=2000, chars_web=1500)
+        stats = self.run_fetch(chars_wiki=2000, chars_web=1500, files_wiki=1, files_web=1)
         self.assertGreaterEqual(stats["wiki"][0], 2000)
         self.assertLess(stats["wiki"][1], 30)
         pins = fetch.SOURCES_TSV.read_text()
@@ -136,6 +137,14 @@ class FetchC2Test(unittest.TestCase):
         # Otro límite no cambia nada mientras la tabla esté fijada.
         self.run_fetch(chars_wiki=1e9, chars_web=1e9)
         self.assertEqual(self.shards(), before)
+
+    def test_target_is_spread_over_files(self):
+        stats = self.run_fetch(chars_web=3000, files_web=2)
+        rows = [l.split("\t") for l in fetch.SOURCES_TSV.read_text().splitlines() if l.startswith("web")]
+        self.assertEqual(len(rows), 2)
+        # Unos 1 500 caracteres de cada fichero, no todo del primero.
+        self.assertTrue(all(0 < int(r[-1]) < 15 for r in rows), rows)
+        self.assertGreaterEqual(stats["web"][0], 3000)
 
     def test_manifest_with_auralis(self):
         binary = os.environ.get("AURALIS_TEST_BIN")

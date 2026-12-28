@@ -162,7 +162,7 @@ Ahora tienen que funcionar con máquinas reales.
 - Dataset manifest v2 (#123, PR #388): identidad verificable del corpus.
 - **Corpus C1:** hecho. `c1-es`: 173 libros de dominio público, 77 M
   caracteres (`scripts/fetch_c1_corpus.sh`).
-- **Corpus C2:** `c2-es` con Wikipedia y FineWeb-2 en español, 1 500 M
+- **Corpus C2:** `c2-es` con Wikipedia y FineWeb-2 en español, 3 000 M
   caracteres en 64 shards (`scripts/fetch_c2_corpus.py`,
   [dataset.md](docs/dataset.md#corpus-c2-c2-es)). Faltan las demás lenguas.
 - BPE incremental y exacto, en versión sobre bytes, para el tokenizador de C2.

@@ -425,7 +425,16 @@ fn train(
             (text, split, None)
         }
     };
-    let dataset_fingerprint = fingerprint_bytes(text.as_bytes());
+    // Del texto completo solo hacen falta su huella y su longitud: se libera
+    // y se trabaja con el split, que es el mismo texto en tres partes.
+    let dataset_fingerprint = auralis::experiment::fingerprint_parts(&[
+        raw_split.train.as_bytes(),
+        raw_split.validation.as_bytes(),
+        raw_split.test.as_bytes(),
+    ]);
+    debug_assert_eq!(dataset_fingerprint, fingerprint_bytes(text.as_bytes()));
+    let text_chars = raw_split.total_chars();
+    drop(text);
 
     let (mut gpt, tok, saved_adam, resumed, selected_architecture, persist_architecture) =
         if !fresh && ckpt.exists() {
@@ -451,15 +460,20 @@ fn train(
     let load_ms = t_tokens.duration_since(t_begin).as_millis();
     let split = encode_split_cached(&tok, &raw_split, ckpt);
     let tokens_ms = t_tokens.elapsed().as_millis();
-    let identity = ExperimentIdentity::from_raw(run.seed, &text, &split);
+    let identity = ExperimentIdentity::from_fingerprint(run.seed, dataset_fingerprint, &split);
     let total_tokens = split.total_len();
+    // Con los tokens hechos, del texto solo se usan las longitudes de los
+    // splits de evaluación: el de train (casi todo el corpus) se libera.
+    let validation_chars = raw_split.validation.chars().count();
+    let test_chars = raw_split.test.chars().count();
+    drop(raw_split);
 
     println!(
         "Auralis train | tok={} vocab={} tokens={} chars={} steps={} batch={} accum={} effective_batch={} seed={} lr={} clip_enabled={} clip_threshold={} split={:.3}/{:.3}/{:.3} bpe_merges={}",
         tok.kind(),
         tok.vocab_size(),
         total_tokens,
-        text.chars().count(),
+        text_chars,
         steps,
         run.batch_size,
         run.gradient_accumulation_steps,
@@ -681,7 +695,7 @@ fn train(
         "validation",
         &gpt,
         &split.validation,
-        raw_split.validation.chars().count(),
+        validation_chars,
         holdout.eval_windows,
     )?;
     let validation_ms = t_validation.elapsed().as_millis();
@@ -690,7 +704,7 @@ fn train(
         println!("ngram_baseline | skipped (--skip-test)");
         None
     } else {
-        let test = evaluate_holdout("test", &gpt, &split.test, raw_split.test.chars().count(), holdout.eval_windows)?;
+        let test = evaluate_holdout("test", &gpt, &split.test, test_chars, holdout.eval_windows)?;
         let ngram = auralis::ngram::baseline_report(
             &split.train,
             &split.validation,
