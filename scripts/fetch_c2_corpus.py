@@ -192,17 +192,22 @@ def read_pins():
     pins = {}
     if SOURCES_TSV.exists():
         for line in SOURCES_TSV.read_text(encoding="utf-8").splitlines():
+            if line.startswith("# config "):
+                source, config = line[len("# config "):].split(" ", 1)
+                pins.setdefault(source, {"files": []})["config"] = config
+                continue
             if line.startswith("#") or not line.strip():
                 continue
             source, repo, revision, path, size, sha, docs = line.split("\t")
-            pins.setdefault(source, {"repo": repo, "revision": revision, "files": []})
-            pins[source]["files"].append((path, int(size), sha, int(docs)))
+            pin = pins.setdefault(source, {"files": []})
+            pin.update(repo=repo, revision=revision)
+            pin["files"].append((path, int(size), sha, int(docs)))
     return pins
 
 
 def resolve(source, pins, refresh):
     spec = SOURCES[source]
-    if source in pins and not refresh:
+    if source in pins and pins[source].get("repo") and not refresh:
         pin = pins[source]
         if pin["repo"] != spec["repo"]:
             raise SystemExit(f"{SOURCES_TSV}: {source} apunta a {pin['repo']}")
@@ -219,6 +224,7 @@ def process(args):
               for i in range(SHARD_COUNT)]
     seen = set()
     used_rows = []
+    configs = {}
     stats = {}
     try:
         # Primero Wikipedia: ante duplicados gana la fuente con licencia más clara.
@@ -228,6 +234,13 @@ def process(args):
             revision, files, pinned = resolve(source, pins, args.refresh)
             # Repartir el objetivo entre los primeros `spread` ficheros da más
             # variedad que vaciar el primero (Wikipedia va ordenada por id).
+            config = f"chars={limit:.0f} files={spread}"
+            if pinned and pins[source].get("config") != config:
+                raise SystemExit(
+                    f"{SOURCES_TSV.name} es de otra configuración de {source} "
+                    f"({pins[source].get('config', 'sin indicar')}, se pide {config}). "
+                    "Usa --refresh para construir de nuevo.")
+            configs[source] = config
             spread = max(1, min(spread, len(files)))
             per_file = limit / spread
             log(f"{source}: {spec['repo']}@{revision[:12]} · objetivo {limit / 1e6:.0f} M caracteres")
@@ -285,6 +298,8 @@ def process(args):
 
     with open(SOURCES_TSV, "w", encoding="utf-8", newline="\n") as f:
         f.write("# source\trepo\trevision\tpath\tbytes\tsha256\tdocuments_read\n")
+        for source, config in configs.items():
+            f.write(f"# config {source} {config}\n")
         for row in used_rows:
             f.write("\t".join(map(str, row)) + "\n")
     lines = ["# shard\tbytes\tsha256"]
