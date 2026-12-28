@@ -152,13 +152,10 @@ Ahora tienen que funcionar con máquinas reales.
 | Hito | Objetivo |
 |---|---|
 | D1 | Transporte real en LAN (TCP), con claves autorizadas y mensajes firmados desde el principio, con los mismos contratos que el simulado. Entrenamiento con datos en paralelo en 2–4 máquinas, con el mismo checkpoint que en una sola máquina, byte a byte, en modo exacto. |
-| D2 | Entrenamiento con poca comunicación (estilo DiLoCo): cada nodo da cientos de pasos locales y solo se sincroniza de vez en cuando. Debe funcionar por internet doméstico y perder poco frente a D1. |
-| D3 | Nodos que entran y salen, se caen y se recuperan sin parar el entrenamiento. |
+| D2 | Entrenamiento con poca comunicación (estilo DiLoCo): cada nodo da cientos de pasos locales y solo se sincroniza de vez en cuando. Permite combinar máquinas de proveedores distintos y la propia por internet, perdiendo poco frente a D1. |
+| D3 | Nodos que entran y salen, se caen y se recuperan sin parar el entrenamiento. Imprescindible con instancias alquiladas interrumpibles (*spot*), las más baratas. |
 | D4 | Prueba de aprendizaje: otro nodo reproduce un tramo y comprueba su resultado. Así se puede aceptar trabajo de máquinas de las que no nos fiamos. Opcional con la red de confianza; requisito si algún día se abre ([ADR 0003](docs/adr/0003-trusted-network.md)). |
 | D5 | Expertos (MoE) alojados en nodos distintos, con enrutado y tolerancia a fallos. |
-
-La integración con PulseDAG (registro de trabajo verificado e incentivos) se
-decide después de D4.
 
 ## 3. Datos
 
@@ -233,9 +230,10 @@ Propuestas para el board; se aplican cuando las acepte.
    multimodal por etapas.
 3. ~~**Red abierta o de confianza.**~~ Decidido: red de confianza (claves
    autorizadas), en el [ADR 0003](docs/adr/0003-trusted-network.md).
-4. **Incentivos:** si los nodos reciben algo a cambio y si eso pasa por
-   PulseDAG.
-5. **Cuándo abrir a colaboradores** de cómputo y de datos.
+4. ~~**Incentivos.**~~ Decidido (2026-12-28): no hay incentivos. El cómputo
+   de la red son máquinas propias y **máquinas alquiladas** (GPU en la nube),
+   bajo nuestro control.
+5. **Cuándo abrir a colaboradores** de datos.
 6. **Licencia de los pesos,** compatible con datos CC BY-SA.
 7. **Pesos del índice v1** frente a este roadmap.
 8. **Cerrar los issues de Scale con el scope cubierto** (#103, #70, #71, #72).
