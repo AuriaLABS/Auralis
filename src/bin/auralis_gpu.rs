@@ -290,14 +290,27 @@ fn full_step_bench(gpt: &Gpt, batch: usize) -> Result<(), String> {
 fn c2_bench(ctx: &GpuContext) -> ExitCode {
     use auralis::optim::Adam;
     use auralis::training::{train_step_gpu_resident, TrainConfig, TrainWorkspace};
-    let cfg = Config { vocab: 32_000, n_embd: 384, n_head: 6, n_layer: 12, block: 512, n_ff: 1536 };
+    // AURALIS_C2_SHAPE=vocab,n_embd,n_head,n_layer,block,n_ff measures another
+    // shape, e.g. the C2 run: 6292,512,8,12,512,2048.
+    let mut cfg = Config { vocab: 32_000, n_embd: 384, n_head: 6, n_layer: 12, block: 512, n_ff: 1536 };
+    if let Ok(shape) = std::env::var("AURALIS_C2_SHAPE") {
+        let v: Vec<usize> = shape.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if v.len() != 6 {
+            eprintln!("AURALIS_C2_SHAPE: se esperaban 6 números");
+            return ExitCode::from(2);
+        }
+        cfg = Config { vocab: v[0], n_embd: v[1], n_head: v[2], n_layer: v[3], block: v[4], n_ff: v[5] };
+    }
     let mut batches: Vec<usize> = std::env::args().skip(2).filter_map(|b| b.parse().ok()).collect();
     if batches.is_empty() {
         batches = vec![4, 8, 16];
     }
     let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
     let n = gpt.collect_params().len();
-    println!("c2 | modelo 12x384 ctx512 vocab32000: {:.1} M parámetros", n as f64 / 1e6);
+    println!(
+        "c2 | modelo {}x{} ctx{} vocab{}: {:.1} M parámetros",
+        cfg.n_layer, cfg.n_embd, cfg.block, cfg.vocab, n as f64 / 1e6
+    );
     let tokens: Vec<usize> = (0..400_000).map(|i| (i * 7919 + i / 13) % cfg.vocab).collect();
     for batch in batches {
         match GpuTrainer::new(ctx, &gpt, batch, cfg.block) {
@@ -321,10 +334,11 @@ fn c2_bench(ctx: &GpuContext) -> ExitCode {
         let mut adam = Adam::new(n, 3e-4);
         let train = TrainConfig { seed: 1, batch_size: batch, gradient_accumulation_steps: 1, grad_clip_norm: 1.0 };
         let mut times = Vec::new();
-        for step in 0..8u64 {
+        let steps = 24u64;
+        for step in 0..steps {
             let start = Instant::now();
             match train_step_gpu_resident(&gpt, &mut adam, &tokens, train, step, &mut ws) {
-                Ok(m) if step == 7 => println!("c2 | batch={batch}: pérdida {:.3} tras 8 pasos", m.loss),
+                Ok(m) if step == steps - 1 => println!("c2 | batch={batch}: pérdida {:.3} tras {steps} pasos", m.loss),
                 Ok(_) => {}
                 Err(e) => {
                     println!("c2 | batch={batch}: paso {step} falló: {e}");
@@ -335,9 +349,9 @@ fn c2_bench(ctx: &GpuContext) -> ExitCode {
                 times.push(start.elapsed().as_secs_f64() * 1000.0);
             }
         }
-        if times.len() == 6 {
+        if times.len() == (steps - 2) as usize {
             times.sort_by(f64::total_cmp);
-            let med = times[3];
+            let med = times[times.len() / 2];
             println!(
                 "c2 | batch={batch}: paso residente mediana {med:.0} ms, {:.0} tok/s",
                 (batch * cfg.block) as f64 / (med / 1000.0)
