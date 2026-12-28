@@ -1020,6 +1020,97 @@ fn parse_sample_args(args: &[String]) -> Result<SampleOptions, String> {
 /// Reproducible samples: every (prompt, temperature) pair draws from its own
 /// generator seeded from `--seed` and its position, so the same checkpoint
 /// and arguments give the same text on the same build, whatever the order.
+/// Summed log-probability of `cont`'s tokens after `ctx`, both encoded on
+/// their own and joined; the context is cut from the left to fit the block.
+fn continuation_logprob(gpt: &Gpt, tok: &AnyTok, ctx: &str, cont: &str) -> f64 {
+    let c = tok.encode(ctx);
+    let k = tok.encode(cont);
+    if k.is_empty() {
+        return 0.0;
+    }
+    let mut seq: Vec<usize> = c.iter().chain(&k).copied().collect();
+    let keep = gpt.cfg.block + 1;
+    if seq.len() > keep {
+        seq.drain(..seq.len() - keep);
+    }
+    let first = seq.len() - k.len();
+    if first == 0 {
+        // No context left to condition the first token on: drop it.
+        seq.remove(0);
+    }
+    let first = first.max(1);
+    let v = gpt.cfg.vocab;
+    let logits = gpt.logits(&seq[..seq.len() - 1]);
+    let mut total = 0.0f64;
+    for pos in first - 1..seq.len() - 1 {
+        let row = &logits[pos * v..(pos + 1) * v];
+        let max = row.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b)) as f64;
+        let lse = max + row.iter().map(|&x| (x as f64 - max).exp()).sum::<f64>().ln();
+        total += row[seq[pos + 1]] as f64 - lse;
+    }
+    total
+}
+
+fn run_eval_es(args: &[String]) -> Result<(), String> {
+    use auralis::eval_es;
+    let rest = &args[2..];
+    if rest.first().map(String::as_str) == Some("--write") {
+        let out = rest.get(1).ok_or("uso: auralis eval-es --write FILE")?;
+        std::fs::write(out, eval_es::to_tsv(&eval_es::generate())).map_err(|e| format!("{out}: {e}"))?;
+        println!("eval_es | escrito {out}");
+        return Ok(());
+    }
+    let ckpt = rest.first().filter(|a| !a.starts_with("--")).ok_or("uso: auralis eval-es CKPT [--items FILE] [--limit N]")?;
+    let (mut items_path, mut limit) = (None, None);
+    let mut i = 1;
+    while i < rest.len() {
+        let value = rest.get(i + 1).ok_or_else(|| format!("{} necesita un valor", rest[i]))?;
+        match rest[i].as_str() {
+            "--items" => items_path = Some(value.clone()),
+            "--limit" => limit = Some(value.parse::<usize>().map_err(|_| "--limit inválido")?),
+            other => return Err(format!("opción desconocida {other}")),
+        }
+        i += 2;
+    }
+    let (text, published) = match &items_path {
+        Some(p) => (std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?, false),
+        None => (eval_es::to_tsv(&eval_es::generate()), true),
+    };
+    let fingerprint = fingerprint_bytes(text.as_bytes());
+    let mut items = eval_es::parse_tsv(&text)?;
+    if let Some(n) = limit {
+        // The first n of each task, so every task is still covered.
+        let mut seen = std::collections::HashMap::new();
+        items.retain(|it| {
+            let c = seen.entry(it.task.clone()).or_insert(0usize);
+            *c += 1;
+            *c <= n
+        });
+    }
+    let (gpt, tok) = load_checkpoint_with_architecture(Path::new(ckpt)).map_err(|e| format!("carga {ckpt}: {e}"))?;
+    let official = published && limit.is_none() && fingerprint == eval_es::EVAL_ES_V1_FINGERPRINT;
+    println!(
+        "eval_es | suite={} items={} fingerprint={fingerprint:016x} official={official} ckpt={ckpt}",
+        eval_es::EVAL_ES_VERSION,
+        items.len()
+    );
+    let start = std::time::Instant::now();
+    let (per, total) = eval_es::score(&items, |c, k| continuation_logprob(&gpt, &tok, c, k));
+    for t in per.iter().chain(std::iter::once(&total)) {
+        println!(
+            "eval_es | task={} items={} correct={} accuracy={:.4} stderr={:.4} chance={:.4}",
+            t.task,
+            t.items,
+            t.correct,
+            t.accuracy(),
+            t.stderr(),
+            t.chance
+        );
+    }
+    println!("eval_es | seconds={:.1}", start.elapsed().as_secs_f64());
+    Ok(())
+}
+
 fn run_sample(opts: &SampleOptions) -> Result<(), String> {
     let (gpt, tok) = load_checkpoint_with_architecture(&opts.ckpt)
         .map_err(|e| format!("carga {:?}: {e}", opts.ckpt))?;
@@ -2232,7 +2323,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
     );
 }
 
@@ -2316,6 +2407,12 @@ fn main() {
         Some("check") => run_check(),
         Some("bpe") => run_bpe(),
         Some("eval") => eval_ckpt(args.get(2).map(Path::new).unwrap_or(ckpt_default)),
+        Some("eval-es") => {
+            if let Err(e) = run_eval_es(&args) {
+                eprintln!("error: {e}");
+                std::process::exit(2);
+            }
+        }
         Some("sample") => match parse_sample_args(&args) {
             Ok(opts) => {
                 if let Err(e) = run_sample(&opts) {
@@ -2361,6 +2458,26 @@ fn main() {
 #[cfg(test)]
 mod cli_tests {
     use super::*;
+
+    #[test]
+    fn continuation_logprob_sums_the_continuation_only() {
+        use auralis::tokenizer::{AnyTok, CharTokenizer};
+        let tok = AnyTok::Char(CharTokenizer::fit("abcde "));
+        let cfg = Config { vocab: tok.vocab_size(), n_embd: 8, n_head: 2, n_layer: 1, block: 8, n_ff: 16 };
+        let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(1));
+        let ids = tok.encode("ab cde");
+        // Context "a": every later token is part of the continuation.
+        let all = continuation_logprob(&gpt, &tok, "a", "b cde");
+        let mean = gpt.loss(&ids[..ids.len() - 1], &ids[1..]) as f64;
+        assert!((all + mean * 5.0).abs() < 1e-4, "{all} vs {}", -mean * 5.0);
+        // A longer context only conditions; splitting the same text adds up.
+        let head = continuation_logprob(&gpt, &tok, "a", "b c");
+        let tail = continuation_logprob(&gpt, &tok, "ab c", "de");
+        assert!((head + tail - all).abs() < 1e-4);
+        assert!(all < 0.0);
+        // Longer than the block: the context is cut from the left.
+        assert!(continuation_logprob(&gpt, &tok, "abcdeabcdeabcde", "ab").is_finite());
+    }
 
     fn strings(values: &[&str]) -> Vec<String> {
         values.iter().map(|value| (*value).to_string()).collect()
