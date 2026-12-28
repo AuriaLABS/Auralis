@@ -35,6 +35,28 @@ pub enum GpuError {
     Readback(String),
 }
 
+/// Waits for the GPU to finish what was submitted, at most
+/// `AURALIS_GPU_TIMEOUT_S` seconds (default 300). Without a limit a driver
+/// reset (Windows TDR) can leave the process waiting forever with no error;
+/// with it the caller gets [`GpuError::Readback`] and a run can stop or be
+/// relaunched.
+pub fn wait_gpu(device: &wgpu::Device) -> Result<(), GpuError> {
+    let secs = std::env::var("AURALIS_GPU_TIMEOUT_S")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|&s| s > 0)
+        .unwrap_or(300);
+    device
+        .poll(wgpu::PollType::Wait { submission_index: None, timeout: Some(std::time::Duration::from_secs(secs)) })
+        .map(|_| ())
+        .map_err(|e| match e {
+            wgpu::PollError::Timeout => GpuError::Readback(format!(
+                "la GPU no respondió en {secs} s (¿reinicio del controlador?); relanza el proceso"
+            )),
+            other => GpuError::Readback(other.to_string()),
+        })
+}
+
 impl fmt::Display for GpuError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -386,9 +408,7 @@ impl GpuContext {
         slice.map_async(wgpu::MapMode::Read, move |r| {
             let _ = tx.send(r);
         });
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .map_err(|e| GpuError::Readback(e.to_string()))?;
+        wait_gpu(&self.device)?;
         rx.recv()
             .map_err(|e| GpuError::Readback(e.to_string()))?
             .map_err(|e| GpuError::Readback(e.to_string()))?;

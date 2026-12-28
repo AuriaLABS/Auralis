@@ -190,6 +190,13 @@ silencio. La salida lo declara con una línea
   (`tests/gpu_train.rs`); con un modelo de 2×64 y el Quijote salió igual a 4
   decimales. `AURALIS_GPU_EVAL=0` la deja en CPU; si la GPU falla, se repite
   en CPU y se avisa.
+- **Límite de espera.** Cada espera a la GPU dura como mucho
+  `AURALIS_GPU_TIMEOUT_S` segundos (300 por defecto); pasado ese tiempo el
+  proceso termina con «la GPU no respondió». Sin límite, un reinicio del
+  controlador (TDR de Windows, por ejemplo con otra tarea pesada en la misma
+  tarjeta) dejaba el entrenamiento esperando para siempre sin error.
+  `scripts/train_c2.sh` repite entonces el tramo desde el mismo checkpoint,
+  hasta 3 veces.
 - Las ejecuciones de GPU no son iguales bit a bit a las de CPU: no mezcles
   dispositivos al reanudar si quieres comparar fingerprints.
 
