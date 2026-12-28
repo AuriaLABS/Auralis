@@ -35,6 +35,7 @@ pub mod dist_checkpoint;
 pub mod docs_check;
 pub mod equivalence;
 pub mod eval;
+pub mod eval_es;
 pub mod eval_registry;
 pub mod event_stream;
 pub mod fusion;

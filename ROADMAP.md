@@ -111,7 +111,8 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
 - **Listón:** test por debajo del 5-grama interpolado en cada lengua con peso
   propio, con la misma metodología que C1. Además, una evaluación propia en
   español, que se publica antes de puntuar: completar frases, seguir un hilo
-  en un párrafo y responder preguntas cortas sobre un texto.
+  en un párrafo y responder preguntas cortas sobre un texto
+  ([eval-es-v1](docs/eval-es.md), publicada el 2026-12-28).
 - **Requiere:** E4 (motor GPU rápido) y lectura de datos por shards (#124).
 
 ## C3 — Modelo útil en una red

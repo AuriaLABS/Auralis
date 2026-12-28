@@ -1,0 +1,601 @@
+# eval-es-v1 seed=20261228 items=600
+concordancia-000	concordancia	La mesa de mi barrio es muy	 viejos. |||  vieja. |||  viejo. |||  viejas.	1
+concordancia-001	concordancia	Tú siempre	 van al cine los viernes. |||  vamos al cine los viernes. |||  vas al cine los viernes. |||  voy al cine los viernes.	2
+concordancia-002	concordancia	La calle de mi barrio es muy	 nuevo. |||  nuevos. |||  nuevas. |||  nueva.	3
+concordancia-003	concordancia	Nosotros siempre	 van al cine los viernes. |||  vamos al cine los viernes. |||  vais al cine los viernes. |||  vas al cine los viernes.	1
+concordancia-004	concordancia	La mesa de mi barrio es muy	 antiguos. |||  antiguo. |||  antigua. |||  antiguas.	2
+concordancia-005	concordancia	Ellos siempre	 comemos pescado los martes. |||  coméis pescado los martes. |||  come pescado los martes. |||  comen pescado los martes.	3
+concordancia-006	concordancia	Los libros de mi barrio son muy	 antigua. |||  antiguo. |||  antiguas. |||  antiguos.	3
+concordancia-007	concordancia	Vosotros siempre	 comemos pescado los martes. |||  coméis pescado los martes. |||  como pescado los martes. |||  come pescado los martes.	1
+concordancia-008	concordancia	El jardín de mi barrio es muy	 viejo. |||  vieja. |||  viejos. |||  viejas.	0
+concordancia-009	concordancia	Vosotros siempre	 comemos pescado los martes. |||  come pescado los martes. |||  coméis pescado los martes. |||  como pescado los martes.	2
+concordancia-010	concordancia	La casa de mi barrio es muy	 blanca. |||  blancos. |||  blanco. |||  blancas.	0
+concordancia-011	concordancia	Vosotros siempre	 tienes mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno. |||  tenéis mucho trabajo en invierno. |||  tengo mucho trabajo en invierno.	2
+concordancia-012	concordancia	Las ventanas de mi barrio son muy	 pequeña. |||  pequeños. |||  pequeño. |||  pequeñas.	3
+concordancia-013	concordancia	Tú siempre	 tenéis mucho trabajo en invierno. |||  tengo mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno. |||  tienes mucho trabajo en invierno.	3
+concordancia-014	concordancia	La casa de mi barrio es muy	 viejas. |||  viejo. |||  viejos. |||  vieja.	3
+concordancia-015	concordancia	Ellos siempre	 come pescado los martes. |||  comen pescado los martes. |||  comes pescado los martes. |||  como pescado los martes.	1
+concordancia-016	concordancia	La mesa de mi barrio es muy	 oscuras. |||  oscuros. |||  oscura. |||  oscuro.	2
+concordancia-017	concordancia	Nosotros siempre	 hablamos con los vecinos del portal. |||  hablas con los vecinos del portal. |||  hablan con los vecinos del portal. |||  hablo con los vecinos del portal.	0
+concordancia-018	concordancia	Las sillas de mi barrio son muy	 blancos. |||  blanca. |||  blancas. |||  blanco.	2
+concordancia-019	concordancia	Ellos siempre	 leen el periódico por la mañana. |||  lee el periódico por la mañana. |||  lees el periódico por la mañana. |||  leemos el periódico por la mañana.	0
+concordancia-020	concordancia	La puerta de mi barrio es muy	 blancos. |||  blancas. |||  blanco. |||  blanca.	3
+concordancia-021	concordancia	Ella siempre	 habla con los vecinos del portal. |||  hablo con los vecinos del portal. |||  habláis con los vecinos del portal. |||  hablas con los vecinos del portal.	0
+concordancia-022	concordancia	El árbol de mi barrio es muy	 caro. |||  caros. |||  cara. |||  caras.	0
+concordancia-023	concordancia	Tú siempre	 leemos el periódico por la mañana. |||  leen el periódico por la mañana. |||  leéis el periódico por la mañana. |||  lees el periódico por la mañana.	3
+concordancia-024	concordancia	El coche de mi barrio es muy	 antiguas. |||  antiguo. |||  antiguos. |||  antigua.	1
+concordancia-025	concordancia	Yo siempre	 comen pescado los martes. |||  come pescado los martes. |||  como pescado los martes. |||  comes pescado los martes.	2
+concordancia-026	concordancia	La silla de mi barrio es muy	 blanca. |||  blancas. |||  blanco. |||  blancos.	0
+concordancia-027	concordancia	Ellos siempre	 leen el periódico por la mañana. |||  lee el periódico por la mañana. |||  leemos el periódico por la mañana. |||  lees el periódico por la mañana.	0
+concordancia-028	concordancia	Las sillas de mi barrio son muy	 caro. |||  cara. |||  caros. |||  caras.	3
+concordancia-029	concordancia	Nosotros siempre	 vivo cerca del río. |||  vive cerca del río. |||  viven cerca del río. |||  vivimos cerca del río.	3
+concordancia-030	concordancia	El coche de mi barrio es muy	 cara. |||  caras. |||  caro. |||  caros.	2
+concordancia-031	concordancia	Tú siempre	 lee el periódico por la mañana. |||  lees el periódico por la mañana. |||  leo el periódico por la mañana. |||  leéis el periódico por la mañana.	1
+concordancia-032	concordancia	La mesa de mi barrio es muy	 oscura. |||  oscuras. |||  oscuros. |||  oscuro.	0
+concordancia-033	concordancia	Tú siempre	 hablas con los vecinos del portal. |||  hablamos con los vecinos del portal. |||  hablo con los vecinos del portal. |||  habláis con los vecinos del portal.	0
+concordancia-034	concordancia	Los árboles de mi barrio son muy	 pequeñas. |||  pequeña. |||  pequeño. |||  pequeños.	3
+concordancia-035	concordancia	Tú siempre	 tengo mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tienes mucho trabajo en invierno.	3
+concordancia-036	concordancia	Las sillas de mi barrio son muy	 oscuros. |||  oscuro. |||  oscura. |||  oscuras.	3
+concordancia-037	concordancia	Tú siempre	 viven cerca del río. |||  vives cerca del río. |||  vivís cerca del río. |||  vive cerca del río.	1
+concordancia-038	concordancia	La calle de mi barrio es muy	 vieja. |||  viejas. |||  viejo. |||  viejos.	0
+concordancia-039	concordancia	Ellos siempre	 viven cerca del río. |||  vivís cerca del río. |||  vivimos cerca del río. |||  vivo cerca del río.	0
+concordancia-040	concordancia	El edificio de mi barrio es muy	 pequeña. |||  pequeños. |||  pequeño. |||  pequeñas.	2
+concordancia-041	concordancia	Nosotros siempre	 viven cerca del río. |||  vive cerca del río. |||  vivís cerca del río. |||  vivimos cerca del río.	3
+concordancia-042	concordancia	Las calles de mi barrio son muy	 alta. |||  alto. |||  altos. |||  altas.	3
+concordancia-043	concordancia	Vosotros siempre	 tenemos mucho trabajo en invierno. |||  tenéis mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tienen mucho trabajo en invierno.	1
+concordancia-044	concordancia	Las puertas de mi barrio son muy	 bonitas. |||  bonitos. |||  bonita. |||  bonito.	0
+concordancia-045	concordancia	Ellos siempre	 tienes mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tiene mucho trabajo en invierno.	2
+concordancia-046	concordancia	Las mesas de mi barrio son muy	 caros. |||  caras. |||  cara. |||  caro.	1
+concordancia-047	concordancia	Nosotros siempre	 leemos el periódico por la mañana. |||  lees el periódico por la mañana. |||  lee el periódico por la mañana. |||  leo el periódico por la mañana.	0
+concordancia-048	concordancia	Las mesas de mi barrio son muy	 caros. |||  caras. |||  cara. |||  caro.	1
+concordancia-049	concordancia	Yo siempre	 van al cine los viernes. |||  vais al cine los viernes. |||  voy al cine los viernes. |||  va al cine los viernes.	2
+concordancia-050	concordancia	La puerta de mi barrio es muy	 oscuras. |||  oscuros. |||  oscura. |||  oscuro.	2
+concordancia-051	concordancia	Tú siempre	 tiene mucho trabajo en invierno. |||  tengo mucho trabajo en invierno. |||  tienes mucho trabajo en invierno. |||  tienen mucho trabajo en invierno.	2
+concordancia-052	concordancia	Los libros de mi barrio son muy	 caras. |||  cara. |||  caros. |||  caro.	2
+concordancia-053	concordancia	Ellos siempre	 vivo cerca del río. |||  viven cerca del río. |||  vivís cerca del río. |||  vives cerca del río.	1
+concordancia-054	concordancia	Las calles de mi barrio son muy	 oscuras. |||  oscuro. |||  oscura. |||  oscuros.	0
+concordancia-055	concordancia	Ellos siempre	 leen el periódico por la mañana. |||  lees el periódico por la mañana. |||  leo el periódico por la mañana. |||  leemos el periódico por la mañana.	0
+concordancia-056	concordancia	Las puertas de mi barrio son muy	 nueva. |||  nuevos. |||  nuevas. |||  nuevo.	2
+concordancia-057	concordancia	Ella siempre	 va al cine los viernes. |||  van al cine los viernes. |||  voy al cine los viernes. |||  vamos al cine los viernes.	0
+concordancia-058	concordancia	El edificio de mi barrio es muy	 vieja. |||  viejas. |||  viejo. |||  viejos.	2
+concordancia-059	concordancia	Yo siempre	 hablo con los vecinos del portal. |||  hablan con los vecinos del portal. |||  habláis con los vecinos del portal. |||  hablamos con los vecinos del portal.	0
+concordancia-060	concordancia	La silla de mi barrio es muy	 oscura. |||  oscuros. |||  oscuro. |||  oscuras.	0
+concordancia-061	concordancia	Tú siempre	 hablamos con los vecinos del portal. |||  hablas con los vecinos del portal. |||  habla con los vecinos del portal. |||  habláis con los vecinos del portal.	1
+concordancia-062	concordancia	El edificio de mi barrio es muy	 antiguos. |||  antiguas. |||  antiguo. |||  antigua.	2
+concordancia-063	concordancia	Ellos siempre	 van al cine los viernes. |||  va al cine los viernes. |||  vamos al cine los viernes. |||  vais al cine los viernes.	0
+concordancia-064	concordancia	Los libros de mi barrio son muy	 antigua. |||  antiguo. |||  antiguos. |||  antiguas.	2
+concordancia-065	concordancia	Tú siempre	 como pescado los martes. |||  comes pescado los martes. |||  comen pescado los martes. |||  comemos pescado los martes.	1
+concordancia-066	concordancia	El árbol de mi barrio es muy	 pequeña. |||  pequeños. |||  pequeñas. |||  pequeño.	3
+concordancia-067	concordancia	Ella siempre	 comes pescado los martes. |||  comen pescado los martes. |||  como pescado los martes. |||  come pescado los martes.	3
+concordancia-068	concordancia	Los árboles de mi barrio son muy	 bonitas. |||  bonitos. |||  bonita. |||  bonito.	1
+concordancia-069	concordancia	Yo siempre	 viven cerca del río. |||  vivimos cerca del río. |||  vivo cerca del río. |||  vives cerca del río.	2
+concordancia-070	concordancia	La silla de mi barrio es muy	 bonitos. |||  bonita. |||  bonito. |||  bonitas.	1
+concordancia-071	concordancia	Yo siempre	 vivís cerca del río. |||  vives cerca del río. |||  vive cerca del río. |||  vivo cerca del río.	3
+concordancia-072	concordancia	El coche de mi barrio es muy	 pequeñas. |||  pequeña. |||  pequeño. |||  pequeños.	2
+concordancia-073	concordancia	Vosotros siempre	 tenéis mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tengo mucho trabajo en invierno. |||  tienen mucho trabajo en invierno.	0
+concordancia-074	concordancia	La casa de mi barrio es muy	 antiguo. |||  antiguas. |||  antiguos. |||  antigua.	3
+concordancia-075	concordancia	Yo siempre	 vamos al cine los viernes. |||  voy al cine los viernes. |||  vas al cine los viernes. |||  van al cine los viernes.	1
+concordancia-076	concordancia	Los edificios de mi barrio son muy	 bonitas. |||  bonita. |||  bonito. |||  bonitos.	3
+concordancia-077	concordancia	Yo siempre	 va al cine los viernes. |||  voy al cine los viernes. |||  van al cine los viernes. |||  vamos al cine los viernes.	1
+concordancia-078	concordancia	La mesa de mi barrio es muy	 viejas. |||  viejo. |||  vieja. |||  viejos.	2
+concordancia-079	concordancia	Vosotros siempre	 hablas con los vecinos del portal. |||  hablan con los vecinos del portal. |||  hablo con los vecinos del portal. |||  habláis con los vecinos del portal.	3
+concordancia-080	concordancia	Las casas de mi barrio son muy	 bonito. |||  bonitos. |||  bonitas. |||  bonita.	2
+concordancia-081	concordancia	Tú siempre	 hablo con los vecinos del portal. |||  hablamos con los vecinos del portal. |||  hablas con los vecinos del portal. |||  habláis con los vecinos del portal.	2
+concordancia-082	concordancia	Las sillas de mi barrio son muy	 viejos. |||  vieja. |||  viejas. |||  viejo.	2
+concordancia-083	concordancia	Yo siempre	 viven cerca del río. |||  vivo cerca del río. |||  vive cerca del río. |||  vives cerca del río.	1
+concordancia-084	concordancia	Los coches de mi barrio son muy	 limpias. |||  limpios. |||  limpia. |||  limpio.	1
+concordancia-085	concordancia	Ellos siempre	 tienen mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tengo mucho trabajo en invierno. |||  tienes mucho trabajo en invierno.	0
+concordancia-086	concordancia	El libro de mi barrio es muy	 limpio. |||  limpias. |||  limpia. |||  limpios.	0
+concordancia-087	concordancia	Nosotros siempre	 tienen mucho trabajo en invierno. |||  tengo mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno.	3
+concordancia-088	concordancia	La silla de mi barrio es muy	 nuevas. |||  nueva. |||  nuevos. |||  nuevo.	1
+concordancia-089	concordancia	Ellos siempre	 come pescado los martes. |||  como pescado los martes. |||  comemos pescado los martes. |||  comen pescado los martes.	3
+concordancia-090	concordancia	El perro de mi barrio es muy	 viejos. |||  viejo. |||  vieja. |||  viejas.	1
+concordancia-091	concordancia	Vosotros siempre	 hablamos con los vecinos del portal. |||  hablo con los vecinos del portal. |||  habláis con los vecinos del portal. |||  habla con los vecinos del portal.	2
+concordancia-092	concordancia	Los libros de mi barrio son muy	 pequeña. |||  pequeños. |||  pequeñas. |||  pequeño.	1
+concordancia-093	concordancia	Yo siempre	 lee el periódico por la mañana. |||  lees el periódico por la mañana. |||  leo el periódico por la mañana. |||  leen el periódico por la mañana.	2
+concordancia-094	concordancia	La mesa de mi barrio es muy	 oscuras. |||  oscura. |||  oscuros. |||  oscuro.	1
+concordancia-095	concordancia	Ella siempre	 habla con los vecinos del portal. |||  hablas con los vecinos del portal. |||  habláis con los vecinos del portal. |||  hablan con los vecinos del portal.	0
+concordancia-096	concordancia	Las casas de mi barrio son muy	 altas. |||  alto. |||  altos. |||  alta.	0
+concordancia-097	concordancia	Yo siempre	 come pescado los martes. |||  como pescado los martes. |||  coméis pescado los martes. |||  comemos pescado los martes.	1
+concordancia-098	concordancia	Las casas de mi barrio son muy	 altos. |||  alta. |||  altas. |||  alto.	2
+concordancia-099	concordancia	Ellos siempre	 va al cine los viernes. |||  vamos al cine los viernes. |||  voy al cine los viernes. |||  van al cine los viernes.	3
+concordancia-100	concordancia	Los perros de mi barrio son muy	 pequeñas. |||  pequeño. |||  pequeños. |||  pequeña.	2
+concordancia-101	concordancia	Ellos siempre	 tienes mucho trabajo en invierno. |||  tenéis mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tiene mucho trabajo en invierno.	2
+concordancia-102	concordancia	La puerta de mi barrio es muy	 alta. |||  alto. |||  altas. |||  altos.	0
+concordancia-103	concordancia	Yo siempre	 habla con los vecinos del portal. |||  hablamos con los vecinos del portal. |||  hablan con los vecinos del portal. |||  hablo con los vecinos del portal.	3
+concordancia-104	concordancia	Los jardines de mi barrio son muy	 viejo. |||  vieja. |||  viejos. |||  viejas.	2
+concordancia-105	concordancia	Ellos siempre	 hablamos con los vecinos del portal. |||  hablan con los vecinos del portal. |||  habla con los vecinos del portal. |||  hablas con los vecinos del portal.	1
+concordancia-106	concordancia	Los árboles de mi barrio son muy	 bonita. |||  bonito. |||  bonitas. |||  bonitos.	3
+concordancia-107	concordancia	Nosotros siempre	 come pescado los martes. |||  comemos pescado los martes. |||  coméis pescado los martes. |||  como pescado los martes.	1
+concordancia-108	concordancia	Las calles de mi barrio son muy	 oscura. |||  oscuras. |||  oscuros. |||  oscuro.	1
+concordancia-109	concordancia	Yo siempre	 voy al cine los viernes. |||  vas al cine los viernes. |||  vais al cine los viernes. |||  vamos al cine los viernes.	0
+concordancia-110	concordancia	La puerta de mi barrio es muy	 nuevas. |||  nueva. |||  nuevo. |||  nuevos.	1
+concordancia-111	concordancia	Ellos siempre	 vamos al cine los viernes. |||  va al cine los viernes. |||  vais al cine los viernes. |||  van al cine los viernes.	3
+concordancia-112	concordancia	Las ventanas de mi barrio son muy	 limpios. |||  limpia. |||  limpias. |||  limpio.	2
+concordancia-113	concordancia	Yo siempre	 habla con los vecinos del portal. |||  hablamos con los vecinos del portal. |||  hablo con los vecinos del portal. |||  hablas con los vecinos del portal.	2
+concordancia-114	concordancia	El edificio de mi barrio es muy	 limpios. |||  limpia. |||  limpias. |||  limpio.	3
+concordancia-115	concordancia	Nosotros siempre	 como pescado los martes. |||  coméis pescado los martes. |||  comemos pescado los martes. |||  come pescado los martes.	2
+concordancia-116	concordancia	El edificio de mi barrio es muy	 blanca. |||  blancos. |||  blancas. |||  blanco.	3
+concordancia-117	concordancia	Ellos siempre	 tengo mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tienen mucho trabajo en invierno.	3
+concordancia-118	concordancia	La mesa de mi barrio es muy	 blanca. |||  blanco. |||  blancos. |||  blancas.	0
+concordancia-119	concordancia	Yo siempre	 vivo cerca del río. |||  vive cerca del río. |||  vivimos cerca del río. |||  viven cerca del río.	0
+concordancia-120	concordancia	La casa de mi barrio es muy	 alta. |||  alto. |||  altos. |||  altas.	0
+concordancia-121	concordancia	Yo siempre	 como pescado los martes. |||  comemos pescado los martes. |||  comes pescado los martes. |||  comen pescado los martes.	0
+concordancia-122	concordancia	La calle de mi barrio es muy	 pequeño. |||  pequeños. |||  pequeñas. |||  pequeña.	3
+concordancia-123	concordancia	Tú siempre	 lees el periódico por la mañana. |||  lee el periódico por la mañana. |||  leéis el periódico por la mañana. |||  leemos el periódico por la mañana.	0
+concordancia-124	concordancia	Los jardines de mi barrio son muy	 blancas. |||  blanca. |||  blancos. |||  blanco.	2
+concordancia-125	concordancia	Yo siempre	 vivo cerca del río. |||  vivís cerca del río. |||  vives cerca del río. |||  vive cerca del río.	0
+concordancia-126	concordancia	El perro de mi barrio es muy	 viejas. |||  viejo. |||  vieja. |||  viejos.	1
+concordancia-127	concordancia	Tú siempre	 hablamos con los vecinos del portal. |||  habla con los vecinos del portal. |||  habláis con los vecinos del portal. |||  hablas con los vecinos del portal.	3
+concordancia-128	concordancia	La silla de mi barrio es muy	 blancos. |||  blanco. |||  blancas. |||  blanca.	3
+concordancia-129	concordancia	Tú siempre	 vives cerca del río. |||  vivís cerca del río. |||  viven cerca del río. |||  vivimos cerca del río.	0
+concordancia-130	concordancia	La ventana de mi barrio es muy	 pequeña. |||  pequeño. |||  pequeñas. |||  pequeños.	0
+concordancia-131	concordancia	Vosotros siempre	 tenéis mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno. |||  tengo mucho trabajo en invierno.	0
+concordancia-132	concordancia	Los jardines de mi barrio son muy	 oscuras. |||  oscuros. |||  oscura. |||  oscuro.	1
+concordancia-133	concordancia	Nosotros siempre	 coméis pescado los martes. |||  comen pescado los martes. |||  come pescado los martes. |||  comemos pescado los martes.	3
+concordancia-134	concordancia	Los coches de mi barrio son muy	 oscuro. |||  oscuras. |||  oscuros. |||  oscura.	2
+concordancia-135	concordancia	Ellos siempre	 como pescado los martes. |||  comen pescado los martes. |||  come pescado los martes. |||  coméis pescado los martes.	1
+concordancia-136	concordancia	El coche de mi barrio es muy	 blanca. |||  blanco. |||  blancas. |||  blancos.	1
+concordancia-137	concordancia	Nosotros siempre	 hablas con los vecinos del portal. |||  habla con los vecinos del portal. |||  hablan con los vecinos del portal. |||  hablamos con los vecinos del portal.	3
+concordancia-138	concordancia	El jardín de mi barrio es muy	 bonito. |||  bonita. |||  bonitas. |||  bonitos.	0
+concordancia-139	concordancia	Nosotros siempre	 vamos al cine los viernes. |||  vais al cine los viernes. |||  voy al cine los viernes. |||  van al cine los viernes.	0
+concordancia-140	concordancia	El jardín de mi barrio es muy	 blancos. |||  blanca. |||  blancas. |||  blanco.	3
+concordancia-141	concordancia	Nosotros siempre	 tengo mucho trabajo en invierno. |||  tenéis mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno. |||  tiene mucho trabajo en invierno.	2
+concordancia-142	concordancia	Las casas de mi barrio son muy	 bonitos. |||  bonito. |||  bonitas. |||  bonita.	2
+concordancia-143	concordancia	Ellos siempre	 tienes mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tengo mucho trabajo en invierno.	2
+concordancia-144	concordancia	El edificio de mi barrio es muy	 antigua. |||  antiguos. |||  antiguas. |||  antiguo.	3
+concordancia-145	concordancia	Tú siempre	 tenemos mucho trabajo en invierno. |||  tienes mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tiene mucho trabajo en invierno.	1
+concordancia-146	concordancia	El árbol de mi barrio es muy	 blancas. |||  blanco. |||  blancos. |||  blanca.	1
+concordancia-147	concordancia	Yo siempre	 como pescado los martes. |||  comen pescado los martes. |||  comemos pescado los martes. |||  come pescado los martes.	0
+concordancia-148	concordancia	El libro de mi barrio es muy	 antiguas. |||  antiguo. |||  antiguos. |||  antigua.	1
+concordancia-149	concordancia	Nosotros siempre	 tengo mucho trabajo en invierno. |||  tenéis mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno.	3
+concordancia-150	concordancia	Las sillas de mi barrio son muy	 altos. |||  alto. |||  altas. |||  alta.	2
+concordancia-151	concordancia	Ellos siempre	 tienes mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tengo mucho trabajo en invierno. |||  tiene mucho trabajo en invierno.	1
+concordancia-152	concordancia	La casa de mi barrio es muy	 pequeños. |||  pequeñas. |||  pequeña. |||  pequeño.	2
+concordancia-153	concordancia	Ellos siempre	 tenéis mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tengo mucho trabajo en invierno.	2
+concordancia-154	concordancia	La ventana de mi barrio es muy	 nuevo. |||  nueva. |||  nuevas. |||  nuevos.	1
+concordancia-155	concordancia	Ellos siempre	 viven cerca del río. |||  vivo cerca del río. |||  vivís cerca del río. |||  vives cerca del río.	0
+concordancia-156	concordancia	Las ventanas de mi barrio son muy	 alta. |||  altos. |||  altas. |||  alto.	2
+concordancia-157	concordancia	Tú siempre	 tiene mucho trabajo en invierno. |||  tenéis mucho trabajo en invierno. |||  tienes mucho trabajo en invierno. |||  tengo mucho trabajo en invierno.	2
+concordancia-158	concordancia	El coche de mi barrio es muy	 antiguos. |||  antiguo. |||  antigua. |||  antiguas.	1
+concordancia-159	concordancia	Ellos siempre	 tenéis mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tienes mucho trabajo en invierno.	1
+concordancia-160	concordancia	El libro de mi barrio es muy	 alta. |||  alto. |||  altos. |||  altas.	1
+concordancia-161	concordancia	Yo siempre	 vives cerca del río. |||  vivo cerca del río. |||  viven cerca del río. |||  vive cerca del río.	1
+concordancia-162	concordancia	Los edificios de mi barrio son muy	 bonitas. |||  bonitos. |||  bonito. |||  bonita.	1
+concordancia-163	concordancia	Nosotros siempre	 habláis con los vecinos del portal. |||  hablan con los vecinos del portal. |||  hablamos con los vecinos del portal. |||  hablas con los vecinos del portal.	2
+concordancia-164	concordancia	Los árboles de mi barrio son muy	 limpio. |||  limpios. |||  limpias. |||  limpia.	1
+concordancia-165	concordancia	Ellos siempre	 tengo mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tenéis mucho trabajo en invierno. |||  tienes mucho trabajo en invierno.	1
+concordancia-166	concordancia	Los libros de mi barrio son muy	 blanco. |||  blancos. |||  blancas. |||  blanca.	1
+concordancia-167	concordancia	Nosotros siempre	 tenéis mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tenemos mucho trabajo en invierno. |||  tienes mucho trabajo en invierno.	2
+concordancia-168	concordancia	Las mesas de mi barrio son muy	 antiguas. |||  antiguos. |||  antiguo. |||  antigua.	0
+concordancia-169	concordancia	Tú siempre	 vamos al cine los viernes. |||  vas al cine los viernes. |||  voy al cine los viernes. |||  va al cine los viernes.	1
+concordancia-170	concordancia	Las calles de mi barrio son muy	 nuevo. |||  nuevas. |||  nueva. |||  nuevos.	1
+concordancia-171	concordancia	Nosotros siempre	 vas al cine los viernes. |||  voy al cine los viernes. |||  vais al cine los viernes. |||  vamos al cine los viernes.	3
+concordancia-172	concordancia	Los edificios de mi barrio son muy	 limpios. |||  limpias. |||  limpio. |||  limpia.	0
+concordancia-173	concordancia	Yo siempre	 como pescado los martes. |||  coméis pescado los martes. |||  come pescado los martes. |||  comemos pescado los martes.	0
+concordancia-174	concordancia	Las ventanas de mi barrio son muy	 nuevos. |||  nuevas. |||  nueva. |||  nuevo.	1
+concordancia-175	concordancia	Tú siempre	 voy al cine los viernes. |||  van al cine los viernes. |||  va al cine los viernes. |||  vas al cine los viernes.	3
+concordancia-176	concordancia	La casa de mi barrio es muy	 alto. |||  alta. |||  altas. |||  altos.	1
+concordancia-177	concordancia	Ella siempre	 tenemos mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tienes mucho trabajo en invierno. |||  tenéis mucho trabajo en invierno.	1
+concordancia-178	concordancia	Las sillas de mi barrio son muy	 bonita. |||  bonitas. |||  bonito. |||  bonitos.	1
+concordancia-179	concordancia	Tú siempre	 vivís cerca del río. |||  vive cerca del río. |||  vivo cerca del río. |||  vives cerca del río.	3
+concordancia-180	concordancia	Las mesas de mi barrio son muy	 cara. |||  caras. |||  caros. |||  caro.	1
+concordancia-181	concordancia	Ellos siempre	 tiene mucho trabajo en invierno. |||  tienen mucho trabajo en invierno. |||  tenéis mucho trabajo en invierno. |||  tengo mucho trabajo en invierno.	1
+concordancia-182	concordancia	La ventana de mi barrio es muy	 antiguos. |||  antigua. |||  antiguas. |||  antiguo.	1
+concordancia-183	concordancia	Nosotros siempre	 leéis el periódico por la mañana. |||  leen el periódico por la mañana. |||  leemos el periódico por la mañana. |||  leo el periódico por la mañana.	2
+concordancia-184	concordancia	Los edificios de mi barrio son muy	 bonita. |||  bonitos. |||  bonitas. |||  bonito.	1
+concordancia-185	concordancia	Yo siempre	 va al cine los viernes. |||  vais al cine los viernes. |||  vamos al cine los viernes. |||  voy al cine los viernes.	3
+concordancia-186	concordancia	Los jardines de mi barrio son muy	 alta. |||  altas. |||  altos. |||  alto.	2
+concordancia-187	concordancia	Vosotros siempre	 comemos pescado los martes. |||  comes pescado los martes. |||  come pescado los martes. |||  coméis pescado los martes.	3
+concordancia-188	concordancia	Las sillas de mi barrio son muy	 blancos. |||  blanco. |||  blanca. |||  blancas.	3
+concordancia-189	concordancia	Tú siempre	 tienes mucho trabajo en invierno. |||  tiene mucho trabajo en invierno. |||  tengo mucho trabajo en invierno. |||  tienen mucho trabajo en invierno.	0
+concordancia-190	concordancia	Las calles de mi barrio son muy	 viejos. |||  vieja. |||  viejas. |||  viejo.	2
+concordancia-191	concordancia	Ellos siempre	 habla con los vecinos del portal. |||  hablan con los vecinos del portal. |||  hablo con los vecinos del portal. |||  hablas con los vecinos del portal.	1
+concordancia-192	concordancia	Las puertas de mi barrio son muy	 blancos. |||  blanco. |||  blancas. |||  blanca.	2
+concordancia-193	concordancia	Vosotros siempre	 coméis pescado los martes. |||  comen pescado los martes. |||  comes pescado los martes. |||  comemos pescado los martes.	0
+concordancia-194	concordancia	La calle de mi barrio es muy	 oscura. |||  oscuro. |||  oscuras. |||  oscuros.	0
+concordancia-195	concordancia	Vosotros siempre	 vamos al cine los viernes. |||  van al cine los viernes. |||  vais al cine los viernes. |||  voy al cine los viernes.	2
+concordancia-196	concordancia	Los edificios de mi barrio son muy	 altas. |||  alta. |||  alto. |||  altos.	3
+concordancia-197	concordancia	Vosotros siempre	 tiene mucho trabajo en invierno. |||  tengo mucho trabajo en invierno. |||  tienes mucho trabajo en invierno. |||  tenéis mucho trabajo en invierno.	3
+concordancia-198	concordancia	Los jardines de mi barrio son muy	 caro. |||  caras. |||  caros. |||  cara.	2
+concordancia-199	concordancia	Tú siempre	 vamos al cine los viernes. |||  voy al cine los viernes. |||  vais al cine los viernes. |||  vas al cine los viernes.	3
+hilo-000	hilo	Laura tiene un perro que se llama Rocky. Todas las mañanas, antes de ir a trabajar, Laura juega un rato con	 Luna. |||  Mía. |||  Max. |||  Rocky.	3
+hilo-001	hilo	Laura vive en Córdoba y su primo Álvaro vive en Zaragoza. Este verano, Álvaro ha invitado a Laura a pasar unos días en su casa, así que Laura viajará a	 Córdoba. |||  Sevilla. |||  Cádiz. |||  Zaragoza.	3
+hilo-002	hilo	Miguel tiene un gato que se llama Toby. Todas las mañanas, antes de ir a trabajar, Miguel juega un rato con	 Bruno. |||  Toby. |||  Lola. |||  Rocky.	1
+hilo-003	hilo	Isabel vive en Oviedo y su primo Raúl vive en Burgos. Este verano, Raúl ha invitado a Isabel a pasar unos días en su casa, así que Isabel viajará a	 Cádiz. |||  Oviedo. |||  Burgos. |||  Salamanca.	2
+hilo-004	hilo	Inés tiene un gato que se llama Kira. Todas las mañanas, antes de ir a trabajar, Inés juega un rato con	 Kira. |||  Nala. |||  Luna. |||  Rocky.	0
+hilo-005	hilo	Nuria vive en Cádiz y su primo Luis vive en Bilbao. Este verano, Luis ha invitado a Nuria a pasar unos días en su casa, así que Nuria viajará a	 Bilbao. |||  Cádiz. |||  Oviedo. |||  Salamanca.	0
+hilo-006	hilo	Jorge tiene un perro que se llama Mía. Todas las mañanas, antes de ir a trabajar, Jorge juega un rato con	 Simba. |||  Bruno. |||  Mía. |||  Nala.	2
+hilo-007	hilo	Inés vive en Valencia y su primo Sergio vive en Toledo. Este verano, Sergio ha invitado a Inés a pasar unos días en su casa, así que Inés viajará a	 Córdoba. |||  Valencia. |||  Toledo. |||  Granada.	2
+hilo-008	hilo	Lucía tiene un perro que se llama Mía. Todas las mañanas, antes de ir a trabajar, Lucía juega un rato con	 Simba. |||  Mía. |||  Bruno. |||  Kira.	1
+hilo-009	hilo	Clara vive en Bilbao y su primo Hugo vive en Córdoba. Este verano, Hugo ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Salamanca. |||  Bilbao. |||  Córdoba. |||  Santander.	2
+hilo-010	hilo	Jorge tiene un gato que se llama Nala. Todas las mañanas, antes de ir a trabajar, Jorge juega un rato con	 Nala. |||  Bruno. |||  Thor. |||  Luna.	0
+hilo-011	hilo	Rosa vive en Salamanca y su primo Miguel vive en Murcia. Este verano, Miguel ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Granada. |||  Zaragoza. |||  Salamanca. |||  Murcia.	3
+hilo-012	hilo	Luis tiene un gato que se llama Simba. Todas las mañanas, antes de ir a trabajar, Luis juega un rato con	 Coco. |||  Mía. |||  Thor. |||  Simba.	3
+hilo-013	hilo	Laura vive en Zaragoza y su primo Jorge vive en Santander. Este verano, Jorge ha invitado a Laura a pasar unos días en su casa, así que Laura viajará a	 Santander. |||  Murcia. |||  Zaragoza. |||  Bilbao.	0
+hilo-014	hilo	Lucía tiene un perro que se llama Rocky. Todas las mañanas, antes de ir a trabajar, Lucía juega un rato con	 Bruno. |||  Rocky. |||  Toby. |||  Lola.	1
+hilo-015	hilo	Inés vive en Toledo y su primo Álvaro vive en Córdoba. Este verano, Álvaro ha invitado a Inés a pasar unos días en su casa, así que Inés viajará a	 Toledo. |||  Oviedo. |||  Valencia. |||  Córdoba.	3
+hilo-016	hilo	Marta tiene un gato que se llama Luna. Todas las mañanas, antes de ir a trabajar, Marta juega un rato con	 Mía. |||  Max. |||  Simba. |||  Luna.	3
+hilo-017	hilo	Rosa vive en Málaga y su primo Raúl vive en Murcia. Este verano, Raúl ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Murcia. |||  Oviedo. |||  Málaga. |||  Bilbao.	0
+hilo-018	hilo	Miguel tiene un gato que se llama Simba. Todas las mañanas, antes de ir a trabajar, Miguel juega un rato con	 Simba. |||  Kira. |||  Mía. |||  Lola.	0
+hilo-019	hilo	Rosa vive en Zaragoza y su primo Andrés vive en Valencia. Este verano, Andrés ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Valencia. |||  Bilbao. |||  Cádiz. |||  Zaragoza.	0
+hilo-020	hilo	Luis tiene un perro que se llama Kira. Todas las mañanas, antes de ir a trabajar, Luis juega un rato con	 Kira. |||  Simba. |||  Luna. |||  Bruno.	0
+hilo-021	hilo	Elena vive en Valencia y su primo Hugo vive en Vigo. Este verano, Hugo ha invitado a Elena a pasar unos días en su casa, así que Elena viajará a	 Valencia. |||  Santander. |||  Toledo. |||  Vigo.	3
+hilo-022	hilo	Álvaro tiene un gato que se llama Luna. Todas las mañanas, antes de ir a trabajar, Álvaro juega un rato con	 Mía. |||  Luna. |||  Coco. |||  Lola.	1
+hilo-023	hilo	Clara vive en Málaga y su primo Diego vive en Córdoba. Este verano, Diego ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Córdoba. |||  Toledo. |||  Zaragoza. |||  Málaga.	0
+hilo-024	hilo	Álvaro tiene un gato que se llama Coco. Todas las mañanas, antes de ir a trabajar, Álvaro juega un rato con	 Coco. |||  Mía. |||  Rocky. |||  Nala.	0
+hilo-025	hilo	Nuria vive en Bilbao y su primo Álvaro vive en Murcia. Este verano, Álvaro ha invitado a Nuria a pasar unos días en su casa, así que Nuria viajará a	 Murcia. |||  Vigo. |||  Bilbao. |||  Málaga.	0
+hilo-026	hilo	Pablo tiene un gato que se llama Nala. Todas las mañanas, antes de ir a trabajar, Pablo juega un rato con	 Mía. |||  Lola. |||  Luna. |||  Nala.	3
+hilo-027	hilo	Lucía vive en Toledo y su primo Luis vive en Salamanca. Este verano, Luis ha invitado a Lucía a pasar unos días en su casa, así que Lucía viajará a	 Oviedo. |||  Toledo. |||  Salamanca. |||  Córdoba.	2
+hilo-028	hilo	Diego tiene un perro que se llama Lola. Todas las mañanas, antes de ir a trabajar, Diego juega un rato con	 Toby. |||  Thor. |||  Lola. |||  Simba.	2
+hilo-029	hilo	Laura vive en Vigo y su primo Jorge vive en Alicante. Este verano, Jorge ha invitado a Laura a pasar unos días en su casa, así que Laura viajará a	 Oviedo. |||  Alicante. |||  Vigo. |||  Murcia.	1
+hilo-030	hilo	Hugo tiene un gato que se llama Max. Todas las mañanas, antes de ir a trabajar, Hugo juega un rato con	 Rocky. |||  Nala. |||  Max. |||  Simba.	2
+hilo-031	hilo	Inés vive en Murcia y su primo Sergio vive en Salamanca. Este verano, Sergio ha invitado a Inés a pasar unos días en su casa, así que Inés viajará a	 Salamanca. |||  Oviedo. |||  Murcia. |||  Córdoba.	0
+hilo-032	hilo	Nuria tiene un gato que se llama Toby. Todas las mañanas, antes de ir a trabajar, Nuria juega un rato con	 Simba. |||  Max. |||  Toby. |||  Nala.	2
+hilo-033	hilo	Nuria vive en Bilbao y su primo Pablo vive en Toledo. Este verano, Pablo ha invitado a Nuria a pasar unos días en su casa, así que Nuria viajará a	 Zaragoza. |||  Valencia. |||  Toledo. |||  Bilbao.	2
+hilo-034	hilo	Inés tiene un gato que se llama Coco. Todas las mañanas, antes de ir a trabajar, Inés juega un rato con	 Mía. |||  Nala. |||  Coco. |||  Simba.	2
+hilo-035	hilo	Teresa vive en Granada y su primo Luis vive en Salamanca. Este verano, Luis ha invitado a Teresa a pasar unos días en su casa, así que Teresa viajará a	 Granada. |||  Salamanca. |||  Toledo. |||  Santander.	1
+hilo-036	hilo	Sara tiene un perro que se llama Bruno. Todas las mañanas, antes de ir a trabajar, Sara juega un rato con	 Thor. |||  Toby. |||  Rocky. |||  Bruno.	3
+hilo-037	hilo	Clara vive en Oviedo y su primo Luis vive en Málaga. Este verano, Luis ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Córdoba. |||  Málaga. |||  Oviedo. |||  Salamanca.	1
+hilo-038	hilo	Luis tiene un perro que se llama Max. Todas las mañanas, antes de ir a trabajar, Luis juega un rato con	 Rocky. |||  Max. |||  Simba. |||  Thor.	1
+hilo-039	hilo	Lucía vive en Málaga y su primo Jorge vive en Sevilla. Este verano, Jorge ha invitado a Lucía a pasar unos días en su casa, así que Lucía viajará a	 Oviedo. |||  Málaga. |||  Alicante. |||  Sevilla.	3
+hilo-040	hilo	Hugo tiene un perro que se llama Lola. Todas las mañanas, antes de ir a trabajar, Hugo juega un rato con	 Mía. |||  Rocky. |||  Lola. |||  Kira.	2
+hilo-041	hilo	Teresa vive en Granada y su primo Hugo vive en Málaga. Este verano, Hugo ha invitado a Teresa a pasar unos días en su casa, así que Teresa viajará a	 Zaragoza. |||  Málaga. |||  Córdoba. |||  Granada.	1
+hilo-042	hilo	Laura tiene un gato que se llama Bruno. Todas las mañanas, antes de ir a trabajar, Laura juega un rato con	 Toby. |||  Lola. |||  Kira. |||  Bruno.	3
+hilo-043	hilo	Rosa vive en Sevilla y su primo Javier vive en Toledo. Este verano, Javier ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Zaragoza. |||  Bilbao. |||  Toledo. |||  Sevilla.	2
+hilo-044	hilo	Isabel tiene un perro que se llama Lola. Todas las mañanas, antes de ir a trabajar, Isabel juega un rato con	 Lola. |||  Kira. |||  Max. |||  Thor.	0
+hilo-045	hilo	Sara vive en Málaga y su primo Hugo vive en Murcia. Este verano, Hugo ha invitado a Sara a pasar unos días en su casa, así que Sara viajará a	 Málaga. |||  Valencia. |||  Murcia. |||  Granada.	2
+hilo-046	hilo	Jorge tiene un gato que se llama Kira. Todas las mañanas, antes de ir a trabajar, Jorge juega un rato con	 Toby. |||  Kira. |||  Coco. |||  Luna.	1
+hilo-047	hilo	Sara vive en Burgos y su primo Raúl vive en Murcia. Este verano, Raúl ha invitado a Sara a pasar unos días en su casa, así que Sara viajará a	 Burgos. |||  Toledo. |||  Zaragoza. |||  Murcia.	3
+hilo-048	hilo	Isabel tiene un perro que se llama Kira. Todas las mañanas, antes de ir a trabajar, Isabel juega un rato con	 Rocky. |||  Nala. |||  Bruno. |||  Kira.	3
+hilo-049	hilo	Sara vive en Santander y su primo Luis vive en Toledo. Este verano, Luis ha invitado a Sara a pasar unos días en su casa, así que Sara viajará a	 Toledo. |||  Santander. |||  Málaga. |||  Murcia.	0
+hilo-050	hilo	Tomás tiene un perro que se llama Lola. Todas las mañanas, antes de ir a trabajar, Tomás juega un rato con	 Rocky. |||  Nala. |||  Luna. |||  Lola.	3
+hilo-051	hilo	Lucía vive en Córdoba y su primo Pablo vive en Salamanca. Este verano, Pablo ha invitado a Lucía a pasar unos días en su casa, así que Lucía viajará a	 Salamanca. |||  Córdoba. |||  Burgos. |||  Sevilla.	0
+hilo-052	hilo	Teresa tiene un gato que se llama Nala. Todas las mañanas, antes de ir a trabajar, Teresa juega un rato con	 Nala. |||  Thor. |||  Luna. |||  Max.	0
+hilo-053	hilo	Marta vive en Cádiz y su primo Luis vive en Alicante. Este verano, Luis ha invitado a Marta a pasar unos días en su casa, así que Marta viajará a	 Granada. |||  Alicante. |||  Cádiz. |||  Bilbao.	1
+hilo-054	hilo	Tomás tiene un gato que se llama Thor. Todas las mañanas, antes de ir a trabajar, Tomás juega un rato con	 Thor. |||  Mía. |||  Simba. |||  Lola.	0
+hilo-055	hilo	Teresa vive en Bilbao y su primo Raúl vive en Córdoba. Este verano, Raúl ha invitado a Teresa a pasar unos días en su casa, así que Teresa viajará a	 Bilbao. |||  Murcia. |||  Málaga. |||  Córdoba.	3
+hilo-056	hilo	Álvaro tiene un gato que se llama Coco. Todas las mañanas, antes de ir a trabajar, Álvaro juega un rato con	 Kira. |||  Thor. |||  Coco. |||  Simba.	2
+hilo-057	hilo	Rosa vive en Málaga y su primo Tomás vive en Granada. Este verano, Tomás ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Granada. |||  Alicante. |||  Murcia. |||  Málaga.	0
+hilo-058	hilo	Miguel tiene un perro que se llama Luna. Todas las mañanas, antes de ir a trabajar, Miguel juega un rato con	 Toby. |||  Lola. |||  Max. |||  Luna.	3
+hilo-059	hilo	Rosa vive en Córdoba y su primo Luis vive en Valencia. Este verano, Luis ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Valencia. |||  Granada. |||  Córdoba. |||  Málaga.	0
+hilo-060	hilo	Miguel tiene un perro que se llama Toby. Todas las mañanas, antes de ir a trabajar, Miguel juega un rato con	 Simba. |||  Toby. |||  Kira. |||  Nala.	1
+hilo-061	hilo	Clara vive en Córdoba y su primo Hugo vive en Oviedo. Este verano, Hugo ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Granada. |||  Oviedo. |||  Salamanca. |||  Córdoba.	1
+hilo-062	hilo	Pablo tiene un gato que se llama Simba. Todas las mañanas, antes de ir a trabajar, Pablo juega un rato con	 Toby. |||  Mía. |||  Simba. |||  Max.	2
+hilo-063	hilo	Laura vive en Burgos y su primo Andrés vive en Toledo. Este verano, Andrés ha invitado a Laura a pasar unos días en su casa, así que Laura viajará a	 Burgos. |||  Oviedo. |||  Toledo. |||  Granada.	2
+hilo-064	hilo	Álvaro tiene un perro que se llama Simba. Todas las mañanas, antes de ir a trabajar, Álvaro juega un rato con	 Max. |||  Bruno. |||  Simba. |||  Mía.	2
+hilo-065	hilo	Clara vive en Córdoba y su primo Hugo vive en Salamanca. Este verano, Hugo ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Toledo. |||  Cádiz. |||  Córdoba. |||  Salamanca.	3
+hilo-066	hilo	Marta tiene un gato que se llama Thor. Todas las mañanas, antes de ir a trabajar, Marta juega un rato con	 Thor. |||  Simba. |||  Bruno. |||  Lola.	0
+hilo-067	hilo	Marta vive en Murcia y su primo Javier vive en Córdoba. Este verano, Javier ha invitado a Marta a pasar unos días en su casa, así que Marta viajará a	 Córdoba. |||  Bilbao. |||  Sevilla. |||  Murcia.	0
+hilo-068	hilo	Hugo tiene un perro que se llama Nala. Todas las mañanas, antes de ir a trabajar, Hugo juega un rato con	 Rocky. |||  Lola. |||  Mía. |||  Nala.	3
+hilo-069	hilo	Clara vive en Santander y su primo Jorge vive en Toledo. Este verano, Jorge ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Málaga. |||  Santander. |||  Toledo. |||  Sevilla.	2
+hilo-070	hilo	Clara tiene un gato que se llama Coco. Todas las mañanas, antes de ir a trabajar, Clara juega un rato con	 Mía. |||  Luna. |||  Coco. |||  Nala.	2
+hilo-071	hilo	Rosa vive en Santander y su primo Tomás vive en Burgos. Este verano, Tomás ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Burgos. |||  Santander. |||  Toledo. |||  Murcia.	0
+hilo-072	hilo	Jorge tiene un perro que se llama Rocky. Todas las mañanas, antes de ir a trabajar, Jorge juega un rato con	 Rocky. |||  Thor. |||  Max. |||  Kira.	0
+hilo-073	hilo	Carmen vive en Alicante y su primo Jorge vive en Burgos. Este verano, Jorge ha invitado a Carmen a pasar unos días en su casa, así que Carmen viajará a	 Burgos. |||  Oviedo. |||  Alicante. |||  Salamanca.	0
+hilo-074	hilo	Isabel tiene un perro que se llama Kira. Todas las mañanas, antes de ir a trabajar, Isabel juega un rato con	 Lola. |||  Mía. |||  Kira. |||  Max.	2
+hilo-075	hilo	Teresa vive en Málaga y su primo Sergio vive en Sevilla. Este verano, Sergio ha invitado a Teresa a pasar unos días en su casa, así que Teresa viajará a	 Granada. |||  Sevilla. |||  Málaga. |||  Valencia.	1
+hilo-076	hilo	Marta tiene un gato que se llama Lola. Todas las mañanas, antes de ir a trabajar, Marta juega un rato con	 Lola. |||  Mía. |||  Coco. |||  Nala.	0
+hilo-077	hilo	Sara vive en Oviedo y su primo Javier vive en Alicante. Este verano, Javier ha invitado a Sara a pasar unos días en su casa, así que Sara viajará a	 Alicante. |||  Cádiz. |||  Zaragoza. |||  Oviedo.	0
+hilo-078	hilo	Elena tiene un gato que se llama Rocky. Todas las mañanas, antes de ir a trabajar, Elena juega un rato con	 Toby. |||  Kira. |||  Rocky. |||  Max.	2
+hilo-079	hilo	Marta vive en Cádiz y su primo Álvaro vive en Bilbao. Este verano, Álvaro ha invitado a Marta a pasar unos días en su casa, así que Marta viajará a	 Salamanca. |||  Bilbao. |||  Valencia. |||  Cádiz.	1
+hilo-080	hilo	Pablo tiene un gato que se llama Luna. Todas las mañanas, antes de ir a trabajar, Pablo juega un rato con	 Kira. |||  Max. |||  Mía. |||  Luna.	3
+hilo-081	hilo	Marta vive en Murcia y su primo Sergio vive en Bilbao. Este verano, Sergio ha invitado a Marta a pasar unos días en su casa, así que Marta viajará a	 Sevilla. |||  Murcia. |||  Burgos. |||  Bilbao.	3
+hilo-082	hilo	Teresa tiene un gato que se llama Rocky. Todas las mañanas, antes de ir a trabajar, Teresa juega un rato con	 Rocky. |||  Luna. |||  Thor. |||  Mía.	0
+hilo-083	hilo	Carmen vive en Córdoba y su primo Tomás vive en Granada. Este verano, Tomás ha invitado a Carmen a pasar unos días en su casa, así que Carmen viajará a	 Granada. |||  Córdoba. |||  Málaga. |||  Burgos.	0
+hilo-084	hilo	Pablo tiene un perro que se llama Max. Todas las mañanas, antes de ir a trabajar, Pablo juega un rato con	 Bruno. |||  Thor. |||  Max. |||  Rocky.	2
+hilo-085	hilo	Lucía vive en Santander y su primo Pablo vive en Córdoba. Este verano, Pablo ha invitado a Lucía a pasar unos días en su casa, así que Lucía viajará a	 Cádiz. |||  Córdoba. |||  Santander. |||  Alicante.	1
+hilo-086	hilo	Carmen tiene un perro que se llama Rocky. Todas las mañanas, antes de ir a trabajar, Carmen juega un rato con	 Thor. |||  Kira. |||  Rocky. |||  Lola.	2
+hilo-087	hilo	Marta vive en Murcia y su primo Pablo vive en Burgos. Este verano, Pablo ha invitado a Marta a pasar unos días en su casa, así que Marta viajará a	 Granada. |||  Murcia. |||  Córdoba. |||  Burgos.	3
+hilo-088	hilo	Isabel tiene un gato que se llama Simba. Todas las mañanas, antes de ir a trabajar, Isabel juega un rato con	 Bruno. |||  Simba. |||  Max. |||  Kira.	1
+hilo-089	hilo	Carmen vive en Cádiz y su primo Miguel vive en Toledo. Este verano, Miguel ha invitado a Carmen a pasar unos días en su casa, así que Carmen viajará a	 Cádiz. |||  Bilbao. |||  Toledo. |||  Vigo.	2
+hilo-090	hilo	Laura tiene un gato que se llama Kira. Todas las mañanas, antes de ir a trabajar, Laura juega un rato con	 Rocky. |||  Nala. |||  Kira. |||  Thor.	2
+hilo-091	hilo	Isabel vive en Oviedo y su primo Diego vive en Alicante. Este verano, Diego ha invitado a Isabel a pasar unos días en su casa, así que Isabel viajará a	 Oviedo. |||  Granada. |||  Alicante. |||  Toledo.	2
+hilo-092	hilo	Lucía tiene un perro que se llama Nala. Todas las mañanas, antes de ir a trabajar, Lucía juega un rato con	 Nala. |||  Mía. |||  Toby. |||  Bruno.	0
+hilo-093	hilo	Clara vive en Salamanca y su primo Álvaro vive en Vigo. Este verano, Álvaro ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Salamanca. |||  Vigo. |||  Valencia. |||  Málaga.	1
+hilo-094	hilo	Álvaro tiene un perro que se llama Rocky. Todas las mañanas, antes de ir a trabajar, Álvaro juega un rato con	 Toby. |||  Rocky. |||  Kira. |||  Max.	1
+hilo-095	hilo	Sara vive en Alicante y su primo Diego vive en Málaga. Este verano, Diego ha invitado a Sara a pasar unos días en su casa, así que Sara viajará a	 Granada. |||  Vigo. |||  Alicante. |||  Málaga.	3
+hilo-096	hilo	Jorge tiene un gato que se llama Toby. Todas las mañanas, antes de ir a trabajar, Jorge juega un rato con	 Toby. |||  Bruno. |||  Kira. |||  Nala.	0
+hilo-097	hilo	Nuria vive en Granada y su primo Raúl vive en Salamanca. Este verano, Raúl ha invitado a Nuria a pasar unos días en su casa, así que Nuria viajará a	 Granada. |||  Valencia. |||  Alicante. |||  Salamanca.	3
+hilo-098	hilo	Álvaro tiene un perro que se llama Simba. Todas las mañanas, antes de ir a trabajar, Álvaro juega un rato con	 Simba. |||  Thor. |||  Coco. |||  Toby.	0
+hilo-099	hilo	Carmen vive en Santander y su primo Luis vive en Sevilla. Este verano, Luis ha invitado a Carmen a pasar unos días en su casa, así que Carmen viajará a	 Sevilla. |||  Alicante. |||  Santander. |||  Vigo.	0
+hilo-100	hilo	Marta tiene un gato que se llama Luna. Todas las mañanas, antes de ir a trabajar, Marta juega un rato con	 Thor. |||  Nala. |||  Lola. |||  Luna.	3
+hilo-101	hilo	Inés vive en Córdoba y su primo Tomás vive en Vigo. Este verano, Tomás ha invitado a Inés a pasar unos días en su casa, así que Inés viajará a	 Córdoba. |||  Sevilla. |||  Oviedo. |||  Vigo.	3
+hilo-102	hilo	Pablo tiene un perro que se llama Kira. Todas las mañanas, antes de ir a trabajar, Pablo juega un rato con	 Bruno. |||  Kira. |||  Max. |||  Simba.	1
+hilo-103	hilo	Marta vive en Alicante y su primo Raúl vive en Murcia. Este verano, Raúl ha invitado a Marta a pasar unos días en su casa, así que Marta viajará a	 Toledo. |||  Murcia. |||  Alicante. |||  Valencia.	1
+hilo-104	hilo	Tomás tiene un perro que se llama Lola. Todas las mañanas, antes de ir a trabajar, Tomás juega un rato con	 Rocky. |||  Bruno. |||  Lola. |||  Simba.	2
+hilo-105	hilo	Lucía vive en Burgos y su primo Tomás vive en Vigo. Este verano, Tomás ha invitado a Lucía a pasar unos días en su casa, así que Lucía viajará a	 Vigo. |||  Santander. |||  Burgos. |||  Cádiz.	0
+hilo-106	hilo	Teresa tiene un perro que se llama Mía. Todas las mañanas, antes de ir a trabajar, Teresa juega un rato con	 Mía. |||  Lola. |||  Thor. |||  Max.	0
+hilo-107	hilo	Nuria vive en Zaragoza y su primo Miguel vive en Cádiz. Este verano, Miguel ha invitado a Nuria a pasar unos días en su casa, así que Nuria viajará a	 Alicante. |||  Cádiz. |||  Zaragoza. |||  Valencia.	1
+hilo-108	hilo	Teresa tiene un gato que se llama Lola. Todas las mañanas, antes de ir a trabajar, Teresa juega un rato con	 Toby. |||  Max. |||  Lola. |||  Simba.	2
+hilo-109	hilo	Marta vive en Granada y su primo Jorge vive en Sevilla. Este verano, Jorge ha invitado a Marta a pasar unos días en su casa, así que Marta viajará a	 Zaragoza. |||  Sevilla. |||  Burgos. |||  Granada.	1
+hilo-110	hilo	Sergio tiene un perro que se llama Max. Todas las mañanas, antes de ir a trabajar, Sergio juega un rato con	 Toby. |||  Max. |||  Lola. |||  Luna.	1
+hilo-111	hilo	Rosa vive en Burgos y su primo Pablo vive en Oviedo. Este verano, Pablo ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Burgos. |||  Oviedo. |||  Málaga. |||  Zaragoza.	1
+hilo-112	hilo	Andrés tiene un gato que se llama Kira. Todas las mañanas, antes de ir a trabajar, Andrés juega un rato con	 Kira. |||  Coco. |||  Nala. |||  Toby.	0
+hilo-113	hilo	Carmen vive en Murcia y su primo Hugo vive en Vigo. Este verano, Hugo ha invitado a Carmen a pasar unos días en su casa, así que Carmen viajará a	 Cádiz. |||  Murcia. |||  Alicante. |||  Vigo.	3
+hilo-114	hilo	Andrés tiene un gato que se llama Nala. Todas las mañanas, antes de ir a trabajar, Andrés juega un rato con	 Max. |||  Thor. |||  Nala. |||  Lola.	2
+hilo-115	hilo	Marta vive en Burgos y su primo Álvaro vive en Oviedo. Este verano, Álvaro ha invitado a Marta a pasar unos días en su casa, así que Marta viajará a	 Oviedo. |||  Cádiz. |||  Murcia. |||  Burgos.	0
+hilo-116	hilo	Inés tiene un perro que se llama Simba. Todas las mañanas, antes de ir a trabajar, Inés juega un rato con	 Bruno. |||  Simba. |||  Max. |||  Lola.	1
+hilo-117	hilo	Clara vive en Santander y su primo Andrés vive en Cádiz. Este verano, Andrés ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Cádiz. |||  Santander. |||  Murcia. |||  Sevilla.	0
+hilo-118	hilo	Diego tiene un perro que se llama Toby. Todas las mañanas, antes de ir a trabajar, Diego juega un rato con	 Bruno. |||  Lola. |||  Toby. |||  Coco.	2
+hilo-119	hilo	Nuria vive en Vigo y su primo Hugo vive en Salamanca. Este verano, Hugo ha invitado a Nuria a pasar unos días en su casa, así que Nuria viajará a	 Murcia. |||  Toledo. |||  Salamanca. |||  Vigo.	2
+hilo-120	hilo	Nuria tiene un gato que se llama Luna. Todas las mañanas, antes de ir a trabajar, Nuria juega un rato con	 Luna. |||  Rocky. |||  Mía. |||  Simba.	0
+hilo-121	hilo	Clara vive en Santander y su primo Luis vive en Murcia. Este verano, Luis ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Vigo. |||  Salamanca. |||  Santander. |||  Murcia.	3
+hilo-122	hilo	Pablo tiene un perro que se llama Thor. Todas las mañanas, antes de ir a trabajar, Pablo juega un rato con	 Nala. |||  Thor. |||  Toby. |||  Max.	1
+hilo-123	hilo	Rosa vive en Sevilla y su primo Javier vive en Oviedo. Este verano, Javier ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Sevilla. |||  Santander. |||  Oviedo. |||  Burgos.	2
+hilo-124	hilo	Elena tiene un perro que se llama Thor. Todas las mañanas, antes de ir a trabajar, Elena juega un rato con	 Coco. |||  Simba. |||  Thor. |||  Kira.	2
+hilo-125	hilo	Laura vive en Málaga y su primo Sergio vive en Sevilla. Este verano, Sergio ha invitado a Laura a pasar unos días en su casa, así que Laura viajará a	 Oviedo. |||  Zaragoza. |||  Sevilla. |||  Málaga.	2
+hilo-126	hilo	Hugo tiene un gato que se llama Max. Todas las mañanas, antes de ir a trabajar, Hugo juega un rato con	 Max. |||  Luna. |||  Mía. |||  Bruno.	0
+hilo-127	hilo	Carmen vive en Alicante y su primo Javier vive en Murcia. Este verano, Javier ha invitado a Carmen a pasar unos días en su casa, así que Carmen viajará a	 Valencia. |||  Murcia. |||  Alicante. |||  Córdoba.	1
+hilo-128	hilo	Tomás tiene un gato que se llama Nala. Todas las mañanas, antes de ir a trabajar, Tomás juega un rato con	 Bruno. |||  Luna. |||  Nala. |||  Toby.	2
+hilo-129	hilo	Inés vive en Santander y su primo Pablo vive en Murcia. Este verano, Pablo ha invitado a Inés a pasar unos días en su casa, así que Inés viajará a	 Málaga. |||  Burgos. |||  Murcia. |||  Santander.	2
+hilo-130	hilo	Inés tiene un perro que se llama Luna. Todas las mañanas, antes de ir a trabajar, Inés juega un rato con	 Bruno. |||  Lola. |||  Luna. |||  Simba.	2
+hilo-131	hilo	Nuria vive en Oviedo y su primo Tomás vive en Granada. Este verano, Tomás ha invitado a Nuria a pasar unos días en su casa, así que Nuria viajará a	 Vigo. |||  Oviedo. |||  Bilbao. |||  Granada.	3
+hilo-132	hilo	Diego tiene un perro que se llama Coco. Todas las mañanas, antes de ir a trabajar, Diego juega un rato con	 Bruno. |||  Coco. |||  Thor. |||  Simba.	1
+hilo-133	hilo	Clara vive en Vigo y su primo Sergio vive en Bilbao. Este verano, Sergio ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Granada. |||  Vigo. |||  Málaga. |||  Bilbao.	3
+hilo-134	hilo	Lucía tiene un perro que se llama Luna. Todas las mañanas, antes de ir a trabajar, Lucía juega un rato con	 Coco. |||  Bruno. |||  Toby. |||  Luna.	3
+hilo-135	hilo	Nuria vive en Sevilla y su primo Pablo vive en Alicante. Este verano, Pablo ha invitado a Nuria a pasar unos días en su casa, así que Nuria viajará a	 Valencia. |||  Toledo. |||  Alicante. |||  Sevilla.	2
+hilo-136	hilo	Laura tiene un gato que se llama Bruno. Todas las mañanas, antes de ir a trabajar, Laura juega un rato con	 Max. |||  Toby. |||  Coco. |||  Bruno.	3
+hilo-137	hilo	Laura vive en Vigo y su primo Javier vive en Salamanca. Este verano, Javier ha invitado a Laura a pasar unos días en su casa, así que Laura viajará a	 Málaga. |||  Vigo. |||  Salamanca. |||  Burgos.	2
+hilo-138	hilo	Elena tiene un gato que se llama Lola. Todas las mañanas, antes de ir a trabajar, Elena juega un rato con	 Luna. |||  Lola. |||  Thor. |||  Nala.	1
+hilo-139	hilo	Clara vive en Zaragoza y su primo Hugo vive en Valencia. Este verano, Hugo ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Salamanca. |||  Valencia. |||  Burgos. |||  Zaragoza.	1
+hilo-140	hilo	Rosa tiene un gato que se llama Nala. Todas las mañanas, antes de ir a trabajar, Rosa juega un rato con	 Kira. |||  Luna. |||  Toby. |||  Nala.	3
+hilo-141	hilo	Sara vive en Zaragoza y su primo Miguel vive en Vigo. Este verano, Miguel ha invitado a Sara a pasar unos días en su casa, así que Sara viajará a	 Vigo. |||  Oviedo. |||  Zaragoza. |||  Alicante.	0
+hilo-142	hilo	Jorge tiene un perro que se llama Toby. Todas las mañanas, antes de ir a trabajar, Jorge juega un rato con	 Nala. |||  Toby. |||  Mía. |||  Luna.	1
+hilo-143	hilo	Lucía vive en Bilbao y su primo Miguel vive en Sevilla. Este verano, Miguel ha invitado a Lucía a pasar unos días en su casa, así que Lucía viajará a	 Granada. |||  Toledo. |||  Sevilla. |||  Bilbao.	2
+hilo-144	hilo	Clara tiene un gato que se llama Nala. Todas las mañanas, antes de ir a trabajar, Clara juega un rato con	 Lola. |||  Rocky. |||  Thor. |||  Nala.	3
+hilo-145	hilo	Elena vive en Oviedo y su primo Hugo vive en Salamanca. Este verano, Hugo ha invitado a Elena a pasar unos días en su casa, así que Elena viajará a	 Málaga. |||  Salamanca. |||  Oviedo. |||  Granada.	1
+hilo-146	hilo	Álvaro tiene un gato que se llama Coco. Todas las mañanas, antes de ir a trabajar, Álvaro juega un rato con	 Luna. |||  Nala. |||  Coco. |||  Rocky.	2
+hilo-147	hilo	Laura vive en Salamanca y su primo Raúl vive en Granada. Este verano, Raúl ha invitado a Laura a pasar unos días en su casa, así que Laura viajará a	 Granada. |||  Salamanca. |||  Oviedo. |||  Alicante.	0
+hilo-148	hilo	Tomás tiene un gato que se llama Simba. Todas las mañanas, antes de ir a trabajar, Tomás juega un rato con	 Simba. |||  Toby. |||  Mía. |||  Thor.	0
+hilo-149	hilo	Rosa vive en Vigo y su primo Raúl vive en Málaga. Este verano, Raúl ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Cádiz. |||  Málaga. |||  Córdoba. |||  Vigo.	1
+hilo-150	hilo	Diego tiene un gato que se llama Coco. Todas las mañanas, antes de ir a trabajar, Diego juega un rato con	 Rocky. |||  Toby. |||  Lola. |||  Coco.	3
+hilo-151	hilo	Rosa vive en Córdoba y su primo Raúl vive en Granada. Este verano, Raúl ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Granada. |||  Córdoba. |||  Cádiz. |||  Valencia.	0
+hilo-152	hilo	Teresa tiene un gato que se llama Thor. Todas las mañanas, antes de ir a trabajar, Teresa juega un rato con	 Luna. |||  Rocky. |||  Max. |||  Thor.	3
+hilo-153	hilo	Rosa vive en Málaga y su primo Jorge vive en Cádiz. Este verano, Jorge ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Málaga. |||  Murcia. |||  Toledo. |||  Cádiz.	3
+hilo-154	hilo	Clara tiene un gato que se llama Mía. Todas las mañanas, antes de ir a trabajar, Clara juega un rato con	 Nala. |||  Toby. |||  Kira. |||  Mía.	3
+hilo-155	hilo	Isabel vive en Oviedo y su primo Raúl vive en Toledo. Este verano, Raúl ha invitado a Isabel a pasar unos días en su casa, así que Isabel viajará a	 Toledo. |||  Zaragoza. |||  Oviedo. |||  Salamanca.	0
+hilo-156	hilo	Luis tiene un gato que se llama Simba. Todas las mañanas, antes de ir a trabajar, Luis juega un rato con	 Rocky. |||  Max. |||  Simba. |||  Bruno.	2
+hilo-157	hilo	Clara vive en Oviedo y su primo Hugo vive en Zaragoza. Este verano, Hugo ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Oviedo. |||  Málaga. |||  Zaragoza. |||  Cádiz.	2
+hilo-158	hilo	Clara tiene un gato que se llama Luna. Todas las mañanas, antes de ir a trabajar, Clara juega un rato con	 Luna. |||  Nala. |||  Max. |||  Lola.	0
+hilo-159	hilo	Rosa vive en Bilbao y su primo Hugo vive en Valencia. Este verano, Hugo ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Bilbao. |||  Alicante. |||  Málaga. |||  Valencia.	3
+hilo-160	hilo	Tomás tiene un perro que se llama Max. Todas las mañanas, antes de ir a trabajar, Tomás juega un rato con	 Simba. |||  Thor. |||  Lola. |||  Max.	3
+hilo-161	hilo	Clara vive en Valencia y su primo Jorge vive en Sevilla. Este verano, Jorge ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Cádiz. |||  Valencia. |||  Zaragoza. |||  Sevilla.	3
+hilo-162	hilo	Clara tiene un gato que se llama Kira. Todas las mañanas, antes de ir a trabajar, Clara juega un rato con	 Kira. |||  Thor. |||  Mía. |||  Bruno.	0
+hilo-163	hilo	Teresa vive en Vigo y su primo Sergio vive en Santander. Este verano, Sergio ha invitado a Teresa a pasar unos días en su casa, así que Teresa viajará a	 Córdoba. |||  Vigo. |||  Alicante. |||  Santander.	3
+hilo-164	hilo	Miguel tiene un perro que se llama Mía. Todas las mañanas, antes de ir a trabajar, Miguel juega un rato con	 Nala. |||  Mía. |||  Lola. |||  Coco.	1
+hilo-165	hilo	Laura vive en Murcia y su primo Sergio vive en Sevilla. Este verano, Sergio ha invitado a Laura a pasar unos días en su casa, así que Laura viajará a	 Murcia. |||  Sevilla. |||  Alicante. |||  Vigo.	1
+hilo-166	hilo	Nuria tiene un gato que se llama Luna. Todas las mañanas, antes de ir a trabajar, Nuria juega un rato con	 Coco. |||  Luna. |||  Nala. |||  Mía.	1
+hilo-167	hilo	Elena vive en Vigo y su primo Jorge vive en Salamanca. Este verano, Jorge ha invitado a Elena a pasar unos días en su casa, así que Elena viajará a	 Santander. |||  Córdoba. |||  Salamanca. |||  Vigo.	2
+hilo-168	hilo	Álvaro tiene un gato que se llama Kira. Todas las mañanas, antes de ir a trabajar, Álvaro juega un rato con	 Bruno. |||  Luna. |||  Kira. |||  Max.	2
+hilo-169	hilo	Sara vive en Cádiz y su primo Raúl vive en Burgos. Este verano, Raúl ha invitado a Sara a pasar unos días en su casa, así que Sara viajará a	 Burgos. |||  Cádiz. |||  Córdoba. |||  Bilbao.	0
+hilo-170	hilo	Elena tiene un perro que se llama Rocky. Todas las mañanas, antes de ir a trabajar, Elena juega un rato con	 Max. |||  Rocky. |||  Lola. |||  Thor.	1
+hilo-171	hilo	Lucía vive en Burgos y su primo Miguel vive en Vigo. Este verano, Miguel ha invitado a Lucía a pasar unos días en su casa, así que Lucía viajará a	 Burgos. |||  Vigo. |||  Sevilla. |||  Oviedo.	1
+hilo-172	hilo	Clara tiene un perro que se llama Coco. Todas las mañanas, antes de ir a trabajar, Clara juega un rato con	 Luna. |||  Nala. |||  Coco. |||  Kira.	2
+hilo-173	hilo	Isabel vive en Santander y su primo Luis vive en Zaragoza. Este verano, Luis ha invitado a Isabel a pasar unos días en su casa, así que Isabel viajará a	 Córdoba. |||  Málaga. |||  Zaragoza. |||  Santander.	2
+hilo-174	hilo	Andrés tiene un gato que se llama Max. Todas las mañanas, antes de ir a trabajar, Andrés juega un rato con	 Max. |||  Nala. |||  Mía. |||  Lola.	0
+hilo-175	hilo	Carmen vive en Salamanca y su primo Jorge vive en Córdoba. Este verano, Jorge ha invitado a Carmen a pasar unos días en su casa, así que Carmen viajará a	 Córdoba. |||  Burgos. |||  Vigo. |||  Salamanca.	0
+hilo-176	hilo	Elena tiene un perro que se llama Bruno. Todas las mañanas, antes de ir a trabajar, Elena juega un rato con	 Mía. |||  Bruno. |||  Coco. |||  Lola.	1
+hilo-177	hilo	Clara vive en Cádiz y su primo Diego vive en Salamanca. Este verano, Diego ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Murcia. |||  Vigo. |||  Salamanca. |||  Cádiz.	2
+hilo-178	hilo	Inés tiene un perro que se llama Mía. Todas las mañanas, antes de ir a trabajar, Inés juega un rato con	 Coco. |||  Thor. |||  Mía. |||  Luna.	2
+hilo-179	hilo	Isabel vive en Toledo y su primo Tomás vive en Zaragoza. Este verano, Tomás ha invitado a Isabel a pasar unos días en su casa, así que Isabel viajará a	 Toledo. |||  Zaragoza. |||  Vigo. |||  Salamanca.	1
+hilo-180	hilo	Teresa tiene un perro que se llama Nala. Todas las mañanas, antes de ir a trabajar, Teresa juega un rato con	 Coco. |||  Thor. |||  Max. |||  Nala.	3
+hilo-181	hilo	Clara vive en Vigo y su primo Diego vive en Sevilla. Este verano, Diego ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Sevilla. |||  Vigo. |||  Bilbao. |||  Burgos.	0
+hilo-182	hilo	Luis tiene un perro que se llama Thor. Todas las mañanas, antes de ir a trabajar, Luis juega un rato con	 Rocky. |||  Thor. |||  Bruno. |||  Mía.	1
+hilo-183	hilo	Marta vive en Granada y su primo Hugo vive en Salamanca. Este verano, Hugo ha invitado a Marta a pasar unos días en su casa, así que Marta viajará a	 Granada. |||  Toledo. |||  Salamanca. |||  Oviedo.	2
+hilo-184	hilo	Rosa tiene un perro que se llama Rocky. Todas las mañanas, antes de ir a trabajar, Rosa juega un rato con	 Rocky. |||  Max. |||  Kira. |||  Luna.	0
+hilo-185	hilo	Inés vive en Valencia y su primo Jorge vive en Oviedo. Este verano, Jorge ha invitado a Inés a pasar unos días en su casa, así que Inés viajará a	 Oviedo. |||  Córdoba. |||  Vigo. |||  Valencia.	0
+hilo-186	hilo	Marta tiene un perro que se llama Kira. Todas las mañanas, antes de ir a trabajar, Marta juega un rato con	 Toby. |||  Mía. |||  Rocky. |||  Kira.	3
+hilo-187	hilo	Laura vive en Zaragoza y su primo Pablo vive en Córdoba. Este verano, Pablo ha invitado a Laura a pasar unos días en su casa, así que Laura viajará a	 Granada. |||  Santander. |||  Zaragoza. |||  Córdoba.	3
+hilo-188	hilo	Jorge tiene un gato que se llama Bruno. Todas las mañanas, antes de ir a trabajar, Jorge juega un rato con	 Max. |||  Bruno. |||  Thor. |||  Rocky.	1
+hilo-189	hilo	Rosa vive en Valencia y su primo Álvaro vive en Cádiz. Este verano, Álvaro ha invitado a Rosa a pasar unos días en su casa, así que Rosa viajará a	 Cádiz. |||  Alicante. |||  Valencia. |||  Sevilla.	0
+hilo-190	hilo	Teresa tiene un gato que se llama Toby. Todas las mañanas, antes de ir a trabajar, Teresa juega un rato con	 Rocky. |||  Toby. |||  Simba. |||  Nala.	1
+hilo-191	hilo	Carmen vive en Bilbao y su primo Sergio vive en Toledo. Este verano, Sergio ha invitado a Carmen a pasar unos días en su casa, así que Carmen viajará a	 Murcia. |||  Valencia. |||  Toledo. |||  Bilbao.	2
+hilo-192	hilo	Andrés tiene un gato que se llama Max. Todas las mañanas, antes de ir a trabajar, Andrés juega un rato con	 Bruno. |||  Rocky. |||  Max. |||  Luna.	2
+hilo-193	hilo	Inés vive en Alicante y su primo Hugo vive en Málaga. Este verano, Hugo ha invitado a Inés a pasar unos días en su casa, así que Inés viajará a	 Granada. |||  Málaga. |||  Alicante. |||  Salamanca.	1
+hilo-194	hilo	Miguel tiene un gato que se llama Toby. Todas las mañanas, antes de ir a trabajar, Miguel juega un rato con	 Max. |||  Toby. |||  Nala. |||  Simba.	1
+hilo-195	hilo	Sara vive en Zaragoza y su primo Javier vive en Cádiz. Este verano, Javier ha invitado a Sara a pasar unos días en su casa, así que Sara viajará a	 Santander. |||  Bilbao. |||  Zaragoza. |||  Cádiz.	3
+hilo-196	hilo	Clara tiene un perro que se llama Simba. Todas las mañanas, antes de ir a trabajar, Clara juega un rato con	 Simba. |||  Coco. |||  Thor. |||  Toby.	0
+hilo-197	hilo	Sara vive en Murcia y su primo Raúl vive en Burgos. Este verano, Raúl ha invitado a Sara a pasar unos días en su casa, así que Sara viajará a	 Alicante. |||  Córdoba. |||  Murcia. |||  Burgos.	3
+hilo-198	hilo	Javier tiene un gato que se llama Kira. Todas las mañanas, antes de ir a trabajar, Javier juega un rato con	 Max. |||  Lola. |||  Kira. |||  Nala.	2
+hilo-199	hilo	Clara vive en Murcia y su primo Luis vive en Santander. Este verano, Luis ha invitado a Clara a pasar unos días en su casa, así que Clara viajará a	 Córdoba. |||  Santander. |||  Murcia. |||  Salamanca.	1
+preguntas-000	preguntas	Carmen es arquitecta y vive en Santander. Álvaro es panadero y vive en Valencia. Elena es ingeniera y vive en Murcia.\nPregunta: ¿En qué ciudad vive Álvaro?\nRespuesta:	 En Murcia. |||  En Valencia. |||  En Salamanca. |||  En Santander.	1
+preguntas-001	preguntas	Isabel es fontanera y vive en Málaga. Miguel es cocinero y vive en Alicante. Elena es médica y vive en Santander.\nPregunta: ¿A qué se dedica Elena?\nRespuesta:	 Es fontanera. |||  Es cocinera. |||  Es médica. |||  Es panadera.	2
+preguntas-002	preguntas	Laura es ingeniera y vive en Murcia. Diego es carpintero y vive en Alicante. Clara es médica y vive en Oviedo.\nPregunta: ¿En qué ciudad vive Laura?\nRespuesta:	 En Granada. |||  En Oviedo. |||  En Murcia. |||  En Alicante.	2
+preguntas-003	preguntas	Lucía es profesora y vive en Córdoba. Nuria es ingeniera y vive en Oviedo. Pablo es médico y vive en Burgos.\nPregunta: ¿A qué se dedica Lucía?\nRespuesta:	 Es profesora. |||  Es médica. |||  Es cocinera. |||  Es ingeniera.	0
+preguntas-004	preguntas	Sergio es carpintero y vive en Alicante. Inés es médica y vive en Cádiz. Elena es panadera y vive en Zaragoza.\nPregunta: ¿En qué ciudad vive Elena?\nRespuesta:	 En Cádiz. |||  En Alicante. |||  En Zaragoza. |||  En Córdoba.	2
+preguntas-005	preguntas	Tomás es arquitecto y vive en Granada. Elena es médica y vive en Murcia. Lucía es ingeniera y vive en Alicante.\nPregunta: ¿A qué se dedica Lucía?\nRespuesta:	 Es arquitecta. |||  Es abogada. |||  Es ingeniera. |||  Es médica.	2
+preguntas-006	preguntas	Andrés es médico y vive en Alicante. Elena es ingeniera y vive en Granada. Marta es profesora y vive en Burgos.\nPregunta: ¿En qué ciudad vive Marta?\nRespuesta:	 En Burgos. |||  En Alicante. |||  En Granada. |||  En Córdoba.	0
+preguntas-007	preguntas	Rosa es médica y vive en Cádiz. Marta es cocinera y vive en Sevilla. Tomás es ingeniero y vive en Zaragoza.\nPregunta: ¿A qué se dedica Rosa?\nRespuesta:	 Es cocinera. |||  Es arquitecta. |||  Es médica. |||  Es ingeniera.	2
+preguntas-008	preguntas	Álvaro es carpintero y vive en Alicante. Sara es abogada y vive en Granada. Rosa es fontanera y vive en Vigo.\nPregunta: ¿En qué ciudad vive Rosa?\nRespuesta:	 En Vigo. |||  En Alicante. |||  En Córdoba. |||  En Granada.	0
+preguntas-009	preguntas	Isabel es arquitecta y vive en Sevilla. Javier es panadero y vive en Oviedo. Inés es ingeniera y vive en Salamanca.\nPregunta: ¿A qué se dedica Inés?\nRespuesta:	 Es arquitecta. |||  Es panadera. |||  Es fontanera. |||  Es ingeniera.	3
+preguntas-010	preguntas	Andrés es carpintero y vive en Burgos. Laura es fontanera y vive en Murcia. Carmen es enfermera y vive en Málaga.\nPregunta: ¿En qué ciudad vive Andrés?\nRespuesta:	 En Burgos. |||  En Alicante. |||  En Murcia. |||  En Málaga.	0
+preguntas-011	preguntas	Teresa es fontanera y vive en Málaga. Miguel es cocinero y vive en Murcia. Nuria es ingeniera y vive en Toledo.\nPregunta: ¿A qué se dedica Miguel?\nRespuesta:	 Es arquitecto. |||  Es ingeniero. |||  Es fontanero. |||  Es cocinero.	3
+preguntas-012	preguntas	Álvaro es carpintero y vive en Córdoba. Teresa es panadera y vive en Vigo. Nuria es cocinera y vive en Málaga.\nPregunta: ¿En qué ciudad vive Nuria?\nRespuesta:	 En Málaga. |||  En Córdoba. |||  En Salamanca. |||  En Vigo.	0
+preguntas-013	preguntas	Miguel es cocinero y vive en Vigo. Elena es fontanera y vive en Santander. Rosa es arquitecta y vive en Salamanca.\nPregunta: ¿A qué se dedica Elena?\nRespuesta:	 Es fontanera. |||  Es carpintera. |||  Es cocinera. |||  Es arquitecta.	0
+preguntas-014	preguntas	Carmen es enfermera y vive en Cádiz. Raúl es ingeniero y vive en Toledo. Clara es médica y vive en Burgos.\nPregunta: ¿En qué ciudad vive Raúl?\nRespuesta:	 En Cádiz. |||  En Toledo. |||  En Zaragoza. |||  En Burgos.	1
+preguntas-015	preguntas	Laura es arquitecta y vive en Alicante. Rosa es cocinera y vive en Vigo. Miguel es enfermero y vive en Valencia.\nPregunta: ¿A qué se dedica Miguel?\nRespuesta:	 Es enfermero. |||  Es arquitecto. |||  Es cocinero. |||  Es carpintero.	0
+preguntas-016	preguntas	Marta es ingeniera y vive en Santander. Clara es fontanera y vive en Toledo. Andrés es arquitecto y vive en Salamanca.\nPregunta: ¿En qué ciudad vive Marta?\nRespuesta:	 En Santander. |||  En Valencia. |||  En Salamanca. |||  En Toledo.	0
+preguntas-017	preguntas	Miguel es médico y vive en Málaga. Isabel es cocinera y vive en Sevilla. Sara es arquitecta y vive en Valencia.\nPregunta: ¿A qué se dedica Sara?\nRespuesta:	 Es cocinera. |||  Es arquitecta. |||  Es enfermera. |||  Es médica.	1
+preguntas-018	preguntas	Laura es abogada y vive en Vigo. Jorge es enfermero y vive en Córdoba. Lucía es cocinera y vive en Málaga.\nPregunta: ¿En qué ciudad vive Jorge?\nRespuesta:	 En Granada. |||  En Córdoba. |||  En Málaga. |||  En Vigo.	1
+preguntas-019	preguntas	Sara es médica y vive en Toledo. Lucía es enfermera y vive en Santander. Pablo es cocinero y vive en Cádiz.\nPregunta: ¿A qué se dedica Lucía?\nRespuesta:	 Es enfermera. |||  Es médica. |||  Es cocinera. |||  Es abogada.	0
+preguntas-020	preguntas	Teresa es panadera y vive en Santander. Javier es carpintero y vive en Vigo. Rosa es ingeniera y vive en Valencia.\nPregunta: ¿En qué ciudad vive Javier?\nRespuesta:	 En Vigo. |||  En Alicante. |||  En Santander. |||  En Valencia.	0
+preguntas-021	preguntas	Andrés es carpintero y vive en Toledo. Elena es profesora y vive en Murcia. Nuria es enfermera y vive en Oviedo.\nPregunta: ¿A qué se dedica Andrés?\nRespuesta:	 Es carpintero. |||  Es profesor. |||  Es médico. |||  Es enfermero.	0
+preguntas-022	preguntas	Raúl es profesor y vive en Santander. Lucía es carpintera y vive en Málaga. Teresa es abogada y vive en Murcia.\nPregunta: ¿En qué ciudad vive Lucía?\nRespuesta:	 En Málaga. |||  En Murcia. |||  En Salamanca. |||  En Santander.	0
+preguntas-023	preguntas	Lucía es abogada y vive en Santander. Sara es ingeniera y vive en Córdoba. Sergio es enfermero y vive en Zaragoza.\nPregunta: ¿A qué se dedica Sergio?\nRespuesta:	 Es enfermero. |||  Es abogado. |||  Es profesor. |||  Es ingeniero.	0
+preguntas-024	preguntas	Elena es profesora y vive en Alicante. Javier es ingeniero y vive en Zaragoza. Laura es fontanera y vive en Málaga.\nPregunta: ¿En qué ciudad vive Javier?\nRespuesta:	 En Alicante. |||  En Zaragoza. |||  En Málaga. |||  En Córdoba.	1
+preguntas-025	preguntas	Andrés es arquitecto y vive en Granada. Isabel es enfermera y vive en Toledo. Inés es profesora y vive en Córdoba.\nPregunta: ¿A qué se dedica Inés?\nRespuesta:	 Es enfermera. |||  Es profesora. |||  Es carpintera. |||  Es arquitecta.	1
+preguntas-026	preguntas	Nuria es arquitecta y vive en Málaga. Diego es carpintero y vive en Burgos. Teresa es enfermera y vive en Oviedo.\nPregunta: ¿En qué ciudad vive Teresa?\nRespuesta:	 En Granada. |||  En Burgos. |||  En Oviedo. |||  En Málaga.	2
+preguntas-027	preguntas	Javier es cocinero y vive en Santander. Lucía es panadera y vive en Alicante. Laura es enfermera y vive en Salamanca.\nPregunta: ¿A qué se dedica Lucía?\nRespuesta:	 Es cocinera. |||  Es enfermera. |||  Es fontanera. |||  Es panadera.	3
+preguntas-028	preguntas	Tomás es panadero y vive en Cádiz. Nuria es arquitecta y vive en Burgos. Clara es ingeniera y vive en Valencia.\nPregunta: ¿En qué ciudad vive Nuria?\nRespuesta:	 En Valencia. |||  En Cádiz. |||  En Sevilla. |||  En Burgos.	3
+preguntas-029	preguntas	Elena es médica y vive en Bilbao. Raúl es panadero y vive en Cádiz. Laura es fontanera y vive en Granada.\nPregunta: ¿A qué se dedica Laura?\nRespuesta:	 Es fontanera. |||  Es médica. |||  Es carpintera. |||  Es panadera.	0
+preguntas-030	preguntas	Diego es fontanero y vive en Bilbao. Sara es arquitecta y vive en Burgos. Elena es panadera y vive en Toledo.\nPregunta: ¿En qué ciudad vive Elena?\nRespuesta:	 En Córdoba. |||  En Toledo. |||  En Bilbao. |||  En Burgos.	1
+preguntas-031	preguntas	Miguel es médico y vive en Santander. Clara es profesora y vive en Cádiz. Rosa es ingeniera y vive en Bilbao.\nPregunta: ¿A qué se dedica Miguel?\nRespuesta:	 Es médico. |||  Es cocinero. |||  Es ingeniero. |||  Es profesor.	0
+preguntas-032	preguntas	Miguel es cocinero y vive en Bilbao. Inés es médica y vive en Zaragoza. Isabel es enfermera y vive en Vigo.\nPregunta: ¿En qué ciudad vive Miguel?\nRespuesta:	 En Vigo. |||  En Zaragoza. |||  En Santander. |||  En Bilbao.	3
+preguntas-033	preguntas	Elena es panadera y vive en Bilbao. Luis es enfermero y vive en Sevilla. Laura es ingeniera y vive en Salamanca.\nPregunta: ¿A qué se dedica Luis?\nRespuesta:	 Es cocinero. |||  Es panadero. |||  Es ingeniero. |||  Es enfermero.	3
+preguntas-034	preguntas	Diego es profesor y vive en Burgos. Elena es carpintera y vive en Oviedo. Sara es ingeniera y vive en Bilbao.\nPregunta: ¿En qué ciudad vive Sara?\nRespuesta:	 En Oviedo. |||  En Granada. |||  En Burgos. |||  En Bilbao.	3
+preguntas-035	preguntas	Sergio es carpintero y vive en Bilbao. Rosa es fontanera y vive en Cádiz. Carmen es profesora y vive en Granada.\nPregunta: ¿A qué se dedica Sergio?\nRespuesta:	 Es carpintero. |||  Es profesor. |||  Es cocinero. |||  Es fontanero.	0
+preguntas-036	preguntas	Isabel es abogada y vive en Murcia. Elena es enfermera y vive en Alicante. Hugo es profesor y vive en Córdoba.\nPregunta: ¿En qué ciudad vive Isabel?\nRespuesta:	 En Córdoba. |||  En Zaragoza. |||  En Alicante. |||  En Murcia.	3
+preguntas-037	preguntas	Rosa es panadera y vive en Valencia. Lucía es arquitecta y vive en Cádiz. Tomás es profesor y vive en Salamanca.\nPregunta: ¿A qué se dedica Lucía?\nRespuesta:	 Es profesora. |||  Es panadera. |||  Es cocinera. |||  Es arquitecta.	3
+preguntas-038	preguntas	Lucía es enfermera y vive en Vigo. Inés es cocinera y vive en Córdoba. Pablo es profesor y vive en Santander.\nPregunta: ¿En qué ciudad vive Inés?\nRespuesta:	 En Oviedo. |||  En Santander. |||  En Córdoba. |||  En Vigo.	2
+preguntas-039	preguntas	Laura es enfermera y vive en Salamanca. Nuria es cocinera y vive en Málaga. Jorge es fontanero y vive en Toledo.\nPregunta: ¿A qué se dedica Jorge?\nRespuesta:	 Es fontanero. |||  Es ingeniero. |||  Es enfermero. |||  Es cocinero.	0
+preguntas-040	preguntas	Carmen es fontanera y vive en Valencia. Clara es carpintera y vive en Salamanca. Diego es cocinero y vive en Burgos.\nPregunta: ¿En qué ciudad vive Diego?\nRespuesta:	 En Burgos. |||  En Zaragoza. |||  En Salamanca. |||  En Valencia.	0
+preguntas-041	preguntas	Rosa es médica y vive en Bilbao. Andrés es arquitecto y vive en Vigo. Marta es ingeniera y vive en Granada.\nPregunta: ¿A qué se dedica Rosa?\nRespuesta:	 Es abogada. |||  Es ingeniera. |||  Es arquitecta. |||  Es médica.	3
+preguntas-042	preguntas	Jorge es médico y vive en Murcia. Elena es arquitecta y vive en Valencia. Lucía es cocinera y vive en Bilbao.\nPregunta: ¿En qué ciudad vive Elena?\nRespuesta:	 En Bilbao. |||  En Murcia. |||  En Burgos. |||  En Valencia.	3
+preguntas-043	preguntas	Marta es fontanera y vive en Vigo. Sara es profesora y vive en Bilbao. Hugo es abogado y vive en Alicante.\nPregunta: ¿A qué se dedica Sara?\nRespuesta:	 Es médica. |||  Es profesora. |||  Es abogada. |||  Es fontanera.	1
+preguntas-044	preguntas	Pablo es enfermero y vive en Santander. Teresa es médica y vive en Toledo. Carmen es panadera y vive en Burgos.\nPregunta: ¿En qué ciudad vive Carmen?\nRespuesta:	 En Toledo. |||  En Salamanca. |||  En Burgos. |||  En Santander.	2
+preguntas-045	preguntas	Isabel es enfermera y vive en Vigo. Teresa es arquitecta y vive en Granada. Javier es abogado y vive en Bilbao.\nPregunta: ¿A qué se dedica Javier?\nRespuesta:	 Es profesor. |||  Es enfermero. |||  Es abogado. |||  Es arquitecto.	2
+preguntas-046	preguntas	Sara es cocinera y vive en Bilbao. Lucía es profesora y vive en Zaragoza. Diego es carpintero y vive en Toledo.\nPregunta: ¿En qué ciudad vive Sara?\nRespuesta:	 En Zaragoza. |||  En Bilbao. |||  En Toledo. |||  En Cádiz.	1
+preguntas-047	preguntas	Sara es cocinera y vive en Zaragoza. Laura es médica y vive en Valencia. Diego es arquitecto y vive en Granada.\nPregunta: ¿A qué se dedica Diego?\nRespuesta:	 Es cocinero. |||  Es médico. |||  Es arquitecto. |||  Es fontanero.	2
+preguntas-048	preguntas	Isabel es carpintera y vive en Zaragoza. Andrés es enfermero y vive en Toledo. Teresa es arquitecta y vive en Cádiz.\nPregunta: ¿En qué ciudad vive Andrés?\nRespuesta:	 En Cádiz. |||  En Zaragoza. |||  En Toledo. |||  En Córdoba.	2
+preguntas-049	preguntas	Lucía es ingeniera y vive en Oviedo. Álvaro es profesor y vive en Sevilla. Teresa es fontanera y vive en Málaga.\nPregunta: ¿A qué se dedica Lucía?\nRespuesta:	 Es ingeniera. |||  Es enfermera. |||  Es fontanera. |||  Es profesora.	0
+preguntas-050	preguntas	Inés es médica y vive en Burgos. Nuria es panadera y vive en Alicante. Raúl es cocinero y vive en Cádiz.\nPregunta: ¿En qué ciudad vive Inés?\nRespuesta:	 En Burgos. |||  En Cádiz. |||  En Alicante. |||  En Sevilla.	0
+preguntas-051	preguntas	Inés es ingeniera y vive en Zaragoza. Andrés es enfermero y vive en Granada. Rosa es profesora y vive en Córdoba.\nPregunta: ¿A qué se dedica Inés?\nRespuesta:	 Es ingeniera. |||  Es profesora. |||  Es carpintera. |||  Es enfermera.	0
+preguntas-052	preguntas	Marta es fontanera y vive en Granada. Diego es arquitecto y vive en Murcia. Clara es cocinera y vive en Vigo.\nPregunta: ¿En qué ciudad vive Diego?\nRespuesta:	 En Valencia. |||  En Granada. |||  En Vigo. |||  En Murcia.	3
+preguntas-053	preguntas	Marta es enfermera y vive en Salamanca. Andrés es ingeniero y vive en Burgos. Nuria es fontanera y vive en Valencia.\nPregunta: ¿A qué se dedica Marta?\nRespuesta:	 Es fontanera. |||  Es ingeniera. |||  Es enfermera. |||  Es arquitecta.	2
+preguntas-054	preguntas	Hugo es abogado y vive en Santander. Rosa es enfermera y vive en Córdoba. Teresa es panadera y vive en Bilbao.\nPregunta: ¿En qué ciudad vive Teresa?\nRespuesta:	 En Bilbao. |||  En Córdoba. |||  En Murcia. |||  En Santander.	0
+preguntas-055	preguntas	Carmen es fontanera y vive en Valencia. Nuria es médica y vive en Granada. Jorge es enfermero y vive en Bilbao.\nPregunta: ¿A qué se dedica Jorge?\nRespuesta:	 Es fontanero. |||  Es cocinero. |||  Es médico. |||  Es enfermero.	3
+preguntas-056	preguntas	Sergio es ingeniero y vive en Córdoba. Nuria es enfermera y vive en Zaragoza. Sara es arquitecta y vive en Santander.\nPregunta: ¿En qué ciudad vive Sergio?\nRespuesta:	 En Córdoba. |||  En Zaragoza. |||  En Alicante. |||  En Santander.	0
+preguntas-057	preguntas	Javier es abogado y vive en Granada. Inés es enfermera y vive en Cádiz. Laura es médica y vive en Zaragoza.\nPregunta: ¿A qué se dedica Laura?\nRespuesta:	 Es enfermera. |||  Es abogada. |||  Es panadera. |||  Es médica.	3
+preguntas-058	preguntas	Sara es ingeniera y vive en Valencia. Miguel es enfermero y vive en Sevilla. Elena es fontanera y vive en Bilbao.\nPregunta: ¿En qué ciudad vive Miguel?\nRespuesta:	 En Murcia. |||  En Valencia. |||  En Sevilla. |||  En Bilbao.	2
+preguntas-059	preguntas	Nuria es panadera y vive en Zaragoza. Rosa es médica y vive en Valencia. Hugo es fontanero y vive en Bilbao.\nPregunta: ¿A qué se dedica Hugo?\nRespuesta:	 Es abogado. |||  Es panadero. |||  Es médico. |||  Es fontanero.	3
+preguntas-060	preguntas	Carmen es profesora y vive en Granada. Laura es enfermera y vive en Oviedo. Luis es arquitecto y vive en Alicante.\nPregunta: ¿En qué ciudad vive Carmen?\nRespuesta:	 En Granada. |||  En Alicante. |||  En Oviedo. |||  En Córdoba.	0
+preguntas-061	preguntas	Teresa es fontanera y vive en Murcia. Diego es arquitecto y vive en Sevilla. Marta es panadera y vive en Oviedo.\nPregunta: ¿A qué se dedica Diego?\nRespuesta:	 Es arquitecto. |||  Es fontanero. |||  Es carpintero. |||  Es panadero.	0
+preguntas-062	preguntas	Nuria es carpintera y vive en Córdoba. Marta es fontanera y vive en Zaragoza. Luis es ingeniero y vive en Vigo.\nPregunta: ¿En qué ciudad vive Marta?\nRespuesta:	 En Zaragoza. |||  En Córdoba. |||  En Alicante. |||  En Vigo.	0
+preguntas-063	preguntas	Miguel es fontanero y vive en Valencia. Clara es médica y vive en Burgos. Isabel es profesora y vive en Toledo.\nPregunta: ¿A qué se dedica Miguel?\nRespuesta:	 Es fontanero. |||  Es médico. |||  Es carpintero. |||  Es profesor.	0
+preguntas-064	preguntas	Isabel es arquitecta y vive en Bilbao. Tomás es carpintero y vive en Salamanca. Lucía es ingeniera y vive en Burgos.\nPregunta: ¿En qué ciudad vive Tomás?\nRespuesta:	 En Burgos. |||  En Salamanca. |||  En Murcia. |||  En Bilbao.	1
+preguntas-065	preguntas	Isabel es ingeniera y vive en Toledo. Carmen es médica y vive en Vigo. Luis es fontanero y vive en Santander.\nPregunta: ¿A qué se dedica Carmen?\nRespuesta:	 Es fontanera. |||  Es ingeniera. |||  Es cocinera. |||  Es médica.	3
+preguntas-066	preguntas	Hugo es abogado y vive en Toledo. Laura es fontanera y vive en Sevilla. Marta es ingeniera y vive en Málaga.\nPregunta: ¿En qué ciudad vive Laura?\nRespuesta:	 En Valencia. |||  En Toledo. |||  En Málaga. |||  En Sevilla.	3
+preguntas-067	preguntas	Inés es fontanera y vive en Granada. Raúl es panadero y vive en Cádiz. Nuria es carpintera y vive en Burgos.\nPregunta: ¿A qué se dedica Raúl?\nRespuesta:	 Es fontanero. |||  Es enfermero. |||  Es panadero. |||  Es carpintero.	2
+preguntas-068	preguntas	Laura es profesora y vive en Alicante. Miguel es cocinero y vive en Toledo. Isabel es arquitecta y vive en Oviedo.\nPregunta: ¿En qué ciudad vive Isabel?\nRespuesta:	 En Santander. |||  En Toledo. |||  En Alicante. |||  En Oviedo.	3
+preguntas-069	preguntas	Inés es panadera y vive en Alicante. Elena es abogada y vive en Murcia. Pablo es médico y vive en Sevilla.\nPregunta: ¿A qué se dedica Inés?\nRespuesta:	 Es médica. |||  Es panadera. |||  Es abogada. |||  Es carpintera.	1
+preguntas-070	preguntas	Elena es arquitecta y vive en Cádiz. Marta es profesora y vive en Córdoba. Pablo es fontanero y vive en Sevilla.\nPregunta: ¿En qué ciudad vive Marta?\nRespuesta:	 En Santander. |||  En Sevilla. |||  En Cádiz. |||  En Córdoba.	3
+preguntas-071	preguntas	Pablo es fontanero y vive en Valencia. Sara es carpintera y vive en Santander. Laura es panadera y vive en Sevilla.\nPregunta: ¿A qué se dedica Laura?\nRespuesta:	 Es fontanera. |||  Es carpintera. |||  Es panadera. |||  Es ingeniera.	2
+preguntas-072	preguntas	Elena es profesora y vive en Córdoba. Miguel es cocinero y vive en Cádiz. Rosa es arquitecta y vive en Murcia.\nPregunta: ¿En qué ciudad vive Rosa?\nRespuesta:	 En Cádiz. |||  En Murcia. |||  En Córdoba. |||  En Oviedo.	1
+preguntas-073	preguntas	Raúl es médico y vive en Alicante. Elena es enfermera y vive en Oviedo. Teresa es ingeniera y vive en Sevilla.\nPregunta: ¿A qué se dedica Teresa?\nRespuesta:	 Es ingeniera. |||  Es médica. |||  Es abogada. |||  Es enfermera.	0
+preguntas-074	preguntas	Carmen es enfermera y vive en Zaragoza. Javier es profesor y vive en Murcia. Elena es carpintera y vive en Salamanca.\nPregunta: ¿En qué ciudad vive Elena?\nRespuesta:	 En Salamanca. |||  En Santander. |||  En Zaragoza. |||  En Murcia.	0
+preguntas-075	preguntas	Laura es arquitecta y vive en Granada. Miguel es profesor y vive en Sevilla. Isabel es fontanera y vive en Santander.\nPregunta: ¿A qué se dedica Miguel?\nRespuesta:	 Es fontanero. |||  Es profesor. |||  Es carpintero. |||  Es arquitecto.	1
+preguntas-076	preguntas	Marta es enfermera y vive en Murcia. Raúl es panadero y vive en Bilbao. Clara es carpintera y vive en Toledo.\nPregunta: ¿En qué ciudad vive Marta?\nRespuesta:	 En Valencia. |||  En Bilbao. |||  En Murcia. |||  En Toledo.	2
+preguntas-077	preguntas	Sara es médica y vive en Córdoba. Andrés es arquitecto y vive en Bilbao. Inés es profesora y vive en Toledo.\nPregunta: ¿A qué se dedica Inés?\nRespuesta:	 Es profesora. |||  Es médica. |||  Es cocinera. |||  Es arquitecta.	0
+preguntas-078	preguntas	Clara es profesora y vive en Salamanca. Isabel es cocinera y vive en Oviedo. Hugo es fontanero y vive en Murcia.\nPregunta: ¿En qué ciudad vive Isabel?\nRespuesta:	 En Salamanca. |||  En Oviedo. |||  En Toledo. |||  En Murcia.	1
+preguntas-079	preguntas	Lucía es arquitecta y vive en Oviedo. Tomás es profesor y vive en Cádiz. Laura es médica y vive en Granada.\nPregunta: ¿A qué se dedica Laura?\nRespuesta:	 Es panadera. |||  Es médica. |||  Es profesora. |||  Es arquitecta.	1
+preguntas-080	preguntas	Clara es médica y vive en Burgos. Carmen es panadera y vive en Oviedo. Andrés es carpintero y vive en Vigo.\nPregunta: ¿En qué ciudad vive Andrés?\nRespuesta:	 En Vigo. |||  En Oviedo. |||  En Burgos. |||  En Cádiz.	0
+preguntas-081	preguntas	Nuria es cocinera y vive en Córdoba. Raúl es fontanero y vive en Alicante. Rosa es profesora y vive en Granada.\nPregunta: ¿A qué se dedica Nuria?\nRespuesta:	 Es panadera. |||  Es cocinera. |||  Es profesora. |||  Es fontanera.	1
+preguntas-082	preguntas	Clara es carpintera y vive en Sevilla. Nuria es fontanera y vive en Granada. Sergio es arquitecto y vive en Santander.\nPregunta: ¿En qué ciudad vive Clara?\nRespuesta:	 En Granada. |||  En Santander. |||  En Valencia. |||  En Sevilla.	3
+preguntas-083	preguntas	Diego es profesor y vive en Bilbao. Elena es panadera y vive en Zaragoza. Carmen es médica y vive en Murcia.\nPregunta: ¿A qué se dedica Diego?\nRespuesta:	 Es profesor. |||  Es enfermero. |||  Es médico. |||  Es panadero.	0
+preguntas-084	preguntas	Carmen es panadera y vive en Vigo. Hugo es médico y vive en Valencia. Elena es ingeniera y vive en Santander.\nPregunta: ¿En qué ciudad vive Elena?\nRespuesta:	 En Valencia. |||  En Santander. |||  En Vigo. |||  En Burgos.	1
+preguntas-085	preguntas	Carmen es carpintera y vive en Burgos. Lucía es médica y vive en Zaragoza. Pablo es fontanero y vive en Bilbao.\nPregunta: ¿A qué se dedica Pablo?\nRespuesta:	 Es fontanero. |||  Es carpintero. |||  Es médico. |||  Es enfermero.	0
+preguntas-086	preguntas	Teresa es fontanera y vive en Oviedo. Raúl es abogado y vive en Granada. Lucía es arquitecta y vive en Valencia.\nPregunta: ¿En qué ciudad vive Teresa?\nRespuesta:	 En Oviedo. |||  En Santander. |||  En Granada. |||  En Valencia.	0
+preguntas-087	preguntas	Tomás es abogado y vive en Valencia. Clara es panadera y vive en Cádiz. Inés es médica y vive en Toledo.\nPregunta: ¿A qué se dedica Tomás?\nRespuesta:	 Es panadero. |||  Es abogado. |||  Es ingeniero. |||  Es médico.	1
+preguntas-088	preguntas	Nuria es arquitecta y vive en Vigo. Jorge es profesor y vive en Sevilla. Clara es abogada y vive en Salamanca.\nPregunta: ¿En qué ciudad vive Jorge?\nRespuesta:	 En Vigo. |||  En Granada. |||  En Sevilla. |||  En Salamanca.	2
+preguntas-089	preguntas	Laura es abogada y vive en Valencia. Elena es médica y vive en Toledo. Álvaro es fontanero y vive en Zaragoza.\nPregunta: ¿A qué se dedica Elena?\nRespuesta:	 Es médica. |||  Es fontanera. |||  Es cocinera. |||  Es abogada.	0
+preguntas-090	preguntas	Clara es abogada y vive en Vigo. Rosa es arquitecta y vive en Toledo. Javier es ingeniero y vive en Santander.\nPregunta: ¿En qué ciudad vive Clara?\nRespuesta:	 En Toledo. |||  En Córdoba. |||  En Santander. |||  En Vigo.	3
+preguntas-091	preguntas	Luis es abogado y vive en Córdoba. Teresa es carpintera y vive en Cádiz. Nuria es arquitecta y vive en Salamanca.\nPregunta: ¿A qué se dedica Nuria?\nRespuesta:	 Es carpintera. |||  Es abogada. |||  Es arquitecta. |||  Es ingeniera.	2
+preguntas-092	preguntas	Marta es abogada y vive en Santander. Nuria es enfermera y vive en Toledo. Álvaro es ingeniero y vive en Cádiz.\nPregunta: ¿En qué ciudad vive Nuria?\nRespuesta:	 En Toledo. |||  En Málaga. |||  En Cádiz. |||  En Santander.	0
+preguntas-093	preguntas	Elena es carpintera y vive en Toledo. Nuria es cocinera y vive en Sevilla. Tomás es fontanero y vive en Oviedo.\nPregunta: ¿A qué se dedica Elena?\nRespuesta:	 Es carpintera. |||  Es cocinera. |||  Es fontanera. |||  Es profesora.	0
+preguntas-094	preguntas	Raúl es profesor y vive en Vigo. Laura es ingeniera y vive en Córdoba. Lucía es enfermera y vive en Zaragoza.\nPregunta: ¿En qué ciudad vive Laura?\nRespuesta:	 En Bilbao. |||  En Vigo. |||  En Córdoba. |||  En Zaragoza.	2
+preguntas-095	preguntas	Javier es abogado y vive en Vigo. Rosa es médica y vive en Bilbao. Nuria es cocinera y vive en Alicante.\nPregunta: ¿A qué se dedica Rosa?\nRespuesta:	 Es abogada. |||  Es cocinera. |||  Es médica. |||  Es carpintera.	2
+preguntas-096	preguntas	Nuria es panadera y vive en Alicante. Inés es cocinera y vive en Bilbao. Javier es carpintero y vive en Valencia.\nPregunta: ¿En qué ciudad vive Javier?\nRespuesta:	 En Burgos. |||  En Alicante. |||  En Bilbao. |||  En Valencia.	3
+preguntas-097	preguntas	Hugo es arquitecto y vive en Burgos. Carmen es fontanera y vive en Bilbao. Lucía es carpintera y vive en Santander.\nPregunta: ¿A qué se dedica Hugo?\nRespuesta:	 Es carpintero. |||  Es arquitecto. |||  Es enfermero. |||  Es fontanero.	1
+preguntas-098	preguntas	Inés es abogada y vive en Valencia. Luis es fontanero y vive en Córdoba. Lucía es arquitecta y vive en Vigo.\nPregunta: ¿En qué ciudad vive Lucía?\nRespuesta:	 En Vigo. |||  En Murcia. |||  En Valencia. |||  En Córdoba.	0
+preguntas-099	preguntas	Nuria es panadera y vive en Oviedo. Jorge es arquitecto y vive en Córdoba. Clara es médica y vive en Toledo.\nPregunta: ¿A qué se dedica Nuria?\nRespuesta:	 Es médica. |||  Es cocinera. |||  Es arquitecta. |||  Es panadera.	3
+preguntas-100	preguntas	Tomás es abogado y vive en Zaragoza. Sara es enfermera y vive en Toledo. Rosa es carpintera y vive en Alicante.\nPregunta: ¿En qué ciudad vive Tomás?\nRespuesta:	 En Toledo. |||  En Cádiz. |||  En Zaragoza. |||  En Alicante.	2
+preguntas-101	preguntas	Tomás es abogado y vive en Toledo. Rosa es médica y vive en Salamanca. Marta es panadera y vive en Cádiz.\nPregunta: ¿A qué se dedica Marta?\nRespuesta:	 Es fontanera. |||  Es médica. |||  Es abogada. |||  Es panadera.	3
+preguntas-102	preguntas	Teresa es ingeniera y vive en Málaga. Diego es médico y vive en Vigo. Isabel es profesora y vive en Santander.\nPregunta: ¿En qué ciudad vive Isabel?\nRespuesta:	 En Cádiz. |||  En Málaga. |||  En Santander. |||  En Vigo.	2
+preguntas-103	preguntas	Sara es profesora y vive en Murcia. Rosa es médica y vive en Zaragoza. Andrés es enfermero y vive en Salamanca.\nPregunta: ¿A qué se dedica Andrés?\nRespuesta:	 Es profesor. |||  Es carpintero. |||  Es médico. |||  Es enfermero.	3
+preguntas-104	preguntas	Elena es arquitecta y vive en Murcia. Raúl es ingeniero y vive en Salamanca. Sara es panadera y vive en Zaragoza.\nPregunta: ¿En qué ciudad vive Sara?\nRespuesta:	 En Murcia. |||  En Zaragoza. |||  En Salamanca. |||  En Alicante.	1
+preguntas-105	preguntas	Sara es cocinera y vive en Málaga. Andrés es fontanero y vive en Toledo. Isabel es profesora y vive en Córdoba.\nPregunta: ¿A qué se dedica Isabel?\nRespuesta:	 Es profesora. |||  Es fontanera. |||  Es carpintera. |||  Es cocinera.	0
+preguntas-106	preguntas	Nuria es profesora y vive en Toledo. Tomás es arquitecto y vive en Bilbao. Inés es carpintera y vive en Sevilla.\nPregunta: ¿En qué ciudad vive Nuria?\nRespuesta:	 En Burgos. |||  En Sevilla. |||  En Toledo. |||  En Bilbao.	2
+preguntas-107	preguntas	Clara es cocinera y vive en Bilbao. Álvaro es panadero y vive en Murcia. Carmen es enfermera y vive en Vigo.\nPregunta: ¿A qué se dedica Carmen?\nRespuesta:	 Es ingeniera. |||  Es cocinera. |||  Es panadera. |||  Es enfermera.	3
+preguntas-108	preguntas	Hugo es fontanero y vive en Toledo. Inés es ingeniera y vive en Cádiz. Sara es médica y vive en Zaragoza.\nPregunta: ¿En qué ciudad vive Inés?\nRespuesta:	 En Toledo. |||  En Sevilla. |||  En Zaragoza. |||  En Cádiz.	3
+preguntas-109	preguntas	Tomás es abogado y vive en Zaragoza. Carmen es fontanera y vive en Sevilla. Nuria es ingeniera y vive en Málaga.\nPregunta: ¿A qué se dedica Carmen?\nRespuesta:	 Es fontanera. |||  Es profesora. |||  Es abogada. |||  Es ingeniera.	0
+preguntas-110	preguntas	Teresa es enfermera y vive en Alicante. Clara es carpintera y vive en Toledo. Tomás es profesor y vive en Vigo.\nPregunta: ¿En qué ciudad vive Teresa?\nRespuesta:	 En Alicante. |||  En Oviedo. |||  En Toledo. |||  En Vigo.	0
+preguntas-111	preguntas	Hugo es médico y vive en Oviedo. Teresa es enfermera y vive en Zaragoza. Carmen es carpintera y vive en Vigo.\nPregunta: ¿A qué se dedica Teresa?\nRespuesta:	 Es profesora. |||  Es médica. |||  Es carpintera. |||  Es enfermera.	3
+preguntas-112	preguntas	Teresa es profesora y vive en Valencia. Lucía es carpintera y vive en Alicante. Diego es arquitecto y vive en Santander.\nPregunta: ¿En qué ciudad vive Teresa?\nRespuesta:	 En Valencia. |||  En Santander. |||  En Alicante. |||  En Zaragoza.	0
+preguntas-113	preguntas	Lucía es fontanera y vive en Murcia. Carmen es carpintera y vive en Oviedo. Miguel es enfermero y vive en Bilbao.\nPregunta: ¿A qué se dedica Lucía?\nRespuesta:	 Es fontanera. |||  Es enfermera. |||  Es profesora. |||  Es carpintera.	0
+preguntas-114	preguntas	Miguel es profesor y vive en Cádiz. Laura es panadera y vive en Bilbao. Lucía es cocinera y vive en Sevilla.\nPregunta: ¿En qué ciudad vive Laura?\nRespuesta:	 En Burgos. |||  En Sevilla. |||  En Cádiz. |||  En Bilbao.	3
+preguntas-115	preguntas	Rosa es médica y vive en Alicante. Marta es carpintera y vive en Valencia. Sergio es profesor y vive en Córdoba.\nPregunta: ¿A qué se dedica Marta?\nRespuesta:	 Es carpintera. |||  Es médica. |||  Es arquitecta. |||  Es profesora.	0
+preguntas-116	preguntas	Teresa es cocinera y vive en Salamanca. Carmen es profesora y vive en Cádiz. Miguel es fontanero y vive en Bilbao.\nPregunta: ¿En qué ciudad vive Teresa?\nRespuesta:	 En Bilbao. |||  En Salamanca. |||  En Cádiz. |||  En Alicante.	1
+preguntas-117	preguntas	Marta es profesora y vive en Murcia. Lucía es arquitecta y vive en Toledo. Andrés es abogado y vive en Córdoba.\nPregunta: ¿A qué se dedica Andrés?\nRespuesta:	 Es arquitecto. |||  Es fontanero. |||  Es profesor. |||  Es abogado.	3
+preguntas-118	preguntas	Rosa es ingeniera y vive en Valencia. Inés es cocinera y vive en Sevilla. Raúl es carpintero y vive en Granada.\nPregunta: ¿En qué ciudad vive Raúl?\nRespuesta:	 En Sevilla. |||  En Córdoba. |||  En Valencia. |||  En Granada.	3
+preguntas-119	preguntas	Lucía es carpintera y vive en Bilbao. Clara es panadera y vive en Cádiz. Andrés es profesor y vive en Vigo.\nPregunta: ¿A qué se dedica Andrés?\nRespuesta:	 Es carpintero. |||  Es abogado. |||  Es panadero. |||  Es profesor.	3
+preguntas-120	preguntas	Miguel es abogado y vive en Sevilla. Sara es carpintera y vive en Alicante. Rosa es ingeniera y vive en Málaga.\nPregunta: ¿En qué ciudad vive Sara?\nRespuesta:	 En Málaga. |||  En Sevilla. |||  En Alicante. |||  En Oviedo.	2
+preguntas-121	preguntas	Pablo es médico y vive en Murcia. Marta es fontanera y vive en Bilbao. Clara es carpintera y vive en Granada.\nPregunta: ¿A qué se dedica Clara?\nRespuesta:	 Es médica. |||  Es fontanera. |||  Es ingeniera. |||  Es carpintera.	3
+preguntas-122	preguntas	Laura es carpintera y vive en Burgos. Lucía es abogada y vive en Granada. Luis es médico y vive en Alicante.\nPregunta: ¿En qué ciudad vive Lucía?\nRespuesta:	 En Alicante. |||  En Burgos. |||  En Granada. |||  En Málaga.	2
+preguntas-123	preguntas	Marta es panadera y vive en Vigo. Miguel es fontanero y vive en Alicante. Lucía es ingeniera y vive en Granada.\nPregunta: ¿A qué se dedica Marta?\nRespuesta:	 Es carpintera. |||  Es fontanera. |||  Es ingeniera. |||  Es panadera.	3
+preguntas-124	preguntas	Nuria es abogada y vive en Cádiz. Miguel es ingeniero y vive en Burgos. Lucía es panadera y vive en Granada.\nPregunta: ¿En qué ciudad vive Miguel?\nRespuesta:	 En Granada. |||  En Cádiz. |||  En Burgos. |||  En Oviedo.	2
+preguntas-125	preguntas	Carmen es arquitecta y vive en Burgos. Nuria es ingeniera y vive en Oviedo. Pablo es médico y vive en Córdoba.\nPregunta: ¿A qué se dedica Nuria?\nRespuesta:	 Es ingeniera. |||  Es abogada. |||  Es médica. |||  Es arquitecta.	0
+preguntas-126	preguntas	Marta es abogada y vive en Murcia. Javier es carpintero y vive en Valencia. Clara es enfermera y vive en Salamanca.\nPregunta: ¿En qué ciudad vive Marta?\nRespuesta:	 En Murcia. |||  En Valencia. |||  En Salamanca. |||  En Toledo.	0
+preguntas-127	preguntas	Laura es carpintera y vive en Murcia. Jorge es abogado y vive en Córdoba. Nuria es ingeniera y vive en Granada.\nPregunta: ¿A qué se dedica Jorge?\nRespuesta:	 Es carpintero. |||  Es abogado. |||  Es enfermero. |||  Es ingeniero.	1
+preguntas-128	preguntas	Rosa es panadera y vive en Valencia. Hugo es abogado y vive en Santander. Clara es fontanera y vive en Toledo.\nPregunta: ¿En qué ciudad vive Rosa?\nRespuesta:	 En Santander. |||  En Burgos. |||  En Toledo. |||  En Valencia.	3
+preguntas-129	preguntas	Nuria es ingeniera y vive en Bilbao. Rosa es carpintera y vive en Zaragoza. Jorge es cocinero y vive en Oviedo.\nPregunta: ¿A qué se dedica Nuria?\nRespuesta:	 Es ingeniera. |||  Es panadera. |||  Es carpintera. |||  Es cocinera.	0
+preguntas-130	preguntas	Laura es carpintera y vive en Zaragoza. Teresa es enfermera y vive en Murcia. Raúl es cocinero y vive en Burgos.\nPregunta: ¿En qué ciudad vive Raúl?\nRespuesta:	 En Alicante. |||  En Burgos. |||  En Murcia. |||  En Zaragoza.	1
+preguntas-131	preguntas	Teresa es médica y vive en Vigo. Lucía es panadera y vive en Oviedo. Andrés es fontanero y vive en Murcia.\nPregunta: ¿A qué se dedica Andrés?\nRespuesta:	 Es médico. |||  Es fontanero. |||  Es ingeniero. |||  Es panadero.	1
+preguntas-132	preguntas	Álvaro es panadero y vive en Toledo. Elena es fontanera y vive en Alicante. Carmen es cocinera y vive en Málaga.\nPregunta: ¿En qué ciudad vive Álvaro?\nRespuesta:	 En Granada. |||  En Alicante. |||  En Málaga. |||  En Toledo.	3
+preguntas-133	preguntas	Hugo es carpintero y vive en Vigo. Carmen es fontanera y vive en Salamanca. Lucía es panadera y vive en Valencia.\nPregunta: ¿A qué se dedica Lucía?\nRespuesta:	 Es médica. |||  Es fontanera. |||  Es panadera. |||  Es carpintera.	2
+preguntas-134	preguntas	Sara es cocinera y vive en Valencia. Rosa es arquitecta y vive en Alicante. Luis es panadero y vive en Málaga.\nPregunta: ¿En qué ciudad vive Sara?\nRespuesta:	 En Málaga. |||  En Alicante. |||  En Valencia. |||  En Salamanca.	2
+preguntas-135	preguntas	Álvaro es arquitecto y vive en Granada. Inés es profesora y vive en Toledo. Sara es carpintera y vive en Cádiz.\nPregunta: ¿A qué se dedica Álvaro?\nRespuesta:	 Es arquitecto. |||  Es profesor. |||  Es carpintero. |||  Es fontanero.	0
+preguntas-136	preguntas	Inés es enfermera y vive en Alicante. Carmen es arquitecta y vive en Toledo. Diego es profesor y vive en Burgos.\nPregunta: ¿En qué ciudad vive Carmen?\nRespuesta:	 En Burgos. |||  En Toledo. |||  En Alicante. |||  En Oviedo.	1
+preguntas-137	preguntas	Teresa es fontanera y vive en Vigo. Marta es panadera y vive en Córdoba. Miguel es enfermero y vive en Málaga.\nPregunta: ¿A qué se dedica Miguel?\nRespuesta:	 Es fontanero. |||  Es panadero. |||  Es carpintero. |||  Es enfermero.	3
+preguntas-138	preguntas	Laura es fontanera y vive en Sevilla. Hugo es cocinero y vive en Valencia. Rosa es carpintera y vive en Málaga.\nPregunta: ¿En qué ciudad vive Rosa?\nRespuesta:	 En Zaragoza. |||  En Valencia. |||  En Málaga. |||  En Sevilla.	2
+preguntas-139	preguntas	Nuria es arquitecta y vive en Alicante. Diego es profesor y vive en Vigo. Teresa es cocinera y vive en Burgos.\nPregunta: ¿A qué se dedica Teresa?\nRespuesta:	 Es profesora. |||  Es arquitecta. |||  Es cocinera. |||  Es panadera.	2
+preguntas-140	preguntas	Elena es abogada y vive en Valencia. Javier es enfermero y vive en Sevilla. Isabel es profesora y vive en Bilbao.\nPregunta: ¿En qué ciudad vive Elena?\nRespuesta:	 En Vigo. |||  En Valencia. |||  En Bilbao. |||  En Sevilla.	1
+preguntas-141	preguntas	Pablo es abogado y vive en Alicante. Marta es enfermera y vive en Salamanca. Elena es arquitecta y vive en Toledo.\nPregunta: ¿A qué se dedica Marta?\nRespuesta:	 Es abogada. |||  Es arquitecta. |||  Es carpintera. |||  Es enfermera.	3
+preguntas-142	preguntas	Isabel es cocinera y vive en Santander. Javier es carpintero y vive en Córdoba. Clara es enfermera y vive en Cádiz.\nPregunta: ¿En qué ciudad vive Clara?\nRespuesta:	 En Córdoba. |||  En Cádiz. |||  En Oviedo. |||  En Santander.	1
+preguntas-143	preguntas	Pablo es carpintero y vive en Granada. Nuria es profesora y vive en Oviedo. Teresa es ingeniera y vive en Alicante.\nPregunta: ¿A qué se dedica Nuria?\nRespuesta:	 Es profesora. |||  Es ingeniera. |||  Es carpintera. |||  Es panadera.	0
+preguntas-144	preguntas	Elena es abogada y vive en Valencia. Lucía es carpintera y vive en Salamanca. Álvaro es fontanero y vive en Córdoba.\nPregunta: ¿En qué ciudad vive Elena?\nRespuesta:	 En Salamanca. |||  En Toledo. |||  En Córdoba. |||  En Valencia.	3
+preguntas-145	preguntas	Nuria es panadera y vive en Córdoba. Tomás es médico y vive en Sevilla. Marta es fontanera y vive en Salamanca.\nPregunta: ¿A qué se dedica Marta?\nRespuesta:	 Es arquitecta. |||  Es fontanera. |||  Es panadera. |||  Es médica.	1
+preguntas-146	preguntas	Laura es cocinera y vive en Granada. Rosa es abogada y vive en Sevilla. Álvaro es ingeniero y vive en Salamanca.\nPregunta: ¿En qué ciudad vive Laura?\nRespuesta:	 En Sevilla. |||  En Granada. |||  En Córdoba. |||  En Salamanca.	1
+preguntas-147	preguntas	Nuria es cocinera y vive en Alicante. Marta es carpintera y vive en Valencia. Tomás es profesor y vive en Salamanca.\nPregunta: ¿A qué se dedica Nuria?\nRespuesta:	 Es profesora. |||  Es carpintera. |||  Es médica. |||  Es cocinera.	3
+preguntas-148	preguntas	Nuria es abogada y vive en Málaga. Javier es profesor y vive en Bilbao. Marta es carpintera y vive en Cádiz.\nPregunta: ¿En qué ciudad vive Nuria?\nRespuesta:	 En Cádiz. |||  En Bilbao. |||  En Toledo. |||  En Málaga.	3
+preguntas-149	preguntas	Clara es fontanera y vive en Toledo. Rosa es cocinera y vive en Cádiz. Pablo es panadero y vive en Burgos.\nPregunta: ¿A qué se dedica Rosa?\nRespuesta:	 Es cocinera. |||  Es médica. |||  Es fontanera. |||  Es panadera.	0
+preguntas-150	preguntas	Sara es abogada y vive en Bilbao. Andrés es médico y vive en Salamanca. Elena es panadera y vive en Burgos.\nPregunta: ¿En qué ciudad vive Elena?\nRespuesta:	 En Burgos. |||  En Salamanca. |||  En Vigo. |||  En Bilbao.	0
+preguntas-151	preguntas	Raúl es médico y vive en Vigo. Rosa es panadera y vive en Oviedo. Isabel es ingeniera y vive en Toledo.\nPregunta: ¿A qué se dedica Rosa?\nRespuesta:	 Es ingeniera. |||  Es panadera. |||  Es fontanera. |||  Es médica.	1
+preguntas-152	preguntas	Elena es médica y vive en Alicante. Teresa es profesora y vive en Santander. Hugo es fontanero y vive en Salamanca.\nPregunta: ¿En qué ciudad vive Teresa?\nRespuesta:	 En Salamanca. |||  En Santander. |||  En Murcia. |||  En Alicante.	1
+preguntas-153	preguntas	Clara es ingeniera y vive en Vigo. Tomás es abogado y vive en Burgos. Inés es enfermera y vive en Granada.\nPregunta: ¿A qué se dedica Tomás?\nRespuesta:	 Es cocinero. |||  Es abogado. |||  Es enfermero. |||  Es ingeniero.	1
+preguntas-154	preguntas	Clara es médica y vive en Cádiz. Inés es cocinera y vive en Zaragoza. Javier es abogado y vive en Bilbao.\nPregunta: ¿En qué ciudad vive Javier?\nRespuesta:	 En Zaragoza. |||  En Oviedo. |||  En Cádiz. |||  En Bilbao.	3
+preguntas-155	preguntas	Nuria es panadera y vive en Burgos. Laura es ingeniera y vive en Valencia. Diego es abogado y vive en Toledo.\nPregunta: ¿A qué se dedica Nuria?\nRespuesta:	 Es abogada. |||  Es ingeniera. |||  Es panadera. |||  Es profesora.	2
+preguntas-156	preguntas	Hugo es enfermero y vive en Vigo. Teresa es cocinera y vive en Málaga. Elena es médica y vive en Granada.\nPregunta: ¿En qué ciudad vive Hugo?\nRespuesta:	 En Valencia. |||  En Vigo. |||  En Granada. |||  En Málaga.	1
+preguntas-157	preguntas	Lucía es enfermera y vive en Granada. Isabel es panadera y vive en Zaragoza. Jorge es arquitecto y vive en Córdoba.\nPregunta: ¿A qué se dedica Isabel?\nRespuesta:	 Es panadera. |||  Es ingeniera. |||  Es enfermera. |||  Es arquitecta.	0
+preguntas-158	preguntas	Isabel es panadera y vive en Vigo. Sara es profesora y vive en Sevilla. Sergio es enfermero y vive en Santander.\nPregunta: ¿En qué ciudad vive Isabel?\nRespuesta:	 En Sevilla. |||  En Granada. |||  En Santander. |||  En Vigo.	3
+preguntas-159	preguntas	Inés es arquitecta y vive en Oviedo. Tomás es profesor y vive en Murcia. Carmen es médica y vive en Granada.\nPregunta: ¿A qué se dedica Tomás?\nRespuesta:	 Es arquitecto. |||  Es profesor. |||  Es panadero. |||  Es médico.	1
+preguntas-160	preguntas	Javier es fontanero y vive en Bilbao. Sara es arquitecta y vive en Toledo. Elena es abogada y vive en Burgos.\nPregunta: ¿En qué ciudad vive Javier?\nRespuesta:	 En Salamanca. |||  En Toledo. |||  En Bilbao. |||  En Burgos.	2
+preguntas-161	preguntas	Laura es arquitecta y vive en Vigo. Tomás es enfermero y vive en Sevilla. Carmen es abogada y vive en Zaragoza.\nPregunta: ¿A qué se dedica Carmen?\nRespuesta:	 Es enfermera. |||  Es abogada. |||  Es panadera. |||  Es arquitecta.	1
+preguntas-162	preguntas	Sergio es carpintero y vive en Alicante. Isabel es fontanera y vive en Oviedo. Lucía es ingeniera y vive en Zaragoza.\nPregunta: ¿En qué ciudad vive Sergio?\nRespuesta:	 En Alicante. |||  En Zaragoza. |||  En Salamanca. |||  En Oviedo.	0
+preguntas-163	preguntas	Tomás es cocinero y vive en Murcia. Elena es profesora y vive en Bilbao. Sara es enfermera y vive en Sevilla.\nPregunta: ¿A qué se dedica Tomás?\nRespuesta:	 Es cocinero. |||  Es enfermero. |||  Es profesor. |||  Es carpintero.	0
+preguntas-164	preguntas	Pablo es fontanero y vive en Toledo. Marta es enfermera y vive en Córdoba. Laura es carpintera y vive en Salamanca.\nPregunta: ¿En qué ciudad vive Pablo?\nRespuesta:	 En Toledo. |||  En Salamanca. |||  En Granada. |||  En Córdoba.	0
+preguntas-165	preguntas	Rosa es profesora y vive en Zaragoza. Luis es ingeniero y vive en Oviedo. Teresa es cocinera y vive en Alicante.\nPregunta: ¿A qué se dedica Rosa?\nRespuesta:	 Es cocinera. |||  Es médica. |||  Es profesora. |||  Es ingeniera.	2
+preguntas-166	preguntas	Rosa es cocinera y vive en Oviedo. Sara es abogada y vive en Córdoba. Álvaro es enfermero y vive en Burgos.\nPregunta: ¿En qué ciudad vive Álvaro?\nRespuesta:	 En Valencia. |||  En Oviedo. |||  En Córdoba. |||  En Burgos.	3
+preguntas-167	preguntas	Hugo es abogado y vive en Oviedo. Teresa es enfermera y vive en Toledo. Marta es panadera y vive en Burgos.\nPregunta: ¿A qué se dedica Marta?\nRespuesta:	 Es cocinera. |||  Es enfermera. |||  Es panadera. |||  Es abogada.	2
+preguntas-168	preguntas	Rosa es médica y vive en Vigo. Laura es abogada y vive en Zaragoza. Andrés es ingeniero y vive en Murcia.\nPregunta: ¿En qué ciudad vive Rosa?\nRespuesta:	 En Vigo. |||  En Murcia. |||  En Málaga. |||  En Zaragoza.	0
+preguntas-169	preguntas	Javier es profesor y vive en Sevilla. Marta es panadera y vive en Alicante. Lucía es ingeniera y vive en Córdoba.\nPregunta: ¿A qué se dedica Javier?\nRespuesta:	 Es panadero. |||  Es profesor. |||  Es enfermero. |||  Es ingeniero.	1
+preguntas-170	preguntas	Lucía es fontanera y vive en Vigo. Clara es panadera y vive en Córdoba. Andrés es profesor y vive en Santander.\nPregunta: ¿En qué ciudad vive Clara?\nRespuesta:	 En Cádiz. |||  En Santander. |||  En Córdoba. |||  En Vigo.	2
+preguntas-171	preguntas	Marta es ingeniera y vive en Alicante. Lucía es fontanera y vive en Salamanca. Sergio es arquitecto y vive en Burgos.\nPregunta: ¿A qué se dedica Sergio?\nRespuesta:	 Es ingeniero. |||  Es arquitecto. |||  Es fontanero. |||  Es carpintero.	1
+preguntas-172	preguntas	Laura es panadera y vive en Toledo. Sergio es ingeniero y vive en Cádiz. Clara es fontanera y vive en Valencia.\nPregunta: ¿En qué ciudad vive Clara?\nRespuesta:	 En Toledo. |||  En Valencia. |||  En Córdoba. |||  En Cádiz.	1
+preguntas-173	preguntas	Pablo es fontanero y vive en Burgos. Lucía es carpintera y vive en Zaragoza. Marta es enfermera y vive en Bilbao.\nPregunta: ¿A qué se dedica Pablo?\nRespuesta:	 Es carpintero. |||  Es enfermero. |||  Es abogado. |||  Es fontanero.	3
+preguntas-174	preguntas	Inés es arquitecta y vive en Málaga. Nuria es panadera y vive en Cádiz. Luis es fontanero y vive en Valencia.\nPregunta: ¿En qué ciudad vive Nuria?\nRespuesta:	 En Málaga. |||  En Zaragoza. |||  En Cádiz. |||  En Valencia.	2
+preguntas-175	preguntas	Clara es enfermera y vive en Zaragoza. Elena es arquitecta y vive en Córdoba. Álvaro es médico y vive en Burgos.\nPregunta: ¿A qué se dedica Álvaro?\nRespuesta:	 Es enfermero. |||  Es arquitecto. |||  Es profesor. |||  Es médico.	3
+preguntas-176	preguntas	Nuria es cocinera y vive en Alicante. Hugo es fontanero y vive en Burgos. Rosa es profesora y vive en Oviedo.\nPregunta: ¿En qué ciudad vive Rosa?\nRespuesta:	 En Burgos. |||  En Oviedo. |||  En Salamanca. |||  En Alicante.	1
+preguntas-177	preguntas	Elena es fontanera y vive en Santander. Lucía es enfermera y vive en Salamanca. Hugo es panadero y vive en Valencia.\nPregunta: ¿A qué se dedica Lucía?\nRespuesta:	 Es fontanera. |||  Es abogada. |||  Es enfermera. |||  Es panadera.	2
+preguntas-178	preguntas	Andrés es médico y vive en Zaragoza. Sara es enfermera y vive en Salamanca. Isabel es ingeniera y vive en Valencia.\nPregunta: ¿En qué ciudad vive Andrés?\nRespuesta:	 En Salamanca. |||  En Valencia. |||  En Sevilla. |||  En Zaragoza.	3
+preguntas-179	preguntas	Tomás es ingeniero y vive en Oviedo. Laura es arquitecta y vive en Santander. Inés es abogada y vive en Bilbao.\nPregunta: ¿A qué se dedica Inés?\nRespuesta:	 Es arquitecta. |||  Es abogada. |||  Es ingeniera. |||  Es panadera.	1
+preguntas-180	preguntas	Raúl es fontanero y vive en Murcia. Rosa es ingeniera y vive en Cádiz. Nuria es arquitecta y vive en Granada.\nPregunta: ¿En qué ciudad vive Rosa?\nRespuesta:	 En Cádiz. |||  En Zaragoza. |||  En Murcia. |||  En Granada.	0
+preguntas-181	preguntas	Teresa es fontanera y vive en Santander. Luis es panadero y vive en Alicante. Elena es ingeniera y vive en Zaragoza.\nPregunta: ¿A qué se dedica Luis?\nRespuesta:	 Es fontanero. |||  Es panadero. |||  Es médico. |||  Es ingeniero.	1
+preguntas-182	preguntas	Teresa es cocinera y vive en Córdoba. Rosa es enfermera y vive en Toledo. Sergio es ingeniero y vive en Murcia.\nPregunta: ¿En qué ciudad vive Teresa?\nRespuesta:	 En Zaragoza. |||  En Córdoba. |||  En Toledo. |||  En Murcia.	1
+preguntas-183	preguntas	Pablo es profesor y vive en Vigo. Sara es fontanera y vive en Salamanca. Inés es abogada y vive en Oviedo.\nPregunta: ¿A qué se dedica Pablo?\nRespuesta:	 Es arquitecto. |||  Es profesor. |||  Es abogado. |||  Es fontanero.	1
+preguntas-184	preguntas	Tomás es enfermero y vive en Cádiz. Elena es carpintera y vive en Granada. Marta es arquitecta y vive en Bilbao.\nPregunta: ¿En qué ciudad vive Marta?\nRespuesta:	 En Granada. |||  En Vigo. |||  En Bilbao. |||  En Cádiz.	2
+preguntas-185	preguntas	Clara es fontanera y vive en Sevilla. Teresa es profesora y vive en Santander. Jorge es cocinero y vive en Granada.\nPregunta: ¿A qué se dedica Jorge?\nRespuesta:	 Es cocinero. |||  Es fontanero. |||  Es profesor. |||  Es ingeniero.	0
+preguntas-186	preguntas	Pablo es panadero y vive en Cádiz. Teresa es enfermera y vive en Córdoba. Isabel es abogada y vive en Valencia.\nPregunta: ¿En qué ciudad vive Teresa?\nRespuesta:	 En Salamanca. |||  En Córdoba. |||  En Valencia. |||  En Cádiz.	1
+preguntas-187	preguntas	Sara es médica y vive en Toledo. Rosa es ingeniera y vive en Bilbao. Sergio es carpintero y vive en Santander.\nPregunta: ¿A qué se dedica Sergio?\nRespuesta:	 Es abogado. |||  Es carpintero. |||  Es ingeniero. |||  Es médico.	1
+preguntas-188	preguntas	Diego es médico y vive en Santander. Marta es panadera y vive en Córdoba. Carmen es abogada y vive en Vigo.\nPregunta: ¿En qué ciudad vive Carmen?\nRespuesta:	 En Vigo. |||  En Córdoba. |||  En Santander. |||  En Zaragoza.	0
+preguntas-189	preguntas	Pablo es profesor y vive en Vigo. Elena es médica y vive en Zaragoza. Inés es panadera y vive en Bilbao.\nPregunta: ¿A qué se dedica Elena?\nRespuesta:	 Es panadera. |||  Es abogada. |||  Es profesora. |||  Es médica.	3
+preguntas-190	preguntas	Raúl es arquitecto y vive en Burgos. Carmen es abogada y vive en Bilbao. Marta es médica y vive en Salamanca.\nPregunta: ¿En qué ciudad vive Carmen?\nRespuesta:	 En Bilbao. |||  En Burgos. |||  En Oviedo. |||  En Salamanca.	0
+preguntas-191	preguntas	Nuria es enfermera y vive en Córdoba. Rosa es panadera y vive en Oviedo. Sergio es profesor y vive en Toledo.\nPregunta: ¿A qué se dedica Nuria?\nRespuesta:	 Es panadera. |||  Es profesora. |||  Es enfermera. |||  Es ingeniera.	2
+preguntas-192	preguntas	Miguel es fontanero y vive en Oviedo. Marta es enfermera y vive en Santander. Lucía es arquitecta y vive en Cádiz.\nPregunta: ¿En qué ciudad vive Marta?\nRespuesta:	 En Santander. |||  En Salamanca. |||  En Cádiz. |||  En Oviedo.	0
+preguntas-193	preguntas	Marta es profesora y vive en Granada. Diego es panadero y vive en Cádiz. Inés es ingeniera y vive en Bilbao.\nPregunta: ¿A qué se dedica Marta?\nRespuesta:	 Es ingeniera. |||  Es fontanera. |||  Es panadera. |||  Es profesora.	3
+preguntas-194	preguntas	Sara es fontanera y vive en Santander. Nuria es panadera y vive en Vigo. Diego es cocinero y vive en Granada.\nPregunta: ¿En qué ciudad vive Nuria?\nRespuesta:	 En Vigo. |||  En Alicante. |||  En Granada. |||  En Santander.	0
+preguntas-195	preguntas	Pablo es arquitecto y vive en Córdoba. Isabel es médica y vive en Murcia. Lucía es enfermera y vive en Alicante.\nPregunta: ¿A qué se dedica Isabel?\nRespuesta:	 Es médica. |||  Es enfermera. |||  Es fontanera. |||  Es arquitecta.	0
+preguntas-196	preguntas	Jorge es abogado y vive en Salamanca. Inés es enfermera y vive en Córdoba. Sara es ingeniera y vive en Bilbao.\nPregunta: ¿En qué ciudad vive Inés?\nRespuesta:	 En Bilbao. |||  En Sevilla. |||  En Córdoba. |||  En Salamanca.	2
+preguntas-197	preguntas	Lucía es médica y vive en Zaragoza. Sergio es panadero y vive en Granada. Inés es fontanera y vive en Burgos.\nPregunta: ¿A qué se dedica Inés?\nRespuesta:	 Es panadera. |||  Es enfermera. |||  Es fontanera. |||  Es médica.	2
+preguntas-198	preguntas	Luis es fontanero y vive en Valencia. Clara es arquitecta y vive en Cádiz. Elena es cocinera y vive en Córdoba.\nPregunta: ¿En qué ciudad vive Elena?\nRespuesta:	 En Cádiz. |||  En Sevilla. |||  En Córdoba. |||  En Valencia.	2
+preguntas-199	preguntas	Isabel es profesora y vive en Salamanca. Luis es abogado y vive en Oviedo. Lucía es médica y vive en Burgos.\nPregunta: ¿A qué se dedica Isabel?\nRespuesta:	 Es profesora. |||  Es carpintera. |||  Es abogada. |||  Es médica.	0
