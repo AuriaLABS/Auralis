@@ -42,6 +42,5 @@ autorizado el mantenedor (máquinas propias y colaboradores conocidos).
 
 ## Revisión futura
 
-Abrir la red se reconsideraría junto con la decisión 4 (incentivos y
-PulseDAG). Si se abre, D4, la agregación robusta y la resistencia sybil serán
-requisitos previos.
+Sin incentivos (decisión 4 del roadmap, 2026-12-28). Si algún día se abre la red, D4, la agregación robusta y la
+resistencia sybil serán requisitos previos.

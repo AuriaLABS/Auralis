@@ -157,9 +157,6 @@ Ahora tienen que funcionar con máquinas reales.
 | D4 | Prueba de aprendizaje: otro nodo reproduce un tramo y comprueba su resultado. Así se puede aceptar trabajo de máquinas de las que no nos fiamos. Opcional con la red de confianza; requisito si algún día se abre ([ADR 0003](docs/adr/0003-trusted-network.md)). |
 | D5 | Expertos (MoE) alojados en nodos distintos, con enrutado y tolerancia a fallos. |
 
-La integración con PulseDAG (registro de trabajo verificado e incentivos) se
-decide después de D4.
-
 ## 3. Datos
 
 - Dataset manifest v2 (#123, PR #388): identidad verificable del corpus.
@@ -233,8 +230,8 @@ Propuestas para el board; se aplican cuando las acepte.
    multimodal por etapas.
 3. ~~**Red abierta o de confianza.**~~ Decidido: red de confianza (claves
    autorizadas), en el [ADR 0003](docs/adr/0003-trusted-network.md).
-4. **Incentivos:** si los nodos reciben algo a cambio y si eso pasa por
-   PulseDAG.
+4. ~~**Incentivos.**~~ Decidido (2026-12-28): no hay incentivos. Los nodos son
+   máquinas propias y de colaboradores de confianza.
 5. **Cuándo abrir a colaboradores** de cómputo y de datos.
 6. **Licencia de los pesos,** compatible con datos CC BY-SA.
 7. **Pesos del índice v1** frente a este roadmap.
