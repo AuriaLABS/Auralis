@@ -280,6 +280,32 @@ impl TrainWorkspace {
         Ok(())
     }
 
+    #[cfg(feature = "gpu")]
+    /// Holdout evaluation of `gpt` on the GPU trainer of this workspace,
+    /// with [`crate::eval::evaluate_tokens_batched`]: `None` when there is no
+    /// trainer yet. The parameters of `gpt` are uploaded first, so they need
+    /// not be the trainer's (sync resident training before calling). Within
+    /// the GPU tolerance of the CPU evaluation (ADR 0002).
+    pub fn evaluate_on_gpu(
+        &mut self,
+        gpt: &Gpt,
+        tokens: &[usize],
+        max_windows: Option<usize>,
+    ) -> Option<Result<crate::eval::EvalMetrics, String>> {
+        let gpu = self.gpu.as_ref()?;
+        let (_, trainer) = gpu.trainer.as_ref()?;
+        if trainer.shape().1 != gpt.cfg.block {
+            return None;
+        }
+        let run = || {
+            trainer.upload_params(&gpt.collect_params()).map_err(|e| e.to_string())?;
+            crate::eval::evaluate_tokens_batched(gpt, tokens, max_windows, trainer.shape().0, |x, y| {
+                trainer.sequence_losses(x, y).map_err(|e| e.to_string())
+            })
+        };
+        Some(run())
+    }
+
     /// Copies only the parameters of resident GPU training into `gpt` (to
     /// sample or evaluate mid-run); Adam's moments stay on the GPU and the
     /// state stays resident. A no-op when nothing is resident.

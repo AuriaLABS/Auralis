@@ -181,6 +181,15 @@ silencio. La salida lo declara con una línea
 - Curva de pérdida (ADR 0002, punto 3): `tests/gpu_train_curve.rs` entrena 60
   pasos en CPU y en GPU y exige `|Δ| / pérdida ≤ 1e-3` en cada paso
   (medido: 2,3e-7).
+- **Evaluación en GPU.** Validación y test se calculan con el mismo
+  entrenador, solo el paso hacia delante (`GpuTrainer::sequence_losses`), de
+  `batch` ventanas en `batch` ventanas
+  (`eval::evaluate_tokens_batched`): las mismas ventanas, el mismo orden y la
+  misma acumulación que en CPU, con la última ventana corta en CPU. La línea
+  lo declara con `device=gpu`. Dentro de `GPU_TRAIN_LOSS_REL_TOL` de la CPU
+  (`tests/gpu_train.rs`); con un modelo de 2×64 y el Quijote salió igual a 4
+  decimales. `AURALIS_GPU_EVAL=0` la deja en CPU; si la GPU falla, se repite
+  en CPU y se avisa.
 - Las ejecuciones de GPU no son iguales bit a bit a las de CPU: no mezcles
   dispositivos al reanudar si quieres comparar fingerprints.
 

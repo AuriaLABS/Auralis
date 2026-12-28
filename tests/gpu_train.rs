@@ -183,3 +183,34 @@ fn gpu_step_matches_cpu_c1_reference_shape() {
     // Batch 4: 512 rows, enough for split-K in the weight gradients.
     compare(cfg, 4, 128);
 }
+
+/// Holdout evaluation on the GPU: same windows and accumulation as the CPU
+/// evaluator, per-window losses within the step's loss tolerance. The
+/// parameters and the gradients are untouched by it.
+#[test]
+fn gpu_evaluation_matches_cpu() {
+    use auralis::eval::{evaluate_tokens, evaluate_tokens_batched};
+    let Some(ctx) = context() else { return };
+    let cfg = Config { vocab: 37, n_embd: 32, n_head: 4, n_layer: 2, block: 16, n_ff: 64 };
+    for tied in [false, true] {
+        let mut gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(5));
+        gpt.set_tied_embeddings(tied);
+        let trainer = GpuTrainer::new(&ctx, &gpt, 3, cfg.block).unwrap();
+        let mut rng = StdRng::seed_from_u64(9);
+        // 200 tokens: 12 full windows and a short last one (CPU).
+        let tokens: Vec<usize> = (0..200).map(|_| rng.gen_range(0..cfg.vocab)).collect();
+        for windows in [None, Some(4)] {
+            let cpu = evaluate_tokens(&gpt, &tokens, windows, 1).unwrap();
+            let gpu = evaluate_tokens_batched(&gpt, &tokens, windows, 3, |x, y| {
+                trainer.sequence_losses(x, y).map_err(|e| e.to_string())
+            })
+            .unwrap();
+            assert_eq!((gpu.windows, gpu.total_windows, gpu.predicted_tokens), (cpu.windows, cpu.total_windows, cpu.predicted_tokens));
+            let rel = (gpu.mean_loss - cpu.mean_loss).abs() / cpu.mean_loss;
+            assert!(rel <= GPU_TRAIN_LOSS_REL_TOL, "tied={tied} {windows:?}: {} vs {}", gpu.mean_loss, cpu.mean_loss);
+        }
+        // Evaluating did not touch the parameters on the GPU.
+        let params = trainer.download_params().unwrap();
+        assert_eq!(params, gpt.collect_params());
+    }
+}
