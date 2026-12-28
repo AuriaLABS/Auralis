@@ -108,6 +108,13 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
     o CAPTCHA, user-agent identificable con contacto para pedir exclusiones,
     y como mínimo 1 s entre peticiones a un mismo sitio. Lo rastreado pasa por
     el mismo pipeline y las mismas condiciones que Common Crawl.
+  - Se pueden usar modelos preentrenados de terceros (decisión de diciembre
+    de 2026), como herramienta para preparar datos (pies de imagen,
+    transcripción de voz, filtros de calidad o de idioma) y como punto de
+    partida de pesos. Solo con una licencia que permita ese uso, y cada uno
+    queda anotado con su nombre, versión, sha256 y licencia en el dataset
+    manifest o en el model card. Los resultados que se publiquen dicen qué
+    parte viene de un modelo ajeno.
 - **Listón:** test por debajo del 5-grama interpolado en cada lengua con peso
   propio, con la misma metodología que C1. Además, una evaluación propia en
   español, que se publica antes de puntuar: completar frases, seguir un hilo
