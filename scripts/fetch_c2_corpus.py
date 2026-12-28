@@ -286,7 +286,7 @@ def process(args):
     expected = None
     if SHARDS_TSV.exists() and not args.refresh:
         expected = SHARDS_TSV.read_text(encoding="utf-8").splitlines()
-    SHARDS_TSV.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    SHARDS_TSV.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     if expected is not None and expected != lines:
         raise SystemExit(f"Los shards no coinciden con {SHARDS_TSV} (git diff lo muestra).")
     return stats

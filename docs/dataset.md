@@ -144,8 +144,13 @@ entrenar modelos, con su procedencia documentada:
    ajustado sobre los primeros 100 M caracteres de train
    (`--bpe-fit-chars`, `fit_on=train_prefix:100000000`).
 
-Los textos (`data/c2/`, unos 1,5 GB) no se versionan; las tablas y el manifest
-sí, tras la primera ejecución. Pruebas sin red: `scripts/test_fetch_c2_corpus.py`.
+Los textos (`data/c2/`) no se versionan; las tablas y el manifest sí.
+
+**Primera construcción (2026-12-28):** `c2-es@4c01b02657239af4`, 1 500 M
+caracteres (1,53 GB) en 64 shards. Wikipedia: 35 007 artículos del primer
+parquet de 13; FineWeb-2: 282 038 documentos del primer parquet. Descarga y
+proceso, unos 10 minutos. Al leer solo el primer fichero de cada fuente,
+Wikipedia queda sesgada hacia los artículos más antiguos (los de menor id). Pruebas sin red: `scripts/test_fetch_c2_corpus.py`.
 
 **Atribución.** CC BY-SA y ODC-By obligan a citar las fuentes; el model card
 de C2 las lista con estas tablas.
