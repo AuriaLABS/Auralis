@@ -146,6 +146,25 @@ pares imagen-texto con Auralis-Crawl, Wikimedia Commons y audio libre
 ([c4-sources.md](docs/c4-sources.md)). El entrenamiento de C4 sigue después de
 C2.
 
+## C5 — Aprende mientras se usa (provisional)
+
+Propuesta aprobada como dirección el 2026-12-28; se fija cuando C3 y C4 estén
+medidos, porque depende de ellos.
+
+- **Aprendizaje continuo:** ajustes pequeños y frecuentes con datos nuevos,
+  cada uno medido contra el olvido de lo anterior (frente 4).
+- **Memoria externa como parte del modelo:** los hechos en un almacén que el
+  modelo consulta y cita; los pesos guardan las habilidades.
+- **Entrenamiento que no para:** la red de C3 sigue mejorando el modelo y
+  publica cada versión con sus métricas y su procedencia.
+- **Ciclo científico:** el sistema propone cambios (arquitectura, datos,
+  receta), los prueba con un A/B como el de
+  [vocabulario](docs/c2-vocab-experiment.md) y se queda con lo que mejora,
+  con aprobación del mantenedor en las decisiones grandes.
+- **Listón (borrador):** tras un mes de datos nuevos, responde bien sobre
+  ellos sin perder nada medible en la evaluación de C3, y al menos un cambio
+  propuesto por el sistema mejora sus métricas.
+
 ---
 
 # Frentes de trabajo, por prioridad
