@@ -222,20 +222,28 @@ def process(args):
     stats = {}
     try:
         # Primero Wikipedia: ante duplicados gana la fuente con licencia más clara.
-        for source, limit in (("wiki", args.chars_wiki), ("web", args.chars_web)):
+        for source, limit, spread in (("wiki", args.chars_wiki, args.files_wiki),
+                                      ("web", args.chars_web, args.files_web)):
             spec = SOURCES[source]
             revision, files, pinned = resolve(source, pins, args.refresh)
+            # Repartir el objetivo entre los primeros `spread` ficheros da más
+            # variedad que vaciar el primero (Wikipedia va ordenada por id).
+            spread = max(1, min(spread, len(files)))
+            per_file = limit / spread
             log(f"{source}: {spec['repo']}@{revision[:12]} · objetivo {limit / 1e6:.0f} M caracteres")
             chars = kept = dropped = dups = 0
             for index, (path, size, sha) in enumerate(files):
-                if not pinned and chars >= limit:
+                if not pinned and (chars >= limit or index >= spread):
                     break
+                start = chars
                 # Con la tabla fijada se leen exactamente los mismos documentos.
                 quota = pinned[index][3] if pinned else None
                 local = download(spec["repo"], revision, path, size, sha)
                 rows = 0
                 for text, score in documents(local, "min_language_score" in spec):
-                    if (quota is not None and rows >= quota) or (quota is None and chars >= limit):
+                    if quota is not None and rows >= quota:
+                        break
+                    if quota is None and (chars >= limit or chars - start >= per_file):
                         break
                     rows += 1
                     if not text or (score if score is not None else 0) < spec.get("min_language_score", 0):
@@ -324,8 +332,11 @@ def build_manifest(args, stats):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--chars-wiki", type=float, default=400e6)
-    parser.add_argument("--chars-web", type=float, default=1100e6)
+    # Unos 3 000 M caracteres: lo que cabe con holgura en 16 GB al entrenar.
+    parser.add_argument("--chars-wiki", type=float, default=800e6)
+    parser.add_argument("--chars-web", type=float, default=2200e6)
+    parser.add_argument("--files-wiki", type=int, default=13, help="repartir entre N ficheros")
+    parser.add_argument("--files-web", type=int, default=4, help="repartir entre N ficheros")
     parser.add_argument("--bpe-merges", type=int, default=4000)
     # Con 16 GB: el BPE se ajusta sobre los primeros 100 M caracteres de train
     # (los shards ya mezclan las fuentes) y codifica el resto por trozos.

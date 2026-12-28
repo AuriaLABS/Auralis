@@ -118,8 +118,8 @@ entrenar modelos, con su procedencia documentada:
 
 | Fuente | Repositorio (Hugging Face) | Licencia | Objetivo |
 |---|---|---|---|
-| Wikipedia en español | `wikimedia/wikipedia`, `20231101.es` | CC BY-SA 4.0 y GFDL | 400 M caracteres |
-| FineWeb-2 español | `HuggingFaceFW/fineweb-2`, `data/spa_Latn/train` | ODC-By 1.0, más los términos de Common Crawl | 1 100 M caracteres |
+| Wikipedia en español | `wikimedia/wikipedia`, `20231101.es` | CC BY-SA 4.0 y GFDL | 800 M caracteres, de los 13 parquet |
+| FineWeb-2 español | `HuggingFaceFW/fineweb-2`, `data/spa_Latn/train` | ODC-By 1.0, más los términos de Common Crawl | 2 200 M caracteres, de los 4 primeros parquet |
 
 `scripts/fetch_c2_corpus.py` (Python 3.10+ y `pyarrow`) lo reconstruye:
 
@@ -127,7 +127,10 @@ entrenar modelos, con su procedencia documentada:
    `data/c2-sources.tsv`, con cuántos documentos se leyeron de cada uno. Con la
    tabla presente, las siguientes ejecuciones leen exactamente lo mismo
    (`--refresh` toma la revisión actual).
-2. Descarga con reanudación y comprueba el sha256. Borra cada parquet tras
+2. Reparte el objetivo de cada fuente a partes iguales entre sus primeros
+   ficheros (`--files-wiki`, `--files-web`): Wikipedia va ordenada por id y
+   leer solo el primero sesga hacia los artículos más antiguos.
+   Descarga con reanudación y comprueba el sha256. Borra cada parquet tras
    leerlo, salvo con `--keep-parquet`.
 3. Normaliza (NFC, saltos de línea, NUL y BOM), quita las secciones finales de
    referencias de Wikipedia y deja un párrafo por línea, con los documentos
@@ -146,21 +149,20 @@ entrenar modelos, con su procedencia documentada:
 
 Los textos (`data/c2/`) no se versionan; las tablas y el manifest sí.
 
-**Primera construcción (2026-12-28):** `c2-es@4c01b02657239af4`, 1 500 M
-caracteres (1,53 GB) en 64 shards. Wikipedia: 35 007 artículos del primer
-parquet de 13; FineWeb-2: 282 038 documentos del primer parquet. Descarga y
-proceso, unos 10 minutos. Al leer solo el primer fichero de cada fuente,
-Wikipedia queda sesgada hacia los artículos más antiguos (los de menor id). Pruebas sin red: `scripts/test_fetch_c2_corpus.py`.
+Una primera construcción (1 500 M caracteres, solo el primer parquet de cada
+fuente) se sustituyó por esta, más grande y variada, el mismo día.
 
 **Atribución.** CC BY-SA y ODC-By obligan a citar las fuentes; el model card
 de C2 las lista con estas tablas.
 
 **Memoria.** Con `--dataset` el entrenamiento reutiliza el texto y el split
-verificados sin copiarlos. El BPE se ajusta solo sobre el prefijo y la
-codificación va por trozos de 2 M caracteres en `AURALIS_THREADS` hilos, con
-los mismos tokens que de una vez (`BpeTokenizer::encode_chunked`). Con 300 M
-caracteres sintéticos, 50 M de ajuste y 4 000 merges, el pico fue de 1,8 GB y
-la codificación tardó 22 s en 2 hilos; para `c2-es` se esperan unos 8 GB.
+verificados sin copiarlos, libera el texto completo en cuanto tiene su huella y
+el split de train en cuanto tiene sus tokens. El BPE se ajusta solo sobre el
+prefijo y la codificación va por trozos de 2 M caracteres en `AURALIS_THREADS`
+hilos, con los mismos tokens que de una vez (`BpeTokenizer::encode_chunked`).
+Con 300 M caracteres sintéticos y 50 M de ajuste, el pico fue de 1,3 GB. Para
+los 3 000 M de `c2-es` se esperan unos 10 GB al codificar (el split más los
+tokens, de 8 bytes cada uno) y unos 6 GB durante el entrenamiento.
 
 ## Migración desde v1
 
