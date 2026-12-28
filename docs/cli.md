@@ -79,6 +79,13 @@ propia huella, así que un tokenizador, corpus o split distinto, o un archivo
 dañado, da `cache=miss` y se recodifica. Los tokens de un acierto son los
 mismos que los recodificados. `AURALIS_TOKEN_CACHE=0` la desactiva.
 
+**Muestras de texto en el log.** La línea `step` sale cada 20 pasos; la
+muestra de texto (`sample=`), solo en el primer y el último paso del tramo y
+cada `AURALIS_SAMPLE_EVERY` pasos (500 por defecto, 0 = nunca); en las demás,
+`sample=-`. Generarla baja los pesos de la GPU y ejecuta el modelo en CPU: con
+44 M de parámetros cada 20 pasos costaba cerca de un tercio del tiempo. No
+afecta al entrenamiento: el checkpoint es el mismo con cualquier valor.
+
 **Tiempos.** Cada `train` termina con `timing | prepare_ms tokens_ms setup_ms
 train_ms after_train_ms validation_ms save_ms total_ms`: preparar (dataset,
 checkpoint o ajuste del tokenizador), tokenizar, montar el modelo y la GPU, el

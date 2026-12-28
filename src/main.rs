@@ -639,6 +639,10 @@ fn train(
         println!("device | resident=on (parámetros, clipping y Adam en GPU)");
     }
 
+    let sample_every: usize = match std::env::var("AURALIS_SAMPLE_EVERY") {
+        Ok(v) => v.parse().map_err(|_| "AURALIS_SAMPLE_EVERY debe ser un número de pasos")?,
+        Err(_) => 500,
+    };
     for local_step in 1..=steps {
         let global_step = adam.global_step();
         let scheduled_lr = scheduler.learning_rate(run.learning_rate, global_step)?;
@@ -686,14 +690,27 @@ fn train(
         processed_tokens += metrics.tokens as u64;
 
         if local_step == 1 || local_step % 20 == 0 || local_step == steps {
-            if resident {
-                sync_resident_params(&mut workspace, &mut gpt)
-                    .map_err(|e| format!("sincronizar GPU en step {global_step}: {e}"))?;
-            }
-            let mut eval_rng = StdRng::seed_from_u64(
-                run.seed ^ metrics.global_step.wrapping_mul(0x9e3779b97f4a7c15),
-            );
-            let sample = sample_prompt(&gpt, &tok, "Auralis es", 24, 0.2, &mut eval_rng);
+            // The text sample needs the weights on the CPU and a CPU forward
+            // pass per token: with a 44 M model that costs seconds, about a
+            // third of the step time if done every 20 steps. So it is taken
+            // every AURALIS_SAMPLE_EVERY steps (default 500, 0 = never) and on
+            // the segment's first and last step; the loss line stays every 20.
+            // Training does not depend on it: same results either way.
+            let take_sample = local_step == 1
+                || local_step == steps
+                || (sample_every > 0 && local_step % sample_every == 0);
+            let sample = if take_sample {
+                if resident {
+                    sync_resident_params(&mut workspace, &mut gpt)
+                        .map_err(|e| format!("sincronizar GPU en step {global_step}: {e}"))?;
+                }
+                let mut eval_rng = StdRng::seed_from_u64(
+                    run.seed ^ metrics.global_step.wrapping_mul(0x9e3779b97f4a7c15),
+                );
+                sample_prompt(&gpt, &tok, "Auralis es", 24, 0.2, &mut eval_rng)
+            } else {
+                "-".to_string()
+            };
             println!(
                 "step {:4} global={} loss {:.4} grad_pre {:.4} grad_post {:.4} clip_scale {:.3} clip_applied={} lr={:.8} microbatches={} effective_batch={} sample={}",
                 local_step,
