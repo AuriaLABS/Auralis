@@ -165,6 +165,21 @@ medidos, porque depende de ellos.
   ellos sin perder nada medible en la evaluación de C3, y al menos un cambio
   propuesto por el sistema mejora sus métricas.
 
+## Horizonte C6–C10 (provisional)
+
+Dirección, no compromiso: cada hito se concreta cuando el anterior está
+medido, y su tamaño lo marca el cómputo alquilado disponible más que el
+código. Desde C6, ninguno se publica sin pasar antes sus evaluaciones de
+seguridad (frente 7).
+
+| Hito | Qué añade | Listón (borrador) | Requiere |
+|---|---|---|---|
+| **C6 — Agente fiable** | Tareas de varios pasos con herramientas (leer documentos, ejecutar código, buscar en la memoria), comprobando su propio trabajo antes de responder | Las suites de agente y de código del repo, con el modelo propio en lugar de oráculos, por encima de un modelo abierto de tamaño similar | C3 con ajuste a instrucciones; C5 (memoria) |
+| **C7 — Razona y verifica** | Matemáticas, lógica y ciencia con pasos comprobables: el modelo escribe código o comprobaciones y solo da por bueno lo que pasa | Problemas con respuesta verificable en español, fijados antes de puntuar; ninguna respuesta «verificada» falsa | C6; más cómputo de inferencia |
+| **C8 — Conversa en tiempo real y en local** | Voz y visión juntas, con latencia de conversación, en un equipo doméstico sin internet (cuantizado) | Conversación hablada en español con menos de 1 s de respuesta en una GPU de consumo; misma calidad medida que la versión completa, dentro de un margen declarado | C4 completo; inferencia int8/int4 |
+| **C9 — Escala abierta** | Un modelo grande entrenado en la red de confianza ampliada, con datos, pasos y procedencia publicados | Comparable a los mejores modelos abiertos de su tamaño en evaluaciones públicas, y el primero en español | Presupuesto de cómputo alquilado grande; D2–D5 maduros |
+| **C10 — Investiga y se mejora, con control** | El ciclo científico de C5 a escala: propone, entrena y evalúa sus propios sucesores, con aprobación humana en cada salto y auditoría completa | Un sucesor propuesto por el sistema supera al anterior en sus listones sin empeorar ninguna evaluación de seguridad | C5–C9; frente 7 maduro |
+
 ---
 
 # Frentes de trabajo, por prioridad
@@ -232,6 +247,14 @@ y post-tag ([post-tag.md](docs/post-tag.md)).
 ## 6. Endurecer lo que se usa
 
 #146 auditoría de parsers, #92 errores estables, #126 migraciones de formatos.
+
+## 7. Seguridad y control (desde C6)
+
+Antes de que el modelo actúe con herramientas o se mejore a sí mismo:
+evaluaciones de seguridad propias que se fijan antes de entrenar, permisos
+explícitos para cada herramienta (ya hay contrato de permisos del agente),
+registro auditable de lo que hace, y la regla de que ningún hito se publica si
+empeora una evaluación de seguridad.
 
 ---
 
