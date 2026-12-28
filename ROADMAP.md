@@ -134,6 +134,10 @@ Por etapas, cada una con su listón:
 4. **Generación:** de imagen y de voz, cuando las anteriores estén medidas.
 
 Los contratos de multimodal que ya están en `main` son el punto de partida.
+Los datos se preparan ya, en paralelo con C2 (decisión de diciembre de 2026):
+pares imagen-texto con Auralis-Crawl, Wikimedia Commons y audio libre
+([c4-sources.md](docs/c4-sources.md)). El entrenamiento de C4 sigue después de
+C2.
 
 ---
 
@@ -179,6 +183,8 @@ Ahora tienen que funcionar con máquinas reales.
   contexto 512, una pasada) (`scripts/fetch_c2_corpus.py`,
   [dataset.md](docs/dataset.md#corpus-c2-c2-es)). Faltan las demás lenguas:
   fuentes candidatas y descartadas en [c2-sources.md](docs/c2-sources.md).
+- **Datos de C4:** pares imagen-texto (`auralis-crawl pairs`), Wikimedia
+  Commons y audio libre; candidatas en [c4-sources.md](docs/c4-sources.md).
 - BPE incremental y exacto, en versión sobre bytes, para el tokenizador de C2.
 - Evaluación acotada y paralela (`--eval-windows N`, #401).
 - #124: lectura por shards con reanudación exacta.

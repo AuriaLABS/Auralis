@@ -99,9 +99,5 @@ prioridad por el orden de los directorios).
 
 ## Audio (C4)
 
-Para cuando empiece C4, sin que cuente para C2:
-
-| Fuente | Español | Licencia | Notas |
-|---|---|---|---|
-| Common Voice 25.0 (`es`) | 2 275 h, 593 h validadas, 26 896 hablantes | CC0 | Las condiciones prohíben volver a alojar o compartir el conjunto e intentar identificar a los hablantes |
-| Multilingual LibriSpeech (`spanish`) | 228 000 filas | CC BY 4.0 | Audiolibros de LibriVox |
+Las fuentes de audio, y las de imagen y texto, están en
+[c4-sources.md](c4-sources.md). No cuentan para C2.
