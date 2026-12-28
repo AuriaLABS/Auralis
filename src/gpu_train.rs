@@ -891,6 +891,8 @@ pub struct GpuTrainer {
     batch: usize,
     t: usize,
     loss_off: u32,
+    /// `ops[..forward_ops]` is the forward pass up to the per-row losses.
+    forward_ops: usize,
     opt_ops: Vec<Op>,
     opt_bind_groups: Vec<wgpu::BindGroup>,
     adam_uniform: wgpu::Buffer,
@@ -1172,6 +1174,7 @@ impl GpuTrainer {
         }
         let inv_rows = (1.0 / rows as f32).to_bits();
         one(&mut ops, Kernel::Xent, rows, uni([r, v32, y_i, 0], [logits, loss_off, 0, 0], [0; 4], [inv_rows, 0, 0, 0]));
+        let forward_ops = ops.len();
 
         // ---------------- backward ----------------
         let dlogits = logits;
@@ -1383,6 +1386,7 @@ impl GpuTrainer {
             batch,
             t,
             loss_off,
+            forward_ops,
             opt_ops,
             opt_bind_groups,
             adam_uniform,
@@ -1486,6 +1490,34 @@ impl GpuTrainer {
             loss += seq / self.t as f32;
         }
         Ok((loss / self.batch as f32, grads))
+    }
+
+    /// Batch size and sequence length the trainer was laid out for.
+    pub fn shape(&self) -> (usize, usize) {
+        (self.batch, self.t)
+    }
+
+    /// Forward pass only: the mean next-token loss of each of the `batch`
+    /// sequences, with the parameters currently on the GPU. Neither the
+    /// parameters, the gradients nor the optimizer state change.
+    pub fn sequence_losses(&self, inputs: &[Vec<usize>], targets: &[Vec<usize>]) -> Result<Vec<f32>, GpuError> {
+        self.upload_batch(inputs, targets)?;
+        let rows = self.batch * self.t;
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            for (op, bg) in self.ops[..self.forward_ops].iter().zip(&self.bind_groups) {
+                pass.set_pipeline(&self.pipelines[op.kernel as usize]);
+                pass.set_bind_group(0, bg, &[]);
+                pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
+            }
+        }
+        enc.copy_buffer_to_buffer(&self.mem, host_byte(self.loss_off), &self.small_readback, 0, (rows * 4) as u64);
+        self.queue.submit([enc.finish()]);
+        let data = read_back(&self.device, &self.small_readback)?;
+        Ok((0..self.batch)
+            .map(|s| data[s * self.t..(s + 1) * self.t].iter().sum::<f32>() / self.t as f32)
+            .collect())
     }
 
     /// Runs `steps` training steps' worth of forward+backward without reading

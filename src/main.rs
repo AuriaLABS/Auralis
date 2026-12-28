@@ -262,9 +262,41 @@ fn evaluate_holdout(
     chars: usize,
     eval_windows: Option<usize>,
 ) -> Result<EvalMetrics, String> {
+    evaluate_holdout_on(name, gpt, tokens, chars, eval_windows, None)
+}
+
+/// [`evaluate_holdout`], on the GPU trainer of `workspace` when it has one
+/// (`AURALIS_GPU_EVAL=0` keeps the CPU). The line then says `device=gpu`;
+/// the result is within the GPU tolerance of the CPU one (ADR 0002). A GPU
+/// failure falls back to the CPU instead of losing the run.
+fn evaluate_holdout_on(
+    name: &str,
+    gpt: &Gpt,
+    tokens: &[usize],
+    chars: usize,
+    eval_windows: Option<usize>,
+    workspace: Option<&mut TrainWorkspace>,
+) -> Result<EvalMetrics, String> {
     let threads = auralis::threads::effective_threads(None);
-    let m = evaluate_tokens(gpt, tokens, eval_windows, threads)
-        .map_err(|e| format!("{name} no evaluable: {e}"))?;
+    let on_gpu = match workspace {
+        #[cfg(feature = "gpu")]
+        Some(w) if std::env::var("AURALIS_GPU_EVAL").as_deref() != Ok("0") => {
+            match w.evaluate_on_gpu(gpt, tokens, eval_windows) {
+                Some(Ok(m)) => Some(m),
+                Some(Err(e)) => {
+                    eprintln!("gpu | evaluación de {name} en GPU fallida ({e}); se repite en CPU");
+                    None
+                }
+                None => None,
+            }
+        }
+        _ => None,
+    };
+    let device = if on_gpu.is_some() { " device=gpu" } else { "" };
+    let m = match on_gpu {
+        Some(m) => m,
+        None => evaluate_tokens(gpt, tokens, eval_windows, threads).map_err(|e| format!("{name} no evaluable: {e}"))?,
+    };
     let bounded = if m.windows < m.total_windows {
         format!(" total_windows={} stderr={:.4}", m.total_windows, m.window_loss_stderr)
     } else {
@@ -272,7 +304,7 @@ fn evaluate_holdout(
     };
     let bpc = bits_per_char(m.mean_loss, tokens.len(), chars);
     println!(
-        "{name} | loss={:.4} ppl={:.3} predictions={} windows={}{bounded} bits_per_char={bpc:.4}",
+        "{name} | loss={:.4} ppl={:.3} predictions={} windows={}{bounded} bits_per_char={bpc:.4}{device}",
         m.mean_loss, m.perplexity, m.predicted_tokens, m.windows
     );
     Ok(m)
@@ -691,12 +723,13 @@ fn train(
     );
 
     let t_validation = std::time::Instant::now();
-    let validation = evaluate_holdout(
+    let validation = evaluate_holdout_on(
         "validation",
         &gpt,
         &split.validation,
         validation_chars,
         holdout.eval_windows,
+        Some(&mut workspace),
     )?;
     let validation_ms = t_validation.elapsed().as_millis();
     let test = if holdout.skip_test {
@@ -704,7 +737,7 @@ fn train(
         println!("ngram_baseline | skipped (--skip-test)");
         None
     } else {
-        let test = evaluate_holdout("test", &gpt, &split.test, test_chars, holdout.eval_windows)?;
+        let test = evaluate_holdout_on("test", &gpt, &split.test, test_chars, holdout.eval_windows, Some(&mut workspace))?;
         let ngram = auralis::ngram::baseline_report(
             &split.train,
             &split.validation,

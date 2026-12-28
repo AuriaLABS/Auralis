@@ -82,9 +82,19 @@ pub fn evaluate_tokens(
     };
 
     let threads = threads.clamp(1, chosen.len().max(1));
+    let losses = cpu_window_losses(gpt, &chosen, &span, threads);
+    summarize(&losses, &chosen, &span, starts.len())
+}
+
+fn cpu_window_losses<'a>(
+    gpt: &Gpt,
+    chosen: &[usize],
+    span: &(dyn Fn(usize) -> (&'a [usize], &'a [usize]) + Sync),
+    threads: usize,
+) -> Vec<f32> {
     let mut losses = vec![0.0f32; chosen.len()];
     if threads == 1 {
-        for (loss, &w) in losses.iter_mut().zip(&chosen) {
+        for (loss, &w) in losses.iter_mut().zip(chosen) {
             let (x, y) = span(w);
             *loss = gpt.loss(x, y);
         }
@@ -102,9 +112,18 @@ pub fn evaluate_tokens(
             }
         });
     }
+    losses
+}
 
+/// Window losses in window order to the metrics [`evaluate_tokens`] reports.
+fn summarize<'a>(
+    losses: &[f32],
+    chosen: &[usize],
+    span: &dyn Fn(usize) -> (&'a [usize], &'a [usize]),
+    total_windows: usize,
+) -> Result<EvalMetrics, &'static str> {
     let mut acc = LossAccumulator::default();
-    for (&loss, &w) in losses.iter().zip(&chosen) {
+    for (&loss, &w) in losses.iter().zip(chosen) {
         acc.add(loss, span(w).0.len())?;
     }
     let mean_loss = acc.mean_loss().ok_or("evaluation produced no predictions")?;
@@ -122,9 +141,72 @@ pub fn evaluate_tokens(
         perplexity,
         predicted_tokens: acc.tokens(),
         windows: chosen.len(),
-        total_windows: starts.len(),
+        total_windows,
         window_loss_stderr,
     })
+}
+
+/// As [`evaluate_tokens`], with the full-length windows (`block`
+/// predictions) computed `batch` at a time by `batch_losses`, which gets the
+/// inputs and targets of `batch` sequences and returns their mean losses. The
+/// last partial batch is padded with copies of its first window, whose
+/// losses are dropped. Shorter windows (only the last one can be) use the CPU
+/// model. Same windows, same order and same accumulation: only the per-window
+/// losses come from elsewhere, so the result matches within the tolerance of
+/// `batch_losses` (for the GPU, ADR 0002).
+pub fn evaluate_tokens_batched(
+    gpt: &Gpt,
+    tokens: &[usize],
+    max_windows: Option<usize>,
+    batch: usize,
+    mut batch_losses: impl FnMut(&[Vec<usize>], &[Vec<usize>]) -> Result<Vec<f32>, String>,
+) -> Result<EvalMetrics, String> {
+    if tokens.len() < 2 {
+        return Err("evaluation split needs at least two tokens".into());
+    }
+    if tokens.iter().any(|&t| t >= gpt.cfg.vocab) {
+        return Err("evaluation token is outside model vocabulary".into());
+    }
+    if max_windows == Some(0) || batch == 0 {
+        return Err("bounded evaluation needs at least one window".into());
+    }
+    let block = gpt.cfg.block;
+    let starts = window_starts(tokens.len(), block);
+    let chosen = selected_windows(starts.len(), max_windows);
+    let span = |w: usize| {
+        let pos = starts[w];
+        let end = (pos + block + 1).min(tokens.len());
+        (&tokens[pos..end - 1], &tokens[pos + 1..end])
+    };
+    let mut losses = vec![0.0f32; chosen.len()];
+    let full: Vec<usize> = (0..chosen.len()).filter(|&i| span(chosen[i]).0.len() == block).collect();
+    for group in full.chunks(batch) {
+        let mut inputs = Vec::with_capacity(batch);
+        let mut targets = Vec::with_capacity(batch);
+        for k in 0..batch {
+            let (x, y) = span(chosen[group[k.min(group.len() - 1)]]);
+            let (x, y) = if k < group.len() { (x, y) } else { span(chosen[group[0]]) };
+            inputs.push(x.to_vec());
+            targets.push(y.to_vec());
+        }
+        let got = batch_losses(&inputs, &targets)?;
+        if got.len() != batch {
+            return Err("batched evaluation returned the wrong number of losses".into());
+        }
+        for (&i, &loss) in group.iter().zip(&got) {
+            losses[i] = loss;
+        }
+    }
+    for (i, loss) in losses.iter_mut().enumerate() {
+        let (x, y) = span(chosen[i]);
+        if x.len() != block {
+            *loss = gpt.loss(x, y);
+        }
+    }
+    if losses.iter().any(|l| !l.is_finite()) {
+        return Err("evaluation produced a non-finite loss".into());
+    }
+    summarize(&losses, &chosen, &span, starts.len()).map_err(String::from)
 }
 
 #[cfg(test)]
@@ -133,6 +215,30 @@ mod tests {
     use crate::model::Config;
     use rand::rngs::StdRng;
     use rand::SeedableRng;
+
+    #[test]
+    fn batched_evaluation_matches_the_cpu_one() {
+        let cfg = Config { vocab: 9, n_embd: 8, n_head: 2, n_layer: 1, block: 6, n_ff: 16 };
+        let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(3));
+        let tokens: Vec<usize> = (0..83).map(|i| (i * 7 + i / 3) % 9).collect();
+        for windows in [None, Some(1), Some(5), Some(100)] {
+            let cpu = evaluate_tokens(&gpt, &tokens, windows, 1).unwrap();
+            for batch in [1, 3, 4] {
+                let mut calls = 0;
+                let got = evaluate_tokens_batched(&gpt, &tokens, windows, batch, |xs, ys| {
+                    calls += 1;
+                    assert_eq!((xs.len(), ys.len()), (batch, batch));
+                    Ok(xs.iter().zip(ys).map(|(x, y)| gpt.loss(x, y)).collect())
+                })
+                .unwrap();
+                assert!(calls > 0);
+                assert_eq!(got.mean_loss.to_bits(), cpu.mean_loss.to_bits(), "{windows:?} {batch}");
+                assert_eq!((got.windows, got.total_windows, got.predicted_tokens), (cpu.windows, cpu.total_windows, cpu.predicted_tokens));
+                assert_eq!(got.window_loss_stderr.to_bits(), cpu.window_loss_stderr.to_bits());
+            }
+        }
+        assert!(evaluate_tokens_batched(&gpt, &tokens, None, 2, |_, _| Ok(vec![0.0])).is_err());
+    }
 
     #[test]
     fn evaluator_covers_every_next_token_pair_exactly_once() {
