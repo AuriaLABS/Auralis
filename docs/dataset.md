@@ -149,6 +149,8 @@ entrenar modelos, con su procedencia documentada:
 
 Los textos (`data/c2/`) no se versionan; las tablas y el manifest sí.
 
+Fuentes revisadas para ampliarlo y para las demás lenguas: [c2-sources.md](c2-sources.md).
+
 Una primera construcción (1 500 M caracteres, solo el primer parquet de cada
 fuente) se sustituyó por esta, más grande y variada, el mismo día.
 
