@@ -180,6 +180,23 @@ seguridad (frente 7).
 | **C9 — Escala abierta** | Un modelo grande entrenado en la red de confianza ampliada, con datos, pasos y procedencia publicados | Comparable a los mejores modelos abiertos de su tamaño en evaluaciones públicas, y el primero en español | Presupuesto de cómputo alquilado grande; D2–D5 maduros |
 | **C10 — Investiga y se mejora, con control** | El ciclo científico de C5 a escala: propone, entrena y evalúa sus propios sucesores, con aprobación humana en cada salto y auditoría completa | Un sucesor propuesto por el sistema supera al anterior en sus listones sin empeorar ninguna evaluación de seguridad | C5–C9; frente 7 maduro |
 
+## Eva 1.0 — Después de C10 (provisional)
+
+**Eva 1.0** es el nombre del primer modelo de Auralis pensado para usarse,
+no solo para medirse: reúne en una versión estable y publicada lo que C1–C10
+hayan demostrado.
+
+- **Qué es:** un asistente multilingüe con el español primero y multimodal
+  (texto, imagen, voz y vídeo). Usa herramientas, razona con verificación,
+  recuerda y sigue aprendiendo, y funciona en local y en la red.
+- **Qué exige:**
+  - cada capacidad que anuncie tiene su listón de C1–C10 superado y publicado;
+  - pasa todas las evaluaciones de seguridad del frente 7;
+  - pesos, datos y procedencia publicados, con licencia decidida (decisión 6);
+  - una versión cuantizada que funcione en un equipo doméstico.
+- **Qué no es:** un nombre para la próxima versión que salga. Eva 1.0 sale
+  cuando todo lo anterior está medido, no en una fecha.
+
 ---
 
 # Frentes de trabajo, por prioridad
