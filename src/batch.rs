@@ -4,7 +4,7 @@
 //! reproducibility. Engine (0.3) can vectorize/parallelize this API later
 //! without changing the training contract.
 
-use crate::experiment::deterministic_index;
+use crate::experiment::{deterministic_index, Token};
 use crate::model::{BackwardWorkspace, Gpt};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,9 +113,9 @@ pub fn backward_batch_into(
 /// without materializing `SequenceBatch` or allocating per-call gradient
 /// storage. The caller owns flat buffers plus the model's opaque backward
 /// workspace and reuses all three across samples.
-pub(crate) fn backward_deterministic_batch_from_stream_into(
+pub(crate) fn backward_deterministic_batch_from_stream_into<T: Token>(
     gpt: &Gpt,
-    tokens: &[usize],
+    tokens: &[T],
     block: usize,
     batch_size: usize,
     seed: u64,
@@ -150,11 +150,11 @@ pub(crate) fn backward_deterministic_batch_from_stream_into(
             .checked_add(sample as u64)
             .ok_or("batch stream overflow")?;
         let start = deterministic_index(seed, global_step, stream, n_starts);
-        let x = &tokens[start..start + block];
-        let y = &tokens[start + 1..start + block + 1];
+        let x = T::ids(&tokens[start..start + block]);
+        let y = T::ids(&tokens[start + 1..start + block + 1]);
 
         scratch.fill(0.0);
-        loss_sum += gpt.backward_into_reuse(x, y, scratch, backward_workspace);
+        loss_sum += gpt.backward_into_reuse(&x, &y, scratch, backward_workspace);
         for (dst, src) in grads.iter_mut().zip(scratch.iter()) {
             *dst += *src;
         }
@@ -181,9 +181,9 @@ pub(crate) fn backward_deterministic_batch_from_stream_into(
 /// threads son de `std::thread::scope` (uno por worker y oleada, nunca por
 /// operación): permiten tomar prestado el modelo sin `unsafe` ni copias.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn backward_deterministic_batch_from_stream_parallel_into(
+pub(crate) fn backward_deterministic_batch_from_stream_parallel_into<T: Token>(
     gpt: &Gpt,
-    tokens: &[usize],
+    tokens: &[T],
     block: usize,
     batch_size: usize,
     seed: u64,
@@ -227,16 +227,19 @@ pub(crate) fn backward_deterministic_batch_from_stream_parallel_into(
     let mut losses = vec![0.0f32; workers];
 
     for wave in starts.chunks(workers) {
-        let jobs = wave
+        let windows: Vec<_> = wave
+            .iter()
+            .map(|&start| (T::ids(&tokens[start..start + block]), T::ids(&tokens[start + 1..start + block + 1])))
+            .collect();
+        let jobs = windows
             .iter()
             .zip(sample_grads.iter_mut())
             .zip(workspaces.iter_mut())
             .zip(losses.iter_mut());
         std::thread::scope(|scope| {
             let mut local = None;
-            for (((&start, scratch), workspace), loss) in jobs {
-                let x = &tokens[start..start + block];
-                let y = &tokens[start + 1..start + block + 1];
+            for ((((x, y), scratch), workspace), loss) in jobs {
+                let (x, y): (&[usize], &[usize]) = (x, y);
                 let job = move || {
                     scratch.fill(0.0);
                     *loss = gpt.backward_into_reuse(x, y, scratch, workspace);

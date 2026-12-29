@@ -97,16 +97,21 @@ impl BpeTokenizer {
     /// a merge pair straddles it, and the left-to-right choices on each side
     /// are independent: the tokens are exactly those of encoding the whole
     /// text at once. Memory is bounded by `threads` chunks, not by the text.
-    pub fn encode_chunked(&self, text: &str, chunk_chars: usize, threads: usize) -> Vec<usize> {
-        use std::collections::HashSet;
-        let joined: HashSet<(char, char)> = self
-            .itos
+    /// Pairs of adjacent characters inside some vocabulary string: a cut
+    /// between any other two characters does not change the encoding (see
+    /// [`BpeTokenizer::encode_chunked`]).
+    pub fn joined_pairs(&self) -> std::collections::HashSet<(char, char)> {
+        self.itos
             .iter()
             .flat_map(|s| {
                 let chars: Vec<char> = s.chars().collect();
                 chars.windows(2).map(|w| (w[0], w[1])).collect::<Vec<_>>()
             })
-            .collect();
+            .collect()
+    }
+
+    pub fn encode_chunked(&self, text: &str, chunk_chars: usize, threads: usize) -> Vec<usize> {
+        let joined = self.joined_pairs();
         let mut cuts = vec![0usize];
         let (mut count, mut prev) = (0usize, None::<char>);
         for (at, c) in text.char_indices() {

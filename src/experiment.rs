@@ -31,7 +31,7 @@ fn validate_split(cfg: SplitConfig) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn split_points(n: usize, cfg: SplitConfig) -> Result<(usize, usize), &'static str> {
+pub(crate) fn split_points(n: usize, cfg: SplitConfig) -> Result<(usize, usize), &'static str> {
     validate_split(cfg)?;
     if n < 3 {
         return Err("dataset needs at least three units");
@@ -82,14 +82,53 @@ fn byte_index_at_char(text: &str, char_index: usize) -> usize {
         .unwrap_or(text.len())
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TokenSplit {
-    pub train: Vec<usize>,
-    pub validation: Vec<usize>,
-    pub test: Vec<usize>,
+/// Element of a token stream. In memory the model works with `usize` ids;
+/// a large corpus keeps its stream as `u16` (2 bytes a token instead of 8,
+/// #124), which holds any vocabulary up to 65 536. The id is the same either
+/// way, so every result is the same.
+pub trait Token: Copy + Send + Sync + 'static {
+    fn id(self) -> usize;
+    /// `tokens` as `usize` ids: borrowed when they already are.
+    fn ids(tokens: &[Self]) -> std::borrow::Cow<'_, [usize]>;
 }
 
-impl TokenSplit {
+impl Token for usize {
+    fn id(self) -> usize {
+        self
+    }
+    fn ids(tokens: &[Self]) -> std::borrow::Cow<'_, [usize]> {
+        std::borrow::Cow::Borrowed(tokens)
+    }
+}
+
+impl Token for u16 {
+    fn id(self) -> usize {
+        self as usize
+    }
+    fn ids(tokens: &[Self]) -> std::borrow::Cow<'_, [usize]> {
+        std::borrow::Cow::Owned(tokens.iter().map(|&t| t as usize).collect())
+    }
+}
+
+/// Largest vocabulary a `u16` stream can hold.
+pub const U16_VOCAB_LIMIT: usize = 1 << 16;
+
+/// `tokens` as a `u16` stream, or an error naming the first id that does not fit.
+pub fn to_u16_tokens(tokens: &[usize]) -> Result<Vec<u16>, String> {
+    tokens
+        .iter()
+        .map(|&t| u16::try_from(t).map_err(|_| format!("token id {t} does not fit in u16")))
+        .collect()
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenSplit<T = usize> {
+    pub train: Vec<T>,
+    pub validation: Vec<T>,
+    pub test: Vec<T>,
+}
+
+impl<T> TokenSplit<T> {
     pub fn total_len(&self) -> usize {
         self.train.len() + self.validation.len() + self.test.len()
     }
@@ -168,7 +207,7 @@ pub struct ExperimentIdentity {
 }
 
 impl ExperimentIdentity {
-    pub fn from_split(seed: u64, full_tokens: &[usize], split: &TokenSplit) -> Self {
+    pub fn from_split<T>(seed: u64, full_tokens: &[usize], split: &TokenSplit<T>) -> Self {
         Self {
             seed,
             dataset_fingerprint: fingerprint_tokens(full_tokens),
@@ -178,13 +217,13 @@ impl ExperimentIdentity {
         }
     }
 
-    pub fn from_raw(seed: u64, raw_text: &str, split: &TokenSplit) -> Self {
+    pub fn from_raw<T>(seed: u64, raw_text: &str, split: &TokenSplit<T>) -> Self {
         Self::from_fingerprint(seed, fingerprint_bytes(raw_text.as_bytes()), split)
     }
 
     /// As [`ExperimentIdentity::from_raw`], with the text's fingerprint
     /// already computed, so the text itself need not be kept.
-    pub fn from_fingerprint(seed: u64, dataset_fingerprint: u64, split: &TokenSplit) -> Self {
+    pub fn from_fingerprint<T>(seed: u64, dataset_fingerprint: u64, split: &TokenSplit<T>) -> Self {
         Self {
             seed,
             dataset_fingerprint,

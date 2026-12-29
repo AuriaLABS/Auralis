@@ -218,32 +218,124 @@ fn encode_split(tok: &AnyTok, raw: &auralis::experiment::TextSplit) -> TokenSpli
     }
 }
 
-/// [`encode_split`] through the cache next to the checkpoint
+/// The text a run trains on: in memory (`--corpus` or the embedded corpus),
+/// or a dataset read one file at a time (`--dataset`, #124), so a corpus
+/// larger than memory is never held whole.
+enum TrainText {
+    Inline(auralis::experiment::TextSplit),
+    Streamed(Box<auralis::dataset::StreamedDataset>),
+}
+
+impl TrainText {
+    /// `fingerprint_bytes` of the whole text (the dataset fingerprint).
+    fn fingerprint(&self) -> u64 {
+        match self {
+            TrainText::Inline(s) => auralis::experiment::fingerprint_parts(&[
+                s.train.as_bytes(),
+                s.validation.as_bytes(),
+                s.test.as_bytes(),
+            ]),
+            TrainText::Streamed(d) => d.summary.content_fingerprint,
+        }
+    }
+
+    /// Characters of train, validation and test.
+    fn split_chars(&self) -> [usize; 3] {
+        match self {
+            TrainText::Inline(s) => [s.train.chars().count(), s.validation.chars().count(), s.test.chars().count()],
+            TrainText::Streamed(d) => d.summary.split_chars,
+        }
+    }
+
+    /// Fingerprint and byte length of each split: the token cache key.
+    fn key_parts(&self) -> [(u64, usize); 3] {
+        match self {
+            TrainText::Inline(s) => {
+                let part = |t: &String| (fingerprint_bytes(t.as_bytes()), t.len());
+                [part(&s.train), part(&s.validation), part(&s.test)]
+            }
+            TrainText::Streamed(d) => {
+                let f = d.summary.split_fingerprints;
+                let b = d.summary.split_bytes;
+                [(f.train, b[0]), (f.validation, b[1]), (f.test, b[2])]
+            }
+        }
+    }
+
+    /// The text the tokenizer is fitted on: train, or its prefix.
+    fn fit_text(&self, preprocess: Option<auralis::dataset::Preprocess>) -> Result<std::borrow::Cow<'_, str>, String> {
+        match self {
+            TrainText::Inline(s) => Ok(std::borrow::Cow::Borrowed(preprocess.map_or(s.train.as_str(), |p| p.fit_text(&s.train)))),
+            TrainText::Streamed(d) => {
+                let fit_chars = preprocess.and_then(|p| p.fit_chars);
+                d.train_prefix(fit_chars).map(std::borrow::Cow::Owned).map_err(|e| format!("--dataset: {e}"))
+            }
+        }
+    }
+
+    /// The three token streams, as `u16` (2 bytes a token, #124).
+    fn encode(&self, tok: &AnyTok) -> Result<TokenSplit<u16>, String> {
+        use auralis::tokenizer::StreamEncoder;
+        // Pieces of 32 MB, encoded on AURALIS_THREADS threads in chunks of
+        // 2 M characters: enough work for 8 threads, and each piece's
+        // temporary `usize` ids stay in the hundreds of MB.
+        const FLUSH_BYTES: usize = 32 << 20;
+        match self {
+            TrainText::Inline(s) => {
+                let one = |t: &str| -> Result<Vec<u16>, String> {
+                    let mut e = StreamEncoder::new(tok, FLUSH_BYTES)?;
+                    e.push(t);
+                    Ok(e.finish())
+                };
+                Ok(TokenSplit { train: one(&s.train)?, validation: one(&s.validation)?, test: one(&s.test)? })
+            }
+            TrainText::Streamed(d) => {
+                let mut enc = [
+                    StreamEncoder::new(tok, FLUSH_BYTES)?,
+                    StreamEncoder::new(tok, FLUSH_BYTES)?,
+                    StreamEncoder::new(tok, FLUSH_BYTES)?,
+                ];
+                for (e, &chars) in enc.iter_mut().zip(&d.summary.split_chars) {
+                    e.expect_chars(chars);
+                }
+                d.for_each_piece(|part, piece| {
+                    enc[part].push(piece);
+                    Ok(())
+                })
+                .map_err(|e| format!("--dataset: {e}"))?;
+                let [train, validation, test] = enc;
+                Ok(TokenSplit { train: train.finish(), validation: validation.finish(), test: test.finish() })
+            }
+        }
+    }
+}
+
+/// [`TrainText::encode`] through the cache next to the checkpoint
 /// (`<checkpoint>.tokens`, [`auralis::token_cache`]): its key covers the
 /// tokenizer and the exact split texts, so a hit gives the same tokens.
 /// `AURALIS_TOKEN_CACHE=0` turns it off. A cache that cannot be written is
 /// only a warning: training goes on with the tokens just encoded.
-fn encode_split_cached(tok: &AnyTok, raw: &auralis::experiment::TextSplit, ckpt: &Path) -> TokenSplit {
+fn encode_split_cached(tok: &AnyTok, raw: &TrainText, ckpt: &Path) -> Result<TokenSplit<u16>, String> {
     use auralis::token_cache;
     let start = std::time::Instant::now();
     if std::env::var("AURALIS_TOKEN_CACHE").as_deref() == Ok("0") {
-        let split = encode_split(tok, raw);
+        let split = raw.encode(tok)?;
         println!("tokens | cache=off encode_ms={}", start.elapsed().as_millis());
-        return split;
+        return Ok(split);
     }
     let path = token_cache::cache_path(ckpt);
-    let key = token_cache::cache_key(tok, raw);
-    if let Some(split) = token_cache::load(&path, key, tok.vocab_size()) {
+    let key = token_cache::cache_key_parts(tok, raw.key_parts());
+    if let Some(split) = token_cache::load::<u16>(&path, key, tok.vocab_size()) {
         println!("tokens | cache=hit key={key:016x} load_ms={}", start.elapsed().as_millis());
-        return split;
+        return Ok(split);
     }
-    let split = encode_split(tok, raw);
+    let split = raw.encode(tok)?;
     let encode_ms = start.elapsed().as_millis();
     match token_cache::store(&path, key, &split) {
         Ok(()) => println!("tokens | cache=miss key={key:016x} encode_ms={encode_ms} → {}", path.display()),
         Err(e) => println!("tokens | cache=miss key={key:016x} encode_ms={encode_ms} (no se pudo escribir {}: {e})", path.display()),
     }
-    split
+    Ok(split)
 }
 
 /// Holdout evaluation. Window losses run on `AURALIS_THREADS` threads and
@@ -272,14 +364,16 @@ fn evaluate_holdout(
 /// (`AURALIS_GPU_EVAL=0` keeps the CPU). The line then says `device=gpu`;
 /// the result is within the GPU tolerance of the CPU one (ADR 0002). A GPU
 /// failure falls back to the CPU instead of losing the run.
-fn evaluate_holdout_on(
+fn evaluate_holdout_on<T: auralis::experiment::Token>(
     name: &str,
     gpt: &Gpt,
-    tokens: &[usize],
+    tokens: &[T],
     chars: usize,
     eval_windows: Option<usize>,
     workspace: Option<&mut TrainWorkspace>,
 ) -> Result<EvalMetrics, String> {
+    // Holdout splits are small (1 % of the corpus): their ids as `usize`.
+    let tokens = &*T::ids(tokens);
     let threads = auralis::threads::effective_threads(None);
     let on_gpu = match workspace {
         #[cfg(feature = "gpu")]
@@ -408,7 +502,8 @@ fn train(
             if corpus.is_some() {
                 return Err("--dataset y --corpus son excluyentes".into());
             }
-            let v = auralis::dataset::open(path).map_err(|e| format!("--dataset {}: {e}", path.display()))?;
+            // Verified one file at a time: the text is never held whole (#124).
+            let v = auralis::dataset::open_streamed(path).map_err(|e| format!("--dataset {}: {e}", path.display()))?;
             // El dataset fija los splits y el preprocesado: el run los usa
             // tal cual y el manifest de experimento los registra.
             run.train_fraction = v.manifest.split.train;
@@ -440,36 +535,27 @@ fn train(
     let effective_batch = run
         .effective_batch_size()
         .map_err(|e| format!("configuración inválida: {e}"))?;
-    // Con --dataset se reutilizan el texto y el split ya verificados, sin
-    // copiarlos: con c2-es son 1,5 GB cada uno.
-    let (text, raw_split, preprocess) = match (verified, corpus) {
+    // Con --dataset el texto se lee fichero a fichero cuando hace falta
+    // (ajustar el BPE, codificar): nunca entero en memoria (#124).
+    let (raw, preprocess) = match (verified, corpus) {
         (Some(v), _) => {
-            if v.split.train.len() + v.split.validation.len() + v.split.test.len() != v.text.len() {
-                return Err("el split del run no coincide con el del dataset".into());
-            }
-            (v.text, v.split, Some(v.manifest.preprocess))
+            let preprocess = v.manifest.preprocess;
+            (TrainText::Streamed(Box::new(v)), Some(preprocess))
         }
         (None, Some(path)) => {
             let text = load_corpus_file(path)?;
             let split = split_text(&text, run.split_config()).map_err(|e| format!("dataset inválido: {e}"))?;
-            (text, split, None)
+            (TrainText::Inline(split), None)
         }
         (None, None) => {
             let text = load_corpus();
             let split = split_text(&text, run.split_config()).map_err(|e| format!("dataset inválido: {e}"))?;
-            (text, split, None)
+            (TrainText::Inline(split), None)
         }
     };
-    // Del texto completo solo hacen falta su huella y su longitud: se libera
-    // y se trabaja con el split, que es el mismo texto en tres partes.
-    let dataset_fingerprint = auralis::experiment::fingerprint_parts(&[
-        raw_split.train.as_bytes(),
-        raw_split.validation.as_bytes(),
-        raw_split.test.as_bytes(),
-    ]);
-    debug_assert_eq!(dataset_fingerprint, fingerprint_bytes(text.as_bytes()));
-    let text_chars = raw_split.total_chars();
-    drop(text);
+    let dataset_fingerprint = raw.fingerprint();
+    let [train_chars, validation_chars, test_chars] = raw.split_chars();
+    let text_chars = train_chars + validation_chars + test_chars;
 
     let (mut gpt, tok, saved_adam, resumed, selected_architecture, persist_architecture) =
         if !fresh && ckpt.exists() {
@@ -483,25 +569,24 @@ fn train(
             (g, t, a, true, selected, persist)
         } else {
             let selected = architecture.unwrap_or_default();
-            let fit = preprocess.map_or(raw_split.train.as_str(), |p| p.fit_text(&raw_split.train));
-            if fit.len() < raw_split.train.len() {
-                println!("bpe | fit_on=train_prefix chars={} of {}", fit.chars().count(), raw_split.train.chars().count());
+            let fit = raw.fit_text(preprocess)?;
+            let fit_chars = fit.chars().count();
+            if fit_chars < train_chars {
+                println!("bpe | fit_on=train_prefix chars={fit_chars} of {train_chars}");
             }
-            let (g, t) = new_model(fit, &run, selected)?;
+            let (g, t) = new_model(&fit, &run, selected)?;
             (g, t, None, false, selected, architecture.is_some())
         };
 
     let t_tokens = std::time::Instant::now();
     let load_ms = t_tokens.duration_since(t_begin).as_millis();
-    let split = encode_split_cached(&tok, &raw_split, ckpt);
+    let split = encode_split_cached(&tok, &raw, ckpt)?;
     let tokens_ms = t_tokens.elapsed().as_millis();
     let identity = ExperimentIdentity::from_fingerprint(run.seed, dataset_fingerprint, &split);
     let total_tokens = split.total_len();
-    // Con los tokens hechos, del texto solo se usan las longitudes de los
-    // splits de evaluación: el de train (casi todo el corpus) se libera.
-    let validation_chars = raw_split.validation.chars().count();
-    let test_chars = raw_split.test.chars().count();
-    drop(raw_split);
+    // Con los tokens hechos ya no hace falta el texto (en memoria con
+    // --corpus): se libera.
+    drop(raw);
 
     println!(
         "Auralis train | tok={} vocab={} tokens={} chars={} steps={} batch={} accum={} effective_batch={} seed={} lr={} clip_enabled={} clip_threshold={} split={:.3}/{:.3}/{:.3} bpe_merges={}",
@@ -765,10 +850,11 @@ fn train(
         if fit.len() < split.train.len() {
             println!("ngram | fit_tokens={} of {} (prefijo de train)", fit.len(), split.train.len());
         }
+        let ids = |t: &[u16]| -> Vec<usize> { t.iter().map(|&t| t as usize).collect() };
         let ngram = auralis::ngram::baseline_report(
-            fit,
-            &split.validation,
-            &split.test,
+            &ids(fit),
+            &ids(&split.validation),
+            &ids(&split.test),
             tok.vocab_size(),
         )
         .map_err(|e| format!("baseline n-grama no evaluable: {e}"))?;
@@ -863,10 +949,10 @@ fn train(
 }
 
 #[cfg(feature = "gpu")]
-fn resident_step(
+fn resident_step<T: auralis::experiment::Token>(
     gpt: &Gpt,
     adam: &mut Adam,
-    tokens: &[usize],
+    tokens: &[T],
     cfg: auralis::training::TrainConfig,
     global_step: u64,
     workspace: &mut TrainWorkspace,
@@ -875,10 +961,10 @@ fn resident_step(
 }
 
 #[cfg(not(feature = "gpu"))]
-fn resident_step(
+fn resident_step<T>(
     _: &Gpt,
     _: &mut Adam,
-    _: &[usize],
+    _: &[T],
     _: auralis::training::TrainConfig,
     _: u64,
     _: &mut TrainWorkspace,

@@ -245,7 +245,7 @@ Ahora tienen que funcionar con máquinas reales.
   Commons y audio libre; candidatas en [c4-sources.md](docs/c4-sources.md).
 - BPE incremental y exacto, en versión sobre bytes, para el tokenizador de C2.
 - Evaluación acotada y paralela (`--eval-windows N`, #401).
-- #124: lectura por shards con reanudación exacta.
+- #124: lectura fichero a fichero y tokens de 2 bytes, hecho (cabe `c2-multi` en 16 GB). Falta el iterador por ranks con reanudación exacta.
 - #138: caché de tokenización.
 
 ## 4. Memoria y aprendizaje continuo
