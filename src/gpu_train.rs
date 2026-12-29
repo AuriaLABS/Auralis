@@ -484,6 +484,175 @@ fn matmul_big(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id)
     mm_out(w.z, i0 + 67u, j0 + 64u + 3u, c71[3u]);
 }
 
+
+// matmul_big with two changes to the loads only: the next k-tile is read into
+// registers while the current one is multiplied, and tiles that lie wholly
+// inside A and B are read without bounds checks. Shared memory ends up with
+// the same values and every cell sums the same products in the same order, so
+// the result is bit for bit that of matmul_big.
+// (i, k) of A's and (j, k) of B's element e of a 128×16 tile, walking memory
+// contiguously in each layout, as matmul_big does.
+fn pf_a_idx(e: u32) -> vec2<u32> {
+    if (u.a.w == 2u) { return vec2<u32>(e % BB, e / BB); }
+    return vec2<u32>(e / BK, e % BK);
+}
+fn pf_b_idx(e: u32) -> vec2<u32> {
+    if (u.a.w == 1u) { return vec2<u32>(e / BK, e % BK); }
+    return vec2<u32>(e % BB, e / BB);
+}
+fn pf_load(ra: ptr<function, array<f32, 8>>, rb: ptr<function, array<f32, 8>>, tid: u32,
+           row0: u32, col0: u32, k0: u32, ke: u32, inside: bool) {
+    let full = inside && k0 + BK <= ke;
+    for (var r = 0u; r < 8u; r = r + 1u) {
+        let ea = pf_a_idx(tid + r * 256u);
+        let eb = pf_b_idx(tid + r * 256u);
+        let i = row0 + ea.x;
+        let ka = k0 + ea.y;
+        let j = col0 + eb.x;
+        let kb = k0 + eb.y;
+        if (full) {
+            if (u.a.w == 2u) { (*ra)[r] = ld(u.b.x + ka * u.a.x + i); } else { (*ra)[r] = ld(u.b.x + i * u.a.y + ka); }
+            if (u.a.w == 1u) { (*rb)[r] = ld(u.b.y + j * u.a.y + kb); } else { (*rb)[r] = ld(u.b.y + kb * u.a.z + j); }
+        } else {
+            (*ra)[r] = mm_a(i, ka, ke);
+            (*rb)[r] = mm_b(kb, j, ke);
+        }
+    }
+}
+@compute @workgroup_size(16, 16)
+fn matmul_big_pf(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let tid = l.y * 16u + l.x;
+    let row0 = w.y * BB;
+    let col0 = w.x * BB;
+    var c00 = vec4<f32>(0.0);
+    var c01 = vec4<f32>(0.0);
+    var c10 = vec4<f32>(0.0);
+    var c11 = vec4<f32>(0.0);
+    var c20 = vec4<f32>(0.0);
+    var c21 = vec4<f32>(0.0);
+    var c30 = vec4<f32>(0.0);
+    var c31 = vec4<f32>(0.0);
+    var c40 = vec4<f32>(0.0);
+    var c41 = vec4<f32>(0.0);
+    var c50 = vec4<f32>(0.0);
+    var c51 = vec4<f32>(0.0);
+    var c60 = vec4<f32>(0.0);
+    var c61 = vec4<f32>(0.0);
+    var c70 = vec4<f32>(0.0);
+    var c71 = vec4<f32>(0.0);
+    var kb = 0u;
+    var ke = u.a.y;
+    if (u.c.w != NONE) {
+        kb = w.z * u.c.z;
+        ke = min(u.a.y, kb + u.c.z);
+    }
+    let tiles = (ke - kb + BK - 1u) / BK;
+    let inside = row0 + BB <= u.a.x && col0 + BB <= u.a.z;
+    var ra: array<f32, 8>;
+    var rb: array<f32, 8>;
+    if (tiles > 0u) { pf_load(&ra, &rb, tid, row0, col0, kb, ke, inside); }
+    for (var t = 0u; t < tiles; t = t + 1u) {
+        for (var r = 0u; r < 8u; r = r + 1u) {
+            let ea = pf_a_idx(tid + r * 256u);
+            ta4[ea.y * 32u + ea.x / 4u][ea.x % 4u] = ra[r];
+            let eb = pf_b_idx(tid + r * 256u);
+            tb4[eb.y * 32u + eb.x / 4u][eb.x % 4u] = rb[r];
+        }
+        workgroupBarrier();
+        // The next tile's loads are in flight while this one is multiplied.
+        if (t + 1u < tiles) { pf_load(&ra, &rb, tid, row0, col0, kb + (t + 1u) * BK, ke, inside); }
+        for (var kk = 0u; kk < BK; kk = kk + 1u) {
+            let a0 = ta4[kk * 32u + l.y];
+            let a1 = ta4[kk * 32u + 16u + l.y];
+            let b0 = tb4[kk * 32u + l.x];
+            let b1 = tb4[kk * 32u + 16u + l.x];
+            c00 = c00 + a0[0u] * b0;
+            c01 = c01 + a0[0u] * b1;
+            c10 = c10 + a0[1u] * b0;
+            c11 = c11 + a0[1u] * b1;
+            c20 = c20 + a0[2u] * b0;
+            c21 = c21 + a0[2u] * b1;
+            c30 = c30 + a0[3u] * b0;
+            c31 = c31 + a0[3u] * b1;
+            c40 = c40 + a1[0u] * b0;
+            c41 = c41 + a1[0u] * b1;
+            c50 = c50 + a1[1u] * b0;
+            c51 = c51 + a1[1u] * b1;
+            c60 = c60 + a1[2u] * b0;
+            c61 = c61 + a1[2u] * b1;
+            c70 = c70 + a1[3u] * b0;
+            c71 = c71 + a1[3u] * b1;
+        }
+        workgroupBarrier();
+    }
+    let i0 = row0 + 4u * l.y;
+    let j0 = col0 + 4u * l.x;
+    mm_out(w.z, i0 + 0u, j0 + 0u, c00[0u]);
+    mm_out(w.z, i0 + 0u, j0 + 1u, c00[1u]);
+    mm_out(w.z, i0 + 0u, j0 + 2u, c00[2u]);
+    mm_out(w.z, i0 + 0u, j0 + 3u, c00[3u]);
+    mm_out(w.z, i0 + 0u, j0 + 64u + 0u, c01[0u]);
+    mm_out(w.z, i0 + 0u, j0 + 64u + 1u, c01[1u]);
+    mm_out(w.z, i0 + 0u, j0 + 64u + 2u, c01[2u]);
+    mm_out(w.z, i0 + 0u, j0 + 64u + 3u, c01[3u]);
+    mm_out(w.z, i0 + 1u, j0 + 0u, c10[0u]);
+    mm_out(w.z, i0 + 1u, j0 + 1u, c10[1u]);
+    mm_out(w.z, i0 + 1u, j0 + 2u, c10[2u]);
+    mm_out(w.z, i0 + 1u, j0 + 3u, c10[3u]);
+    mm_out(w.z, i0 + 1u, j0 + 64u + 0u, c11[0u]);
+    mm_out(w.z, i0 + 1u, j0 + 64u + 1u, c11[1u]);
+    mm_out(w.z, i0 + 1u, j0 + 64u + 2u, c11[2u]);
+    mm_out(w.z, i0 + 1u, j0 + 64u + 3u, c11[3u]);
+    mm_out(w.z, i0 + 2u, j0 + 0u, c20[0u]);
+    mm_out(w.z, i0 + 2u, j0 + 1u, c20[1u]);
+    mm_out(w.z, i0 + 2u, j0 + 2u, c20[2u]);
+    mm_out(w.z, i0 + 2u, j0 + 3u, c20[3u]);
+    mm_out(w.z, i0 + 2u, j0 + 64u + 0u, c21[0u]);
+    mm_out(w.z, i0 + 2u, j0 + 64u + 1u, c21[1u]);
+    mm_out(w.z, i0 + 2u, j0 + 64u + 2u, c21[2u]);
+    mm_out(w.z, i0 + 2u, j0 + 64u + 3u, c21[3u]);
+    mm_out(w.z, i0 + 3u, j0 + 0u, c30[0u]);
+    mm_out(w.z, i0 + 3u, j0 + 1u, c30[1u]);
+    mm_out(w.z, i0 + 3u, j0 + 2u, c30[2u]);
+    mm_out(w.z, i0 + 3u, j0 + 3u, c30[3u]);
+    mm_out(w.z, i0 + 3u, j0 + 64u + 0u, c31[0u]);
+    mm_out(w.z, i0 + 3u, j0 + 64u + 1u, c31[1u]);
+    mm_out(w.z, i0 + 3u, j0 + 64u + 2u, c31[2u]);
+    mm_out(w.z, i0 + 3u, j0 + 64u + 3u, c31[3u]);
+    mm_out(w.z, i0 + 64u, j0 + 0u, c40[0u]);
+    mm_out(w.z, i0 + 64u, j0 + 1u, c40[1u]);
+    mm_out(w.z, i0 + 64u, j0 + 2u, c40[2u]);
+    mm_out(w.z, i0 + 64u, j0 + 3u, c40[3u]);
+    mm_out(w.z, i0 + 64u, j0 + 64u + 0u, c41[0u]);
+    mm_out(w.z, i0 + 64u, j0 + 64u + 1u, c41[1u]);
+    mm_out(w.z, i0 + 64u, j0 + 64u + 2u, c41[2u]);
+    mm_out(w.z, i0 + 64u, j0 + 64u + 3u, c41[3u]);
+    mm_out(w.z, i0 + 65u, j0 + 0u, c50[0u]);
+    mm_out(w.z, i0 + 65u, j0 + 1u, c50[1u]);
+    mm_out(w.z, i0 + 65u, j0 + 2u, c50[2u]);
+    mm_out(w.z, i0 + 65u, j0 + 3u, c50[3u]);
+    mm_out(w.z, i0 + 65u, j0 + 64u + 0u, c51[0u]);
+    mm_out(w.z, i0 + 65u, j0 + 64u + 1u, c51[1u]);
+    mm_out(w.z, i0 + 65u, j0 + 64u + 2u, c51[2u]);
+    mm_out(w.z, i0 + 65u, j0 + 64u + 3u, c51[3u]);
+    mm_out(w.z, i0 + 66u, j0 + 0u, c60[0u]);
+    mm_out(w.z, i0 + 66u, j0 + 1u, c60[1u]);
+    mm_out(w.z, i0 + 66u, j0 + 2u, c60[2u]);
+    mm_out(w.z, i0 + 66u, j0 + 3u, c60[3u]);
+    mm_out(w.z, i0 + 66u, j0 + 64u + 0u, c61[0u]);
+    mm_out(w.z, i0 + 66u, j0 + 64u + 1u, c61[1u]);
+    mm_out(w.z, i0 + 66u, j0 + 64u + 2u, c61[2u]);
+    mm_out(w.z, i0 + 66u, j0 + 64u + 3u, c61[3u]);
+    mm_out(w.z, i0 + 67u, j0 + 0u, c70[0u]);
+    mm_out(w.z, i0 + 67u, j0 + 1u, c70[1u]);
+    mm_out(w.z, i0 + 67u, j0 + 2u, c70[2u]);
+    mm_out(w.z, i0 + 67u, j0 + 3u, c70[3u]);
+    mm_out(w.z, i0 + 67u, j0 + 64u + 0u, c71[0u]);
+    mm_out(w.z, i0 + 67u, j0 + 64u + 1u, c71[1u]);
+    mm_out(w.z, i0 + 67u, j0 + 64u + 2u, c71[2u]);
+    mm_out(w.z, i0 + 67u, j0 + 64u + 3u, c71[3u]);
+}
+
 // ---- embed: a = (rows, t, d, x_ints) b = (tok_emb, pos_emb, out)
 @compute @workgroup_size(64)
 fn embed(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
@@ -716,6 +885,7 @@ fn emb_pos(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups)
 enum Kernel {
     Matmul,
     MatmulBig,
+    MatmulBigPf,
     MatmulReduce,
     Embed,
     LnFwd,
@@ -735,9 +905,10 @@ enum Kernel {
     Adam,
 }
 
-const KERNELS: [(Kernel, &str); 19] = [
+const KERNELS: [(Kernel, &str); 20] = [
     (Kernel::Matmul, "matmul"),
     (Kernel::MatmulBig, "matmul_big"),
+    (Kernel::MatmulBigPf, "matmul_big_pf"),
     (Kernel::MatmulReduce, "matmul_reduce"),
     (Kernel::Embed, "embed"),
     (Kernel::LnFwd, "ln_fwd"),
@@ -863,11 +1034,19 @@ pub struct GpuTrainerOptions {
     /// Products with at least this many 128×128 output tiles use the
     /// 128×128 kernel (1 sends every product there).
     pub matmul_big_min_tiles: u32,
+    /// The 128×128 products use `matmul_big_pf` (next tile read while the
+    /// current one is multiplied; same bits as `matmul_big`). Off by default
+    /// until measured on hardware: `AURALIS_GPU_PREFETCH=1` turns it on.
+    pub matmul_prefetch: bool,
 }
 
 impl Default for GpuTrainerOptions {
     fn default() -> Self {
-        Self { buffer_cap: None, matmul_big_min_tiles: MATMUL_BIG_TILES }
+        Self {
+            buffer_cap: None,
+            matmul_big_min_tiles: MATMUL_BIG_TILES,
+            matmul_prefetch: std::env::var("AURALIS_GPU_PREFETCH").as_deref() == Ok("1"),
+        }
     }
 }
 
@@ -951,6 +1130,7 @@ impl GpuTrainer {
     ) -> Result<Self, GpuError> {
         let buffer_cap = options.buffer_cap;
         let big_tiles = options.matmul_big_min_tiles;
+        let prefetch = options.matmul_prefetch;
         let cfg = gpt.cfg;
         let unsupported = |what: &str| GpuError::Device(format!("modelo no soportado en GPU: {what}"));
         if gpt.normalization() != NormalizationKind::LayerNorm {
@@ -1091,7 +1271,8 @@ impl GpuTrainer {
                   acc: bool| {
             // Large outputs: 128×128 tiles; otherwise 64×64 (and split-K).
             let big = cols.div_ceil(128) * rows.div_ceil(128) >= big_tiles;
-            let (kernel, side) = if big { (Kernel::MatmulBig, 128) } else { (Kernel::Matmul, 64) };
+            let big_kernel = if prefetch { Kernel::MatmulBigPf } else { Kernel::MatmulBig };
+            let (kernel, side) = if big { (big_kernel, 128) } else { (Kernel::Matmul, 64) };
             let tiles = (cols.div_ceil(side), rows.div_ceil(side));
             let (chunks, chunk) = split_k(tiles.0 * tiles.1 * (side / 64) * (side / 64), inner, rows * cols, scratch_len);
             let a = [rows, inner, cols, form];
@@ -1681,7 +1862,7 @@ impl GpuTrainer {
         let mut flops = 0.0f64;
         for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
             let mut op_flops = 0.0;
-            if matches!(op.kernel, Kernel::Matmul | Kernel::MatmulBig) {
+            if matches!(op.kernel, Kernel::Matmul | Kernel::MatmulBig | Kernel::MatmulBigPf) {
                 let [rows, inner, cols, ..] = op.uniform;
                 op_flops = 2.0 * rows as f64 * inner as f64 * cols as f64;
                 flops += op_flops;

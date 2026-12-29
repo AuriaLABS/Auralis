@@ -151,6 +151,27 @@ frente a 1 870 del de 64×64. Las salidas pequeñas con `k` largo (gradientes de
 pesos) usan split-K: `k` en trozos de al menos 256 que `matmul_reduce` suma en
 orden.
 
+### Lectura anticipada en `matmul_big` (opcional, por medir)
+
+`matmul_big_pf` es `matmul_big` con dos cambios en las lecturas, no en las
+cuentas:
+
+- Lee en registros el siguiente bloque de 16 en `k` mientras multiplica el
+  actual, para que la espera a la memoria global se solape con el cálculo.
+- En los tiles que caen enteros dentro de A y B, lee sin comprobar bordes.
+
+La memoria compartida acaba con los mismos valores y cada celda suma los
+mismos productos en el mismo orden, así que da **los mismos bits** que
+`matmul_big`. `tests/gpu_train.rs` lo exige en todos los gradientes de un
+paso, con tiles enteros y parciales, las tres disposiciones y split-K.
+
+Está apagado por defecto hasta medirlo en hardware real:
+`AURALIS_GPU_PREFETCH=1` lo enciende en `train` y en los benches.
+`auralis-gpu c2-bench` acaba con una comparación (`c2 | prefetch`): comprueba
+los bits y mide, en tres rondas alternas, el tiempo de los productos de
+128×128 y del paso con cada kernel. En lavapipe (CPU) solo sirve para ver
+que funciona; la medida que decide es la de la RTX 3060, con la GPU libre.
+
 ## Entrenar en GPU: `AURALIS_DEVICE=gpu`
 
 `train` y `train-fresh` calculan el gradiente de cada microbatch en la GPU si
