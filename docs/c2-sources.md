@@ -50,6 +50,11 @@ que los lee en streaming sin guardarlos y:
 3. Mismo volcado y mismas opciones de Auralis-Crawl para todo el corpus, para
    que se pueda reconstruir.
 
+El rastreo propio entra así en `c2-multi-crawl`
+([dataset.md](dataset.md#con-el-rastreo-propio-c2-multi-crawl)): deduplicado
+contra `c2-multi`, que tiene prioridad, y con la lista de WARC y sus sha256
+en `data/c2m-crawl-sources.tsv`.
+
 **Medida** (CC-MAIN-2026-30, 8 WARC, en el PC de Víctor con 4 hilos,
 4 min 49 s): 516 374 registros; 49 016 documentos en las lenguas de C2 y
 46 785 tras deduplicar (4,6 % de duplicados entre WARC); 179,7 M de

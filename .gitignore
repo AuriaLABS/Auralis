@@ -7,6 +7,9 @@ runs/
 data/c1-es-m*.dataset
 data/c2/
 data/c2m/
+data/c2m-crawl/
+data/c2m-crawl.tmp/
+data/c2m-crawl-work/
 data/c2-parquet/
 data/c2-*/
 __pycache__/
