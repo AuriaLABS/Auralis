@@ -413,7 +413,66 @@ fn c2_bench(ctx: &GpuContext) -> ExitCode {
         drop(trainer);
         let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
     }
+    prefetch_ab(ctx, &gpt, batch, &inputs, &targets);
     ExitCode::SUCCESS
+}
+
+/// `matmul_big` against `matmul_big_pf` (next tile read while the current one
+/// is multiplied) with the default threshold: the same bits, and the time of
+/// the 128×128 products and of the step, alternating three rounds so that
+/// clocks and heat weigh the same on both.
+fn prefetch_ab(ctx: &GpuContext, gpt: &Gpt, batch: usize, inputs: &[Vec<usize>], targets: &[Vec<usize>]) {
+    use auralis::gpu_train::GpuTrainerOptions;
+    let mut trainers = Vec::new();
+    for prefetch in [false, true] {
+        let options = GpuTrainerOptions { matmul_prefetch: prefetch, ..Default::default() };
+        match GpuTrainer::with_options(ctx, gpt, batch, gpt.cfg.block, options) {
+            Ok(t) => trainers.push(t),
+            Err(e) => {
+                println!("c2 | prefetch: {e}");
+                return;
+            }
+        }
+    }
+    let grads: Vec<_> = trainers.iter().map(|t| t.loss_and_grads(inputs, targets)).collect();
+    match (&grads[0], &grads[1]) {
+        (Ok((l0, g0)), Ok((l1, g1))) => {
+            let same = l0.to_bits() == l1.to_bits() && g0.iter().zip(g1).all(|(a, b)| a.to_bits() == b.to_bits());
+            println!("c2 | prefetch: mismos bits que matmul_big = {same}");
+        }
+        (Err(e), _) | (_, Err(e)) => {
+            println!("c2 | prefetch: {e}");
+            return;
+        }
+    }
+    let mut best = [[f64::INFINITY; 2]; 2]; // [kernel][big products, step]
+    for _round in 0..3 {
+        for (k, trainer) in trainers.iter().enumerate() {
+            match trainer.profile_kernels(inputs, targets, 2) {
+                Ok((per, _)) => {
+                    let big: f64 = per.iter().filter(|e| e.0.starts_with("matmul_big")).map(|e| e.1).sum();
+                    let total: f64 = per.iter().map(|e| e.1).sum();
+                    best[k][0] = best[k][0].min(big);
+                    best[k][1] = best[k][1].min(total);
+                }
+                Err(e) => {
+                    println!("c2 | prefetch: {e}");
+                    return;
+                }
+            }
+        }
+    }
+    for (k, name) in ["matmul_big   ", "matmul_big_pf"].iter().enumerate() {
+        println!(
+            "c2 | prefetch {name}: productos de 128×128 {:.1} ms, paso {:.1} ms",
+            best[k][0] * 1000.0,
+            best[k][1] * 1000.0
+        );
+    }
+    println!(
+        "c2 | prefetch: paso {:+.1} % (negativo = más rápido); si lo es, AURALIS_GPU_PREFETCH=1",
+        100.0 * (best[1][1] / best[0][1] - 1.0)
+    );
 }
 
 /// The model of the C2 vocabulary A/B (6 × 384, 6 heads, context 256, ff

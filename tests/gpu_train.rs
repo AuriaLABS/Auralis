@@ -214,3 +214,35 @@ fn gpu_evaluation_matches_cpu() {
         assert_eq!(params, gpt.collect_params());
     }
 }
+
+/// Loss and gradients of one step with `matmul_big` and with `matmul_big_pf`.
+fn prefetch_pair(gpt: &Gpt, n: usize, t: usize) -> Option<((f32, Vec<f32>), (f32, Vec<f32>))> {
+    let ctx = context()?;
+    let b = batch(gpt.cfg, n, t, 11);
+    let run = |prefetch: bool| {
+        let options = GpuTrainerOptions { matmul_big_min_tiles: 1, matmul_prefetch: prefetch, ..Default::default() };
+        let trainer = GpuTrainer::with_options(&ctx, gpt, n, t, options).unwrap();
+        trainer.loss_and_grads(&b.inputs, &b.targets).unwrap()
+    };
+    Some((run(false), run(true)))
+}
+
+#[test]
+fn prefetching_matmul_gives_the_same_bits() {
+    // Every product through the 128×128 kernels. Widths of 128 and 384 give
+    // tiles wholly inside A and B (the unchecked loads) next to partial ones
+    // (rows = 2 × 150, vocab 300), in the three layouts and through split-K.
+    for (cfg, n, t) in [
+        (Config { vocab: 300, n_embd: 128, n_head: 4, n_layer: 1, block: 150, n_ff: 384 }, 2, 150),
+        (Config { vocab: 37, n_embd: 40, n_head: 5, n_layer: 2, block: 72, n_ff: 72 }, 8, 70),
+    ] {
+        let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(5));
+        let Some(((l0, g0), (l1, g1))) = prefetch_pair(&gpt, n, t) else { return };
+        assert_eq!(l0.to_bits(), l1.to_bits(), "pérdida {l0} vs {l1}");
+        let differ = g0.iter().zip(&g1).filter(|(a, b)| a.to_bits() != b.to_bits()).count();
+        assert_eq!(differ, 0, "{differ} de {} gradientes cambian con matmul_big_pf", g0.len());
+    }
+    // And the prefetching path against the CPU, within the tolerances.
+    let cfg = Config { vocab: 300, n_embd: 128, n_head: 4, n_layer: 1, block: 150, n_ff: 384 };
+    compare_with(cfg, 2, 150, GpuTrainerOptions { matmul_big_min_tiles: 1, matmul_prefetch: true, ..Default::default() });
+}
