@@ -795,7 +795,7 @@ mod tests {
         let bad = text.replace("train_bits=3f4ccccd", "train_bits=3f4ccccc");
         assert_ne!(bad, text);
         assert!(matches!(DatasetManifest::decode(&bad), Err(DatasetError::FingerprintMismatch { .. })));
-        assert!(DatasetManifest::decode(&text.replace("license=public domain", "license=MIT")).is_err());
+        assert!(DatasetManifest::decode(&text.replace("license=public domain", "license=CC0")).is_err());
         assert!(DatasetManifest::decode(&format!("{text}extra=1\n")).is_err(), "unknown field");
         assert!(DatasetManifest::decode(&text.replace("auralis_dataset=2", "auralis_dataset=1")).is_err(), "old schema");
         let dup = text.replacen("name=quijote-mini\n", "name=quijote-mini\nname=quijote-mini\n", 1);

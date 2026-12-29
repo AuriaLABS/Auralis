@@ -81,7 +81,7 @@ assert!(!auralis::bench::list_json().is_empty());
 | `docs/profile.md` | perfil soportado Core/Experimental |
 | `docs/cli-v1.md` | exit codes 0/2/3/4 |
 | `docs/api-policy.md` | Public/Internal/Experimental; visibilidad ≠ estabilidad |
-| `docs/packaging.md` | LICENSE MIT; smoke no usa el checkout |
+| `docs/packaging.md` | LICENSE AGPL-3.0-only; smoke no usa el checkout |
 | `docs/baselines.md` | umbrales predeclarados; same-runner; GPU no es gate |
 | `docs/post-tag.md` | SHA converge; mismatch es incidente; no muta el tag |
 | `docs/clean-env.md` | comandos del job `cli smoke` |
