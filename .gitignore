@@ -9,3 +9,5 @@ data/c2/
 data/c2m/
 data/c2-parquet/
 data/c2-*/
+__pycache__/
+*.pyc
