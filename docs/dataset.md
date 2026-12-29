@@ -169,6 +169,52 @@ Con 300 M caracteres sintéticos y 50 M de ajuste, el pico fue de 1,3 GB. Para
 los 3 000 M de `c2-es` se esperan unos 10 GB al codificar (el split más los
 tokens, de 8 bytes cada uno) y unos 6 GB durante el entrenamiento.
 
+## Corpus C2 multilingüe (`c2-multi`)
+
+El listón de C2 pide al menos 2 000 M de tokens, con el español por encima de la
+mitad ([ROADMAP](../ROADMAP.md)). `scripts/fetch_c2m_corpus.py` construye
+`c2-multi` con las mismas reglas que `c2-es` (revisiones y sha256 fijados,
+filtros, deduplicación exacta, shards por huella) y en ficheros aparte, así no
+toca `c2-es` ni un entrenamiento que lo esté usando: `data/c2m/`,
+`data/c2m-sources.tsv`, `data/c2m-shards.tsv` y `data/c2-multi.dataset`. Los
+parquet en español comparten la caché `data/c2-parquet/`.
+
+| Lengua | Wikipedia (`20231101.xx`) | Web | Caracteres |
+|---|---|---|---|
+| Español | 800 M | FineWeb-2 `spa_Latn`, 3 100 M | 3 900 M (50,6 %) |
+| Inglés | 300 M | FineWeb `sample/10BT`, 1 200 M | 1 500 M |
+| Portugués | 150 M | FineWeb-2 `por_Latn`, 450 M | 600 M |
+| Francés | 150 M | FineWeb-2 `fra_Latn`, 450 M | 600 M |
+| Italiano | 120 M | FineWeb-2 `ita_Latn`, 330 M | 450 M |
+| Catalán | 150 M | FineWeb-2 `cat_Latn`, 250 M | 400 M |
+| Gallego | 100 M | FineWeb-2 `glg_Latn`, 150 M | 250 M |
+| **Total** | | | **7 700 M**, del orden de 2 000 M de tokens |
+
+Licencias: CC BY-SA 4.0 y GFDL (Wikipedia) y ODC-By 1.0 (FineWeb y FineWeb-2),
+más los términos de uso de Common Crawl. Las secciones finales de referencias
+de Wikipedia se quitan con los títulos de cada lengua. Todas las Wikipedias van
+antes que la web al deduplicar. 128 shards. Si una fuente se agota antes de su
+objetivo (puede pasar con el gallego), el script lo avisa y sigue.
+
+```sh
+python3 scripts/fetch_c2m_corpus.py --dry-run      # fuentes y objetivos
+python3 scripts/fetch_c2m_corpus.py --scale 0.01   # prueba de unos 77 M caracteres
+python3 scripts/fetch_c2m_corpus.py                # construcción completa
+```
+
+`--only gl,ca` limita las lenguas; cambiar `--scale` o `--only` es otra
+configuración y pide `--refresh`. Se descargan del orden de 50–80 GB de parquet, que se
+borran tras leerlos. Quedan unos 7,7 GB de shards.
+
+El código no entra todavía: hace falta una fuente que declare la licencia de
+cada fichero ([c2-sources.md](c2-sources.md)). Common Crawl procesado con
+Auralis-Crawl puede sumarse después como otra fuente.
+
+**Memoria.** Con el cargador actual (texto entero en memoria y tokens de 8
+bytes), `c2-multi` necesita del orden de 30 GB al codificar: no cabe en 16 GB.
+Hasta #124 (lectura por shards) o tokens de 2 bytes, se entrena en una máquina
+con 64 GB o más.
+
 ## Migración desde v1
 
 `dataset::migrate_v1` construye un v2 a partir del fichero y de la
