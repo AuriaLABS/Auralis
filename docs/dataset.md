@@ -215,6 +215,41 @@ El código no entra todavía: hace falta una fuente que declare la licencia de
 cada fichero ([c2-sources.md](c2-sources.md)). Common Crawl procesado con
 Auralis-Crawl puede sumarse después como otra fuente.
 
+### Con el rastreo propio (`c2-multi-crawl`)
+
+`scripts/build_c2m_crawl.py` añade a `c2-multi`, sin tocarlo, las páginas del
+rastreo propio de [Auralis-Crawl](https://github.com/AuriaLABS/Auralis-Crawl)
+que no estén ya en él:
+
+1. Entran solo los sitios terminados con páginas (`HOST.fin` con `ok N`,
+   N > 0): los que siguen en marcha aún escriben sus WARC.
+2. `auralis-crawl batch` aplica el pipeline (contenido principal, noai y TDM,
+   calidad, idioma con el modelo propio, datos personales).
+3. `auralis-crawl textsig` firma los shards de `c2-multi` y `dedup --against`
+   quita del rastreo lo que se les parece (MinHash, 16 × 8) y sus duplicados
+   internos. `c2-multi` tiene prioridad.
+4. La misma limpieza que la web de `c2-multi` y 128 shards por huella en
+   `data/c2m-crawl/`.
+5. El manifest `data/c2-multi-crawl.dataset` alterna `c2m/i` y `c2m-crawl/i`:
+   el principio (ajuste del BPE) y el final (validación y test) mezclan las
+   dos partes en proporción. Por eso su validación no es la de `c2-multi` y
+   las cifras de una y otra no se comparan directamente.
+
+`data/c2m-crawl-sources.tsv` guarda la lista de WARC con su tamaño y sha256,
+el commit de Auralis-Crawl y el sha256 del modelo de idioma; los shards van
+en `data/c2m-crawl-shards.tsv`. Las ejecuciones siguientes usan los mismos
+WARC aunque el rastreo haya avanzado; `--refresh` toma los sitios terminados
+de ese momento. El texto no se versiona ni se redistribuye, y los WARC solo
+están en la máquina que rastreó.
+
+```sh
+python3 scripts/build_c2m_crawl.py --rastreo D:/crawl/rastreo \
+    --crawl-bin ../crawl-repo/target/release/auralis-crawl --langid D:/crawl/idioma.alid
+```
+
+Medida con 416 739 páginas guardadas (29 de diciembre de 2026): por confirmar
+en la primera construcción.
+
 **Memoria.** Con la lectura fichero a fichero y los tokens de 2 bytes (#124),
 `c2-multi` cabe en 16 GB: unos 2 000 M tokens son unos 4 GB, más los tramos que
 se codifican y el modelo. Antes habría necesitado del orden de 30 GB.
