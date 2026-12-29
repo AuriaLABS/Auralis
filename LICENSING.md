@@ -5,14 +5,12 @@ licencia comercial, el contrato que se firme.
 
 ## Código
 
-- **Desde el 28 de diciembre de 2026: AGPL-3.0-only.** Puedes usar, estudiar,
+- **Todo el código: AGPL-3.0-only.** Puedes usar, estudiar,
   modificar y redistribuir el código. Si lo distribuyes modificado, o lo ofreces
   a otros como servicio por red, tienes que publicar tu código bajo la AGPL.
 - **Licencia comercial.** Quien quiera integrar Auralis en un producto o
   servicio cerrado sin cumplir la AGPL puede pedir una licencia comercial a
   AuriaLABS (contacto: [@kalekoi](https://github.com/kalekoi) en GitHub).
-- **Versiones anteriores.** Lo publicado hasta el commit `c31da60` incluido se
-  publicó bajo MIT y sigue bajo MIT para quien lo obtuvo.
 - **Titular.** Copyright (C) 2026 Víctor Hermida Prada (kalekói, AuriaLABS). Todo el código lo ha
   escrito el mantenedor o se ha generado a petición suya.
 - **Dependencias.** Las dependencias de Rust son MIT, Apache-2.0 o BSD,
