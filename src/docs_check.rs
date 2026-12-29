@@ -1416,7 +1416,8 @@ mod tests {
             "auralis dataset verify",
             "--dataset",
             "migrate_v1",
-            "Does **not** shard or stream the corpus",
+            "Does **not** shard the corpus across ranks",
+            "StreamEncoder",
         ] {
             assert!(text.contains(needle), "dataset.md missing {needle}");
         }

@@ -160,14 +160,19 @@ el mismo día.
 **Atribución.** CC BY-SA y ODC-By obligan a citar las fuentes; el model card
 de C2 las lista con estas tablas.
 
-**Memoria.** Con `--dataset` el entrenamiento reutiliza el texto y el split
-verificados sin copiarlos, libera el texto completo en cuanto tiene su huella y
-el split de train en cuanto tiene sus tokens. El BPE se ajusta solo sobre el
-prefijo y la codificación va por trozos de 2 M caracteres en `AURALIS_THREADS`
-hilos, con los mismos tokens que de una vez (`BpeTokenizer::encode_chunked`).
-Con 300 M caracteres sintéticos y 50 M de ajuste, el pico fue de 1,3 GB. Para
-los 3 000 M de `c2-es` se esperan unos 10 GB al codificar (el split más los
-tokens, de 8 bytes cada uno) y unos 6 GB durante el entrenamiento.
+**Memoria.** Con `--dataset` el texto nunca está entero en memoria (#124):
+`dataset build`, `dataset verify` y `train` leen las entradas fichero a fichero
+(huellas, caracteres y splits en una pasada; `StreamedDataset`). El BPE se
+ajusta solo sobre el prefijo de train, y la codificación va en tramos de 32 MB
+cortados donde no cambia el resultado (`StreamEncoder`), con los mismos tokens
+que de una vez. Los tokens de los tres splits se guardan en 2 bytes (`u16`,
+vocabularios de hasta 65 536), no en 8. La caché `<checkpoint>.tokens` tiene
+el mismo formato y la misma clave que antes: las de runs anteriores se
+reutilizan. Medido con 300 M caracteres sintéticos y 50 merges (186 M
+tokens): pico de 857 MB al entrenar frente a 3 066 MB antes, y de 40 MB al
+construir el manifest frente a 674 MB, con el manifest, los tokens, el
+checkpoint y los logs idénticos byte a byte. Para `c2-es` (unos 800 M tokens)
+los tokens ocupan unos 1,6 GB.
 
 ## Corpus C2 multilingüe (`c2-multi`)
 
@@ -210,10 +215,9 @@ El código no entra todavía: hace falta una fuente que declare la licencia de
 cada fichero ([c2-sources.md](c2-sources.md)). Common Crawl procesado con
 Auralis-Crawl puede sumarse después como otra fuente.
 
-**Memoria.** Con el cargador actual (texto entero en memoria y tokens de 8
-bytes), `c2-multi` necesita del orden de 30 GB al codificar: no cabe en 16 GB.
-Hasta #124 (lectura por shards) o tokens de 2 bytes, se entrena en una máquina
-con 64 GB o más.
+**Memoria.** Con la lectura fichero a fichero y los tokens de 2 bytes (#124),
+`c2-multi` cabe en 16 GB: unos 2 000 M tokens son unos 4 GB, más los tramos que
+se codifican y el modelo. Antes habría necesitado del orden de 30 GB.
 
 ## Migración desde v1
 
@@ -224,8 +228,10 @@ La transformación `migrated-from-v1` deja constancia de la huella original.
 
 ## Límites
 
-Does **not** shard or stream the corpus: el texto se carga entero en memoria
-(el iterador por ranks con reanudación exacta es #124). Solo texto; los
+Con `--dataset` el texto se lee fichero a fichero y los tokens van en 2 bytes
+(ver **Memoria** en `c2-es`); con `--corpus`, el texto se carga entero.
+Does **not** shard the corpus across ranks: el iterador por ranks con
+reanudación exacta sigue pendiente (#124). Solo texto; los
 datasets multimodales tienen su propio manifest
 ([mm-dataset.md](mm-dataset.md)). El linaje es declarativo: registra qué se
 hizo, no lo vuelve a ejecutar.

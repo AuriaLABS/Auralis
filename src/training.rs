@@ -8,6 +8,7 @@ use crate::batch::{
     backward_deterministic_batch_from_stream_parallel_into,
     deterministic_batch_from_stream,
 };
+use crate::experiment::Token;
 use crate::metrics::EngineStepTiming;
 use crate::model::{BackwardWorkspace, Gpt};
 use crate::numeric::{explain, Diagnostics, Scan, Stage};
@@ -151,9 +152,9 @@ type Windows = (Vec<Vec<usize>>, Vec<Vec<usize>>);
 
 /// A microbatch's windows: the same windows, in the same order, as the CPU path.
 #[cfg(feature = "gpu")]
-fn gpu_windows(
+fn gpu_windows<T: Token>(
     gpt: &Gpt,
-    train_tokens: &[usize],
+    train_tokens: &[T],
     cfg: TrainConfig,
     global_step: u64,
     stream_offset: u64,
@@ -171,8 +172,8 @@ fn gpu_windows(
     for sample in 0..cfg.batch_size {
         let stream = stream_offset.checked_add(sample as u64).ok_or("batch stream overflow")?;
         let start = crate::experiment::deterministic_index(cfg.seed, global_step, stream, n_starts);
-        inputs.push(train_tokens[start..start + block].to_vec());
-        targets.push(train_tokens[start + 1..start + block + 1].to_vec());
+        inputs.push(T::ids(&train_tokens[start..start + block]).into_owned());
+        targets.push(T::ids(&train_tokens[start + 1..start + block + 1]).into_owned());
     }
     Ok((inputs, targets))
 }
@@ -188,10 +189,10 @@ fn gpu_windows(
 /// `grad_norm_after_clip` is `grad_norm_before_clip · grad_scale` rather than
 /// a second norm. Tolerant like the GPU backward (docs/gpu.md).
 #[cfg(feature = "gpu")]
-pub fn train_step_gpu_resident(
+pub fn train_step_gpu_resident<T: Token>(
     gpt: &Gpt,
     adam: &mut crate::optim::Adam,
-    train_tokens: &[usize],
+    train_tokens: &[T],
     cfg: TrainConfig,
     global_step: u64,
     workspace: &mut TrainWorkspace,
@@ -286,10 +287,10 @@ impl TrainWorkspace {
     /// trainer yet. The parameters of `gpt` are uploaded first, so they need
     /// not be the trainer's (sync resident training before calling). Within
     /// the GPU tolerance of the CPU evaluation (ADR 0002).
-    pub fn evaluate_on_gpu(
+    pub fn evaluate_on_gpu<T: Token>(
         &mut self,
         gpt: &Gpt,
-        tokens: &[usize],
+        tokens: &[T],
         max_windows: Option<usize>,
     ) -> Option<Result<crate::eval::EvalMetrics, String>> {
         let gpu = self.gpu.as_ref()?;
@@ -297,9 +298,12 @@ impl TrainWorkspace {
         if trainer.shape().1 != gpt.cfg.block {
             return None;
         }
+        // Holdout splits are small (1 % of the corpus): their ids are copied
+        // to `usize` for the evaluation.
+        let tokens = T::ids(tokens);
         let run = || {
             trainer.upload_params(&gpt.collect_params()).map_err(|e| e.to_string())?;
-            crate::eval::evaluate_tokens_batched(gpt, tokens, max_windows, trainer.shape().0, |x, y| {
+            crate::eval::evaluate_tokens_batched(gpt, &tokens, max_windows, trainer.shape().0, |x, y| {
                 trainer.sequence_losses(x, y).map_err(|e| e.to_string())
             })
         };
@@ -379,10 +383,10 @@ impl TrainWorkspace {
     }
 
     #[cfg(feature = "gpu")]
-    fn backward_micro_gpu(
+    fn backward_micro_gpu<T: Token>(
         &mut self,
         gpt: &Gpt,
-        train_tokens: &[usize],
+        train_tokens: &[T],
         cfg: TrainConfig,
         global_step: u64,
         stream_offset: u64,
@@ -420,10 +424,10 @@ impl TrainWorkspace {
 
     /// Gradiente medio de un microbatch en `micro_grads`. Idéntico bit a bit
     /// con 1 o N workers.
-    pub(crate) fn backward_micro(
+    pub(crate) fn backward_micro<T: Token>(
         &mut self,
         gpt: &Gpt,
-        train_tokens: &[usize],
+        train_tokens: &[T],
         cfg: TrainConfig,
         global_step: u64,
         stream_offset: u64,
@@ -556,10 +560,10 @@ pub fn train_step(
 /// behavior: deterministic windows are borrowed directly from the token stream,
 /// flat buffers are reused, model-structured gradients are reset in place, and
 /// the optimizer updates a persistent flat parameter mirror.
-pub fn train_step_reuse(
+pub fn train_step_reuse<T: Token>(
     gpt: &mut Gpt,
     optimizer: &mut dyn Optimizer,
-    train_tokens: &[usize],
+    train_tokens: &[T],
     cfg: TrainConfig,
     global_step: u64,
     grads: &mut [f32],
@@ -596,10 +600,10 @@ pub fn train_step_reuse(
     )
 }
 
-pub fn train_step_reuse_timing(
+pub fn train_step_reuse_timing<T: Token>(
     gpt: &mut Gpt,
     optimizer: &mut dyn Optimizer,
-    train_tokens: &[usize],
+    train_tokens: &[T],
     cfg: TrainConfig,
     global_step: u64,
     grads: &mut [f32],
@@ -636,10 +640,10 @@ fn current_rss_kib() -> Option<u64> {
 
 /// Opt-in Engine step timing. The production timing-off path remains
 /// train_step_reuse and is intentionally unchanged.
-pub fn train_step_reuse_timed(
+pub fn train_step_reuse_timed<T: Token>(
     gpt: &mut Gpt,
     optimizer: &mut dyn Optimizer,
-    train_tokens: &[usize],
+    train_tokens: &[T],
     cfg: TrainConfig,
     global_step: u64,
     grads: &mut [f32],
@@ -717,10 +721,10 @@ pub fn train_step_reuse_timed(
 /// path. Enabled mode checks loss first, then gradients/parameters/optimizer state
 /// before and after the optimizer update, and returns contextual first-fault
 /// errors without changing arithmetic on clean runs.
-pub fn train_step_reuse_diagnostics(
+pub fn train_step_reuse_diagnostics<T: Token>(
     gpt: &mut Gpt,
     optimizer: &mut dyn Optimizer,
-    train_tokens: &[usize],
+    train_tokens: &[T],
     cfg: TrainConfig,
     global_step: u64,
     grads: &mut [f32],
