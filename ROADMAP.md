@@ -86,7 +86,7 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
 - **Tokenizador:** BPE sobre bytes, de unos 32k tokens, entrenado con la mezcla
   multilingüe. Así ningún texto queda fuera del vocabulario.
 - **Datos:** al menos 2 000 M de tokens. La mitad o más, en español; el resto,
-  inglés, portugués, catalán, francés, italiano y código.
+  inglés, portugués, catalán, gallego, francés, italiano y código.
 - **Política de datos:**
   - Se aceptan dominio público, licencias abiertas (con atribución o
     *share-alike*, por ejemplo CC BY-SA) y conjuntos web publicados para

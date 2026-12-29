@@ -3,7 +3,7 @@
 `c2-es` ya existe, con Wikipedia y FineWeb-2 en español
 ([dataset.md](dataset.md#corpus-c2-c2-es)). Esta página reúne las fuentes
 revisadas para ampliarlo y para cubrir las demás lenguas de C2 (inglés,
-portugués, catalán, francés, italiano y código), con su licencia y si entran
+portugués, catalán, gallego, francés, italiano y código), con su licencia y si entran
 o no según la política de datos del [ROADMAP](../ROADMAP.md#c2--escribe-párrafos-en-español-y-otras-lenguas).
 
 Es una lista de candidatas, no un manifest: cada fuente que entre pasa a
@@ -75,6 +75,7 @@ Falta medir el solape con FineWeb-2, que sale de los mismos rastreos.
 | Portugués, catalán, francés, italiano | FineWeb-2 (`por_Latn`, `cat_Latn`, `fra_Latn`, `ita_Latn`) | ODC-By 1.0, más los términos de Common Crawl | Mismo repositorio y mismos filtros que el español; tamaños por medir |
 | Inglés | FineWeb (`HuggingFaceFW/fineweb`) | ODC-By 1.0, más los términos de Common Crawl | Por verificar al fijar la revisión |
 | Las cinco | Wikipedia (`wikimedia/wikipedia`) | CC BY-SA 4.0 y GFDL | Igual que el español |
+| Gallego | FineWeb-2 (`glg_Latn`), Wikipedia (`glwiki`) y el rastreo propio (14 sitios gallegos en la lista de Auralis-Crawl: RAG, Consello da Cultura Galega, CRTVG, Nós Diario, Praza, Xunta, universidades, Biblioteca Virtual Galega…) | ODC-By 1.0 y CC BY-SA 4.0; el rastreo, con sus reglas | Añadido en diciembre de 2026. El detector de 23 lenguas acierta el 99,4 % en párrafos gallegos. Corpus del Proxecto Nós: por revisar |
 | Catalán, además | HPLT 3.0 y el corpus CATalog de ALIA (BSC) | por revisar | CATalog: 17 450 M palabras |
 | Código | sin decidir | — | Las licencias van por fichero: hace falta una fuente que las declare una a una |
 
