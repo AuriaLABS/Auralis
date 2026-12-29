@@ -72,8 +72,8 @@ Falta medir el solape con FineWeb-2, que sale de los mismos rastreos.
 
 | Lengua | Fuente propuesta | Licencia | Estado |
 |---|---|---|---|
-| Portugués, catalán, francés, italiano | FineWeb-2 (`por_Latn`, `cat_Latn`, `fra_Latn`, `ita_Latn`) | ODC-By 1.0, más los términos de Common Crawl | Mismo repositorio y mismos filtros que el español; tamaños por medir |
-| Inglés | FineWeb (`HuggingFaceFW/fineweb`) | ODC-By 1.0, más los términos de Common Crawl | Por verificar al fijar la revisión |
+| Portugués, catalán, francés, italiano | FineWeb-2 (`por_Latn`, `cat_Latn`, `fra_Latn`, `ita_Latn`) | ODC-By 1.0, más los términos de Common Crawl | En `c2-multi` ([dataset.md](dataset.md#corpus-c2-multilingüe-c2-multi)) |
+| Inglés | FineWeb (`HuggingFaceFW/fineweb`, `sample/10BT`) | ODC-By 1.0, más los términos de Common Crawl | En `c2-multi`; la revisión se fija en la primera construcción |
 | Las cinco | Wikipedia (`wikimedia/wikipedia`) | CC BY-SA 4.0 y GFDL | Igual que el español |
 | Gallego | FineWeb-2 (`glg_Latn`), Wikipedia (`glwiki`) y el rastreo propio (14 sitios gallegos en la lista de Auralis-Crawl: RAG, Consello da Cultura Galega, CRTVG, Nós Diario, Praza, Xunta, universidades, Biblioteca Virtual Galega…) | ODC-By 1.0 y CC BY-SA 4.0; el rastreo, con sus reglas | Añadido en diciembre de 2026. El detector de 23 lenguas acierta el 99,4 % en párrafos gallegos. Corpus del Proxecto Nós: por revisar |
 | Catalán, además | HPLT 3.0 y el corpus CATalog de ALIA (BSC) | por revisar | CATalog: 17 450 M palabras |
