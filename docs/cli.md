@@ -22,6 +22,7 @@ auralis bench list [--json|--csv]
 auralis bench describe ID [--json|--csv]
 auralis eval [checkpoint]
 auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...
+auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]
 auralis chat [checkpoint]
 auralis check
 auralis bpe
@@ -39,6 +40,8 @@ imprime una línea `threads | workers=N`. Diseño y medidas:
 [e3-cpu-parallelism.md](e3-cpu-parallelism.md).
 
 `sample` genera muestras reproducibles de un checkpoint, para publicarlas junto a las métricas: cada par (prompt, temperatura) usa su propio generador sembrado con `--seed` y su posición, así que el mismo checkpoint con los mismos argumentos da el mismo texto en el mismo build. Por defecto: semilla 0, 60 tokens, temperatura 0.7 y cuatro aperturas en el registro del corpus C1. `eval` sigue generando muestras no reproducibles para echar un vistazo rápido.
+
+`ngram-baseline` calcula el baseline n-grama interpolado de orden 1 a `--order` (por defecto 5, como pide el listón de C2) sobre los mismos tokens que ve un entrenamiento: el tokenizador del checkpoint y su caché de tokens (`CKPT.tokens`, o `--tokens-cache`) si la clave coincide; si no, vuelve a codificar el dataset y no escribe caché, así que puede ejecutarse junto a un entrenamiento en marcha. Se ajusta sobre los primeros `--fit-tokens` de train (por defecto 100 M, el mismo tope que el trigrama de `train`). Imprime una línea `ngram_n |` con la pérdida de validación y test de cada orden, y otra con los bits por carácter del orden mayor. Detalles en [c2-evaluacion.md](c2-evaluacion.md).
 
 `AURALIS_KERNELS` elige el modo numérico de los kernels ([ADR 0002](adr/0002-kernel-numeric-contract.md)).
 Sin definir, `exact` o `reference`: todos los kernels son idénticos bit a bit a su

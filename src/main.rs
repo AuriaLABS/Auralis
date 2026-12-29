@@ -1197,6 +1197,77 @@ fn run_eval_es(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// `auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]`:
+/// the high-order n-gram baseline ([`auralis::ngram_n`]) on the same tokens
+/// a run trains on. The tokenizer comes from the checkpoint and the tokens
+/// from the run's cache (`<CKPT>.tokens`, or `--tokens-cache`) when its key
+/// matches; otherwise the dataset is encoded again and no cache is written,
+/// so this can run next to a training that owns that folder.
+fn run_ngram_baseline(args: &[String]) -> Result<(), String> {
+    let rest = &args[2..];
+    let usage = "uso: auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]";
+    let ckpt = Path::new(rest.first().filter(|a| !a.starts_with("--")).ok_or(usage)?);
+    let (mut dataset, mut order, mut fit_tokens, mut cache) = (None, 5usize, NGRAM_MAX_TRAIN_TOKENS, None);
+    let mut i = 1;
+    while i < rest.len() {
+        let value = rest.get(i + 1).ok_or_else(|| format!("{} necesita un valor", rest[i]))?;
+        match rest[i].as_str() {
+            "--dataset" => dataset = Some(PathBuf::from(value)),
+            "--tokens-cache" => cache = Some(PathBuf::from(value)),
+            "--order" => order = value.parse().map_err(|_| "--order inválido")?,
+            "--fit-tokens" => {
+                fit_tokens = value.parse().ok().filter(|&n: &usize| n >= 2).ok_or("--fit-tokens inválido")?
+            }
+            other => return Err(format!("opción desconocida {other}")),
+        }
+        i += 2;
+    }
+    let dataset = dataset.ok_or(usage)?;
+    if !(1..=auralis::ngram_n::MAX_ORDER).contains(&order) {
+        return Err(format!("--order debe ir de 1 a {}", auralis::ngram_n::MAX_ORDER));
+    }
+    let start = std::time::Instant::now();
+    let v = auralis::dataset::open_streamed(&dataset).map_err(|e| format!("--dataset {}: {e}", dataset.display()))?;
+    println!("dataset | id={} chars={}", v.manifest.id(), v.manifest.content_chars);
+    let raw = TrainText::Streamed(Box::new(v));
+    let [_, validation_chars, test_chars] = raw.split_chars();
+    let (_, tok) = load_checkpoint_with_architecture(ckpt)?;
+    let path = cache.unwrap_or_else(|| auralis::token_cache::cache_path(ckpt));
+    let key = auralis::token_cache::cache_key_parts(&tok, raw.key_parts());
+    let split = match auralis::token_cache::load::<u16>(&path, key, tok.vocab_size()) {
+        Some(split) => {
+            println!("tokens | cache=hit key={key:016x} {}", path.display());
+            split
+        }
+        None => {
+            println!("tokens | cache=miss key={key:016x}: se codifica el dataset (no se escribe caché)");
+            raw.encode(&tok)?
+        }
+    };
+    drop(raw);
+    let TokenSplit { mut train, validation, test } = split;
+    let train_tokens = train.len();
+    train.truncate(fit_tokens);
+    train.shrink_to_fit();
+    println!(
+        "ngram_n | vocab={} train_tokens={train_tokens} fit_tokens={} validation_tokens={} test_tokens={}",
+        tok.vocab_size(),
+        train.len(),
+        validation.len(),
+        test.len()
+    );
+    let report = auralis::ngram_n::baseline_report(&train, &validation, &test, tok.vocab_size(), order)?;
+    println!("{}", report.line());
+    let bpc = |loss: f64, tokens: usize, chars: usize| loss * tokens as f64 / chars.max(1) as f64 / std::f64::consts::LN_2;
+    println!(
+        "ngram_n | order={order} validation_bits_per_char={:.4} test_bits_per_char={:.4} seconds={:.1}",
+        bpc(report.validation[order - 1], validation.len(), validation_chars),
+        bpc(report.test[order - 1], test.len(), test_chars),
+        start.elapsed().as_secs_f64()
+    );
+    Ok(())
+}
+
 fn run_sample(opts: &SampleOptions) -> Result<(), String> {
     let (gpt, tok) = load_checkpoint_with_architecture(&opts.ckpt)
         .map_err(|e| format!("carga {:?}: {e}", opts.ckpt))?;
@@ -2409,7 +2480,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
     );
 }
 
@@ -2495,6 +2566,12 @@ fn main() {
         Some("eval") => eval_ckpt(args.get(2).map(Path::new).unwrap_or(ckpt_default)),
         Some("eval-es") => {
             if let Err(e) = run_eval_es(&args) {
+                eprintln!("error: {e}");
+                std::process::exit(2);
+            }
+        }
+        Some("ngram-baseline") => {
+            if let Err(e) = run_ngram_baseline(&args) {
                 eprintln!("error: {e}");
                 std::process::exit(2);
             }

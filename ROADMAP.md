@@ -77,16 +77,17 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
   semilla. Evidencia, curvas, muestras y sha256 en
   [c1-evidence.md](docs/c1-evidence.md), generada con `scripts/c1_report.sh`.
 
-## C2 — Escribe párrafos, en español y otras lenguas
+## C2 — Escribe párrafos en español
 
 - **Modelo:** 25–50 M parámetros, contexto 512.
 - **Diseño previo:** decidido con un A/B sobre `c1-es` medido en bits por
   carácter: embeddings separados y unos 4k de vocabulario
   ([c2-vocab-experiment.md](docs/c2-vocab-experiment.md)).
-- **Tokenizador:** BPE sobre bytes, de unos 32k tokens, entrenado con la mezcla
-  multilingüe. Así ningún texto queda fuera del vocabulario.
-- **Datos:** al menos 2 000 M de tokens. La mitad o más, en español; el resto,
-  inglés, portugués, catalán, gallego, francés, italiano y código.
+- **Alcance (decisión del 29 de diciembre de 2026):** C2 es la ejecución que
+  ya está entrenando, con el corpus `c2-es` (Wikipedia y FineWeb-2 en
+  español, unos 770 M tokens) y su BPE de unos 4k tokens. El tokenizador
+  multilingüe y las demás lenguas, gallego incluido, pasan a C3, para no
+  reiniciar el entrenamiento.
 - **Política de datos:**
   - Se aceptan dominio público, licencias abiertas (con atribución o
     *share-alike*, por ejemplo CC BY-SA) y conjuntos web publicados para
@@ -116,16 +117,22 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
     manifest o en el model card. Los resultados que se publiquen dicen qué
     parte viene de un modelo ajeno.
 - **Listón:** test por debajo del 5-grama interpolado en cada lengua con peso
-  propio, con la misma metodología que C1. Además, una evaluación propia en
-  español, que se publica antes de puntuar: completar frases, seguir un hilo
-  en un párrafo y responder preguntas cortas sobre un texto
-  ([eval-es-v1](docs/eval-es.md), publicada el 2026-12-28).
+  propio (en C2, solo el español), con la misma metodología que C1. Además,
+  una evaluación propia en español, que se publica antes de puntuar: completar
+  frases, seguir un hilo en un párrafo y responder preguntas cortas sobre un
+  texto ([eval-es-v1](docs/eval-es.md), publicada el 2026-12-28). Cómo se
+  calcula todo: [c2-evaluacion.md](docs/c2-evaluacion.md).
 - **Requiere:** E4 (motor GPU rápido) y lectura de datos por shards (#124).
 
 ## C3 — Modelo útil en una red
 
 - **Modelo:** 300 M–1 000 M parámetros, denso o MoE, entrenado en varias
   máquinas con D2.
+- **Tokenizador:** BPE sobre bytes, de unos 32k tokens, entrenado con la mezcla
+  multilingüe. Así ningún texto queda fuera del vocabulario (viene de C2).
+- **Datos:** al menos 2 000 M de tokens. La mitad o más, en español; el resto,
+  inglés, portugués, catalán, gallego, francés, italiano y código (viene de
+  C2).
 - **Listón:** evaluación en español y en dos lenguas más, fijada al cerrar C2.
   Aquí empiezan a tener sentido de verdad el agente, el ciclo científico y la
   memoria.

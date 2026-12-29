@@ -63,6 +63,7 @@ pub mod modality;
 pub mod mm_dataset;
 pub mod mm_eval;
 pub mod ngram;
+pub mod ngram_n;
 pub mod pareto;
 pub mod search;
 pub mod compat;
