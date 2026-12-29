@@ -6,7 +6,7 @@ no un manifest. Cada fuente que entre irá a un manifest multimodal
 ([mm-dataset.md](mm-dataset.md)) con su licencia, su procedencia y sus sha256.
 Las cifras son las que publica cada fuente, revisadas en diciembre de 2026.
 
-La política es la de C2 ([ROADMAP](../ROADMAP.md#c2--escribe-párrafos-en-español-y-otras-lenguas)),
+La política es la de C2 ([ROADMAP](../ROADMAP.md#c2--escribe-párrafos-en-español)),
 que también permite usar modelos preentrenados con licencia que lo permita, con
 tres reglas más para imagen y voz:
 

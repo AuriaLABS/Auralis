@@ -2,9 +2,10 @@
 
 `c2-es` ya existe, con Wikipedia y FineWeb-2 en español
 ([dataset.md](dataset.md#corpus-c2-c2-es)). Esta página reúne las fuentes
-revisadas para ampliarlo y para cubrir las demás lenguas de C2 (inglés,
-portugués, catalán, gallego, francés, italiano y código), con su licencia y si entran
-o no según la política de datos del [ROADMAP](../ROADMAP.md#c2--escribe-párrafos-en-español-y-otras-lenguas).
+revisadas para ampliarlo y para cubrir las demás lenguas (inglés,
+portugués, catalán, gallego, francés, italiano y código), que entran en C3
+(decisión del 29 de diciembre de 2026: C2 sigue solo en español), con su licencia y si entran
+o no según la política de datos del [ROADMAP](../ROADMAP.md#c2--escribe-párrafos-en-español).
 
 Es una lista de candidatas, no un manifest: cada fuente que entre pasa a
 `data/c2-sources.tsv` con su revisión y sus sha256 fijados, como las actuales.
