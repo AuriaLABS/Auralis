@@ -30,7 +30,10 @@ público, 77 M caracteres; [dataset.md](dataset.md)), modelo 6×256 con contexto
 128 y 5,4 M parámetros, unos 100 M tokens de entrenamiento.
 
 `--corpus data/quijote-i-x.txt` entrena sobre los capítulos I–X del Quijote
-(dominio público, 120 KB). Ejecución y límites: [genesis-evidence.md](genesis-evidence.md).
+(dominio público, 120 KB). Modelo de referencia C2: `c2-es`, 3 000 M
+caracteres de Wikipedia en español (CC BY-SA 4.0 y GFDL) y FineWeb-2
+`spa_Latn` (ODC-By 1.0, con los términos de uso de Common Crawl), en
+revisiones fijadas ([c2-sources.md](c2-sources.md)). Ejecución y límites: [genesis-evidence.md](genesis-evidence.md).
 
 ## Evaluation
 
@@ -40,6 +43,12 @@ Modelo de referencia C1 ([c1-evidence.md](c1-evidence.md)): pérdida en test
 3,880 del trigrama interpolado. Escribe prosa con la forma del español del
 siglo XIX (diálogo, puntuación, vocabulario) pero sin coherencia de fondo, lo
 esperable a 5 M parámetros. No hay human-eval publicada.
+Modelo de referencia C2 ([c2-evidence.md](c2-evidence.md)): 44,5 M parámetros,
+contexto 512, `c2-es` (Wikipedia y FineWeb-2 en español). Test 3,084 ± 0,012
+nats/token (1,210 bits por carácter) frente a 4,349 del 5-grama interpolado;
+eval-es-v1 55,0 % ± 2,0 (concordancia 66,5 %, hilo 65,5 %, preguntas 33,0 %;
+azar 25 %). Español actual gramatical, sin hechos fiables: inventa lugares y
+datos.
 Un `train-fresh` corto **no** es el soak de Foundation.
 
 ## Metrics

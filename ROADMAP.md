@@ -47,6 +47,14 @@ el test en 3,318 ± 0,006 con tres semillas, frente a 3,880 del trigrama. Se
 entrenó una semilla en CPU y dos en GPU con el mismo resultado. Escribe con la
 forma del español pero todavía no tiene coherencia de fondo.
 
+**C2 está cumplido** ([c2-evidence.md](docs/c2-evidence.md)). Un modelo de
+44,5 M parámetros y contexto 512, entrenado en una RTX 3060 durante unas 42
+horas con 815 M tokens de Wikipedia y FineWeb-2 en español, deja el test en
+3,084 nats/token (1,210 bits por carácter), frente a 4,349 del 5-grama. En
+eval-es-v1 sube del 27,8 % de C1 al 55,0 % (azar 25 %), con el mayor salto en
+seguir el hilo de un párrafo. Escribe español actual gramatical, sin hechos
+fiables todavía.
+
 **El techo sigue siendo el cómputo.** El motor ya rinde unos 2 300 tok/s en una
 CPU de 8 núcleos y unos 5 800 tok/s en una RTX 3060 (backend wgpu,
 [gpu.md](docs/gpu.md)). La matmul en GPU va a 170–520 GFLOP/s, lejos de lo que
@@ -78,6 +86,8 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
   [c1-evidence.md](docs/c1-evidence.md), generada con `scripts/c1_report.sh`.
 
 ## C2 — Escribe párrafos en español
+
+**Cumplido el 30 de diciembre de 2026** ([c2-evidence.md](docs/c2-evidence.md)).
 
 - **Modelo:** 25–50 M parámetros, contexto 512.
 - **Diseño previo:** decidido con un A/B sobre `c1-es` medido en bits por
