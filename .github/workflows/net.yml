@@ -1,0 +1,16 @@
+name: net
+
+on:
+  pull_request:
+    paths: ["src/net.rs", "src/collectives.rs", "tests/net.rs", "Cargo.toml", "Cargo.lock", ".github/workflows/net.yml"]
+  push:
+    branches: [main]
+    paths: ["src/net.rs", "src/collectives.rs", "tests/net.rs", "Cargo.toml", "Cargo.lock", ".github/workflows/net.yml"]
+
+jobs:
+  tcp:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Collectives por TCP cifrado (localhost)
+        run: cargo test --release --features net --test net --lib net::
