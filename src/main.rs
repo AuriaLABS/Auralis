@@ -2480,8 +2480,89 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe\n  auralis bytebpe fit OUT --merges N [--fit-chars N] FILE...\n  auralis bytebpe stats TOK FILE..."
     );
+}
+
+/// `auralis bytebpe fit OUT --merges N [--fit-chars N] FILE...`: learns a
+/// byte-level BPE on the first `--fit-chars` characters of the files.
+/// `auralis bytebpe stats TOK FILE...`: characters per token of each file.
+fn run_bytebpe(args: &[String]) -> Result<(), String> {
+    use auralis::byte_bpe::ByteBpe;
+    use std::time::Instant;
+    let threads = auralis::threads::effective_threads(None);
+    match args.first().map(String::as_str) {
+        Some("fit") => {
+            let out = args.get(1).ok_or("falta OUT")?;
+            let (mut merges, mut fit_chars, mut files) = (None, usize::MAX, Vec::new());
+            let mut it = args[2..].iter();
+            while let Some(a) = it.next() {
+                match a.as_str() {
+                    "--merges" => merges = it.next().and_then(|v| v.parse().ok()),
+                    "--fit-chars" => fit_chars = it.next().and_then(|v| v.parse().ok()).ok_or("--fit-chars N")?,
+                    f => files.push(f.to_string()),
+                }
+            }
+            let merges: usize = merges.ok_or("falta --merges N")?;
+            if files.is_empty() {
+                return Err("falta al menos un fichero de texto".into());
+            }
+            let start = Instant::now();
+            let mut text = String::new();
+            let mut chars = 0usize;
+            for f in &files {
+                if chars >= fit_chars {
+                    break;
+                }
+                let t = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+                let room = fit_chars - chars;
+                match t.char_indices().nth(room) {
+                    Some((cut, _)) => {
+                        text.push_str(&t[..cut]);
+                        chars = fit_chars;
+                    }
+                    None => {
+                        chars += t.chars().count();
+                        text.push_str(&t);
+                    }
+                }
+            }
+            println!("bytebpe | texto {} M caracteres de {} ficheros, {:.1} s", chars / 1_000_000, files.len(), start.elapsed().as_secs_f64());
+            let start = Instant::now();
+            let counts = auralis::byte_bpe::piece_counts(&text, threads);
+            println!("bytebpe | piezas distintas {}, {:.1} s", counts.len(), start.elapsed().as_secs_f64());
+            drop(text);
+            let start = Instant::now();
+            let tok = ByteBpe::fit_counts(counts, merges);
+            println!("bytebpe | {} fusiones, vocabulario {}, {:.1} s", tok.merges.len(), tok.vocab_size(), start.elapsed().as_secs_f64());
+            std::fs::write(out, tok.to_text()).map_err(|e| format!("{out}: {e}"))?;
+            println!("bytebpe | escrito {out}");
+            Ok(())
+        }
+        Some("stats") => {
+            let path = args.get(1).ok_or("falta TOK")?;
+            let tok = ByteBpe::from_text(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?)?;
+            for f in &args[2..] {
+                let t = std::fs::read_to_string(f).map_err(|e| format!("{f}: {e}"))?;
+                let start = Instant::now();
+                let ids = tok.encode(&t);
+                let secs = start.elapsed().as_secs_f64();
+                let chars = t.chars().count();
+                println!(
+                    "bytebpe | {f}: {chars} caracteres, {} bytes, {} tokens, {:.3} caracteres por token, {:.1} M caracteres/s",
+                    t.len(),
+                    ids.len(),
+                    chars as f64 / ids.len().max(1) as f64,
+                    chars as f64 / secs / 1e6
+                );
+                if tok.decode(&ids) != t {
+                    return Err(format!("{f}: decodificar no devuelve el texto"));
+                }
+            }
+            Ok(())
+        }
+        _ => Err("uso: auralis bytebpe fit OUT --merges N [--fit-chars N] FILE... | stats TOK FILE...".into()),
+    }
 }
 
 fn main() {
@@ -2563,6 +2644,12 @@ fn main() {
         }
         Some("check") => run_check(),
         Some("bpe") => run_bpe(),
+        Some("bytebpe") => {
+            if let Err(e) = run_bytebpe(&args[2..]) {
+                eprintln!("bytebpe | error: {e}");
+                std::process::exit(2);
+            }
+        }
         Some("eval") => eval_ckpt(args.get(2).map(Path::new).unwrap_or(ckpt_default)),
         Some("eval-es") => {
             if let Err(e) = run_eval_es(&args) {
