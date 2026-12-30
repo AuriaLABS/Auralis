@@ -2,10 +2,10 @@ name: net
 
 on:
   pull_request:
-    paths: ["src/net.rs", "src/collectives.rs", "tests/net.rs", "Cargo.toml", "Cargo.lock", ".github/workflows/net.yml"]
+    paths: ["src/net.rs", "src/collectives.rs", "src/diloco.rs", "scripts/diloco_smoke.sh", "tests/net.rs", "Cargo.toml", "Cargo.lock", ".github/workflows/net.yml"]
   push:
     branches: [main]
-    paths: ["src/net.rs", "src/collectives.rs", "tests/net.rs", "Cargo.toml", "Cargo.lock", ".github/workflows/net.yml"]
+    paths: ["src/net.rs", "src/collectives.rs", "src/diloco.rs", "scripts/diloco_smoke.sh", "tests/net.rs", "Cargo.toml", "Cargo.lock", ".github/workflows/net.yml"]
 
 jobs:
   tcp:
@@ -14,3 +14,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Collectives por TCP cifrado (localhost)
         run: cargo test --release --features net --test net --lib net::
+      - name: DiLoCo con dos nodos (localhost)
+        run: |
+          cargo build --release --features net
+          bash scripts/diloco_smoke.sh

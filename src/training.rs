@@ -478,6 +478,37 @@ impl TrainWorkspace {
         &mut self.params
     }
 
+    /// The parameters the next step starts from (the optimizer's copy).
+    pub fn params(&self) -> &[f32] {
+        &self.params
+    }
+
+    /// Replaces the parameters the next step starts from with `params`, and
+    /// writes them into `gpt`, keeping the optimizer's moments (DiLoCo's
+    /// outer step, [`crate::diloco`]). With resident GPU training they are
+    /// uploaded to the GPU too; the moments stay there.
+    pub fn replace_params(&mut self, gpt: &mut Gpt, params: &[f32]) -> Result<(), &'static str> {
+        if params.len() != self.params.len() {
+            return Err("replace_params: wrong parameter count");
+        }
+        if params.iter().any(|x| !x.is_finite()) {
+            return Err("replace_params: non-finite parameters");
+        }
+        self.params.copy_from_slice(params);
+        gpt.write_params(params);
+        #[cfg(feature = "gpu")]
+        if let Some(gpu) = self.gpu.as_ref() {
+            if gpu.resident {
+                let (_, trainer) = gpu.trainer.as_ref().ok_or("resident gpu state without trainer")?;
+                trainer.upload_params(params).map_err(|e| {
+                    eprintln!("gpu | {e}");
+                    "gpu parameter upload failed"
+                })?;
+            }
+        }
+        Ok(())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.micro_grads.is_empty()
     }

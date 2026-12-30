@@ -2496,7 +2496,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe\n  auralis bytebpe fit OUT --merges N [--fit-chars N] FILE...\n  auralis bytebpe stats TOK FILE...\n  auralis bytebpe encode TOK TEXTO\n  auralis net keygen FILE | pubkey FILE   (con --features net)\n  auralis dp-net coordinator --listen ADDR --key FILE --authorized FILE [--save CKPT] [--check] [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis dp-net join --connect ADDR --rank R --key FILE --coordinator PUBKEY [steps] [world] [batch] [--corpus FILE] [--model-config FILE]"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe\n  auralis bytebpe fit OUT --merges N [--fit-chars N] FILE...\n  auralis bytebpe stats TOK FILE...\n  auralis bytebpe encode TOK TEXTO\n  auralis net keygen FILE | pubkey FILE   (con --features net)\n  auralis dp-net coordinator --listen ADDR --key FILE --authorized FILE [--save CKPT] [--check] [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis dp-net join --connect ADDR --rank R --key FILE --coordinator PUBKEY [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis diloco coordinator --listen ADDR --key FILE --authorized FILE --world N [--steps N] [--inner H] [--outer-lr X] [--outer-momentum X] [--batch B] [--lr X] [--seed N] [--device cpu|gpu] [--dataset FILE|--corpus FILE] [--model-config FILE] [--save CKPT]\n  auralis diloco join --connect ADDR --rank R --key FILE --coordinator PUBKEY --world N [same options]"
     );
 }
 
@@ -2548,7 +2548,7 @@ fn run_net(_args: &[String]) -> Result<(), String> {
 fn run_dp_net(args: &[String]) -> Result<(), String> {
     use auralis::collectives::Communicator;
     use auralis::data_parallel::{params_fingerprint, train_step_data_parallel};
-    use auralis::net::{parse_public, NetConfig, NodeKey, TcpTransport};
+    use auralis::net::{NetConfig, NodeKey};
     use std::time::Duration;
 
     let role = args.first().map(String::as_str).ok_or("dp-net: coordinator o join")?;
@@ -2619,39 +2619,13 @@ fn run_dp_net(args: &[String]) -> Result<(), String> {
     let net = NetConfig { world, fingerprint: fingerprint.clone(), timeout: Duration::from_secs(600) };
     println!("dp_net | role={role} world={world} steps={steps} batch={batch} params={n} train_tokens={} fingerprint={fingerprint} key={}", split.train.len(), key.public_hex());
 
-    let transport = match role {
-        "coordinator" => {
-            let listen = listen.ok_or("falta --listen ADDR (por ejemplo 0.0.0.0:7070)")?;
-            let path = authorized_path.ok_or("falta --authorized FICHERO")?;
-            let mut authorized = vec![None; world];
-            for (ln, line) in fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?.lines().enumerate() {
-                let line = line.trim();
-                if line.is_empty() || line.starts_with('#') {
-                    continue;
-                }
-                let (r, k) = line.split_once(char::is_whitespace).ok_or(format!("{path}:{}: RANK CLAVE", ln + 1))?;
-                let r: usize = r.parse().map_err(|_| format!("{path}:{}: rank no numérico", ln + 1))?;
-                let slot = authorized.get_mut(r).ok_or(format!("{path}:{}: rank {r} fuera del mundo", ln + 1))?;
-                *slot = Some(parse_public(k).map_err(|e| format!("{path}:{}: {e}", ln + 1))?);
-            }
-            authorized[0] = Some(key.public());
-            let authorized: Vec<[u8; 32]> = authorized
-                .into_iter()
-                .enumerate()
-                .map(|(r, k)| k.ok_or(format!("{path}: falta la clave del rank {r}")))
-                .collect::<Result<_, _>>()?;
-            let listener = std::net::TcpListener::bind(&listen).map_err(|e| format!("{listen}: {e}"))?;
-            println!("dp_net | escuchando en {listen}, esperando {} nodos", world - 1);
-            TcpTransport::coordinator(&listener, &key, &authorized, &net).map_err(|e| e.to_string())?
-        }
-        "join" => {
-            let addr = connect.ok_or("falta --connect HOST:PUERTO")?;
-            let rank = rank.ok_or("falta --rank R")?;
-            let coord = parse_public(&coordinator_pub.ok_or("falta --coordinator CLAVE")?).map_err(|e| e.to_string())?;
-            TcpTransport::participant(addr.as_str(), rank, &key, &coord, &net).map_err(|e| e.to_string())?
-        }
-        other => return Err(format!("dp-net: coordinator o join, no {other}")),
-    };
+    let transport = net_transport(
+        "dp_net",
+        role,
+        NetEndpoint { listen, connect, authorized: authorized_path, coordinator: coordinator_pub, rank },
+        &key,
+        &net,
+    )?;
     let mut comm = Communicator::new(transport, Duration::from_secs(600)).map_err(|e| e.to_string())?;
     let rank = comm.rank();
     let mut gpt = gpt0.clone();
@@ -2700,6 +2674,250 @@ fn run_dp_net(args: &[String]) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// Where a node connects: the coordinator listens and authorizes, the others
+/// join with their rank and the coordinator's public key.
+#[cfg(feature = "net")]
+struct NetEndpoint {
+    listen: Option<String>,
+    connect: Option<String>,
+    authorized: Option<String>,
+    coordinator: Option<String>,
+    rank: Option<usize>,
+}
+
+/// Opens the encrypted star of `auralis dp-net` and `auralis diloco`.
+#[cfg(feature = "net")]
+fn net_transport(
+    tag: &str,
+    role: &str,
+    end: NetEndpoint,
+    key: &auralis::net::NodeKey,
+    net: &auralis::net::NetConfig,
+) -> Result<auralis::net::TcpTransport, String> {
+    use auralis::net::{parse_public, TcpTransport};
+    let world = net.world;
+    match role {
+        "coordinator" => {
+            let listen = end.listen.ok_or("falta --listen ADDR (por ejemplo 0.0.0.0:7070)")?;
+            let path = end.authorized.ok_or("falta --authorized FICHERO")?;
+            let mut authorized = vec![None; world];
+            for (ln, line) in fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?.lines().enumerate() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let (r, k) = line.split_once(char::is_whitespace).ok_or(format!("{path}:{}: RANK CLAVE", ln + 1))?;
+                let r: usize = r.parse().map_err(|_| format!("{path}:{}: rank no numérico", ln + 1))?;
+                let slot = authorized.get_mut(r).ok_or(format!("{path}:{}: rank {r} fuera del mundo", ln + 1))?;
+                *slot = Some(parse_public(k.trim()).map_err(|e| format!("{path}:{}: {e}", ln + 1))?);
+            }
+            authorized[0] = Some(key.public());
+            let authorized: Vec<[u8; 32]> = authorized
+                .into_iter()
+                .enumerate()
+                .map(|(r, k)| k.ok_or(format!("{path}: falta la clave del rank {r}")))
+                .collect::<Result<_, _>>()?;
+            let listener = std::net::TcpListener::bind(&listen).map_err(|e| format!("{listen}: {e}"))?;
+            println!("{tag} | escuchando en {listen}, esperando {} nodos", world - 1);
+            TcpTransport::coordinator(&listener, key, &authorized, net).map_err(|e| e.to_string())
+        }
+        "join" => {
+            let addr = end.connect.ok_or("falta --connect HOST:PUERTO")?;
+            let rank = end.rank.ok_or("falta --rank R")?;
+            let coord = parse_public(&end.coordinator.ok_or("falta --coordinator CLAVE")?).map_err(|e| e.to_string())?;
+            TcpTransport::participant(addr.as_str(), rank, key, &coord, net).map_err(|e| e.to_string())
+        }
+        other => Err(format!("{tag}: coordinator o join, no {other}")),
+    }
+}
+
+/// `auralis diloco`: DiLoCo training across machines (docs/diloco.md). Each
+/// rank takes `--inner` steps on its own windows, then the ranks average how
+/// far they moved and take one outer Nesterov step: one exchange of the
+/// parameters every `--inner` steps instead of a gradient every step.
+///
+/// auralis diloco coordinator --listen ADDR --key FILE --authorized FILE --world N [OPTIONS]
+/// auralis diloco join --connect ADDR --rank R --key FILE --coordinator PUBKEY --world N [OPTIONS]
+#[cfg(feature = "net")]
+fn run_diloco(args: &[String]) -> Result<(), String> {
+    use auralis::collectives::Communicator;
+    use auralis::data_parallel::params_fingerprint;
+    use auralis::diloco::{DilocoConfig, Inner};
+    use auralis::net::{NetConfig, NodeKey};
+    use std::time::Duration;
+
+    let role = args.first().map(String::as_str).ok_or("diloco: coordinator o join")?;
+    let mut end = NetEndpoint { listen: None, connect: None, authorized: None, coordinator: None, rank: None };
+    let (mut key_path, mut save, mut corpus, mut dataset, mut architecture) = (None, None, None, None, None);
+    let mut dcfg = DilocoConfig::default();
+    let mut run = RunConfig::default();
+    let (mut world, mut steps, mut device) = (None, 1000u64, std::env::var("AURALIS_DEVICE").unwrap_or_default());
+    let mut i = 1;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let v = args.get(i + 1).cloned().ok_or_else(|| format!("{flag} requiere un valor"))?;
+        let num = |what: &str| format!("{flag}: {what}, no {v:?}");
+        match flag {
+            "--listen" => end.listen = Some(v),
+            "--connect" => end.connect = Some(v),
+            "--authorized" => end.authorized = Some(v),
+            "--coordinator" => end.coordinator = Some(v),
+            "--rank" => end.rank = Some(v.parse().map_err(|_| num("número"))?),
+            "--key" => key_path = Some(v),
+            "--world" => world = Some(v.parse::<usize>().map_err(|_| num("número"))?),
+            "--steps" => steps = v.parse().map_err(|_| num("número"))?,
+            "--inner" => dcfg.inner_steps = v.parse().map_err(|_| num("número"))?,
+            "--outer-lr" => dcfg.outer_lr = v.parse().map_err(|_| num("número"))?,
+            "--outer-momentum" => dcfg.outer_momentum = v.parse().map_err(|_| num("número"))?,
+            "--batch" => run.batch_size = v.parse().map_err(|_| num("número"))?,
+            "--lr" => run.learning_rate = v.parse().map_err(|_| num("número"))?,
+            "--seed" => run.seed = v.parse().map_err(|_| num("número"))?,
+            "--device" => device = v,
+            "--save" => save = Some(PathBuf::from(v)),
+            "--corpus" => corpus = Some(PathBuf::from(v)),
+            "--dataset" => dataset = Some(PathBuf::from(v)),
+            "--model-config" => architecture = Some(ArchitectureConfig::load(Path::new(&v))?),
+            other => return Err(format!("diloco: opción desconocida {other}")),
+        }
+        i += 2;
+    }
+    let world = world.ok_or("falta --world N (número total de máquinas)")?;
+    dcfg.validate()?;
+    run.gradient_accumulation_steps = 1;
+    let key_path = key_path.ok_or("falta --key")?;
+    let key = NodeKey::from_text(&fs::read_to_string(&key_path).map_err(|e| format!("{key_path}: {e}"))?).map_err(|e| e.to_string())?;
+
+    // Same data and the same model on every rank: the tokenizer fit and the
+    // initialization are deterministic, and the driver checks the result.
+    let (raw, preprocess) = match (dataset.as_deref(), corpus.as_deref()) {
+        (Some(_), Some(_)) => return Err("--dataset y --corpus son excluyentes".into()),
+        (Some(path), None) => {
+            let v = auralis::dataset::open_streamed(path).map_err(|e| format!("--dataset {}: {e}", path.display()))?;
+            run.train_fraction = v.manifest.split.train;
+            run.validation_fraction = v.manifest.split.validation;
+            run.bpe_merges = v.manifest.preprocess.bpe_merges;
+            let p = v.manifest.preprocess;
+            (TrainText::Streamed(Box::new(v)), Some(p))
+        }
+        (None, path) => {
+            let text = match path {
+                Some(p) => load_corpus_file(p)?,
+                None => load_corpus(),
+            };
+            (TrainText::Inline(split_text(&text, run.split_config()).map_err(|e| e.to_string())?), None)
+        }
+    };
+    run.validate()?;
+    let architecture = architecture.unwrap_or_default();
+    let fit = raw.fit_text(preprocess)?;
+    let (mut gpt, tok) = new_model(&fit, &run, architecture, preprocess.is_some_and(|p| p.byte_level))?;
+    drop(fit);
+    let cache = save.clone().unwrap_or_else(|| PathBuf::from("diloco.bin"));
+    let split = encode_split_cached(&tok, &raw, &cache)?;
+    let data_fingerprint = raw.fingerprint();
+    drop(raw);
+    let n = gpt.collect_params().len();
+    let fingerprint = format!(
+        "{:016x}",
+        fingerprint_bytes(
+            format!(
+                "diloco\n{}\n{}\nworld={world} steps={steps} batch={} seed={} lr={} clip={} diloco={:016x}\ndata={data_fingerprint:016x} vocab={}\n",
+                auralis::manifest::build_revision(),
+                architecture.line(),
+                run.batch_size,
+                run.seed,
+                run.learning_rate,
+                run.grad_clip_norm,
+                dcfg.fingerprint(),
+                tok.vocab_size(),
+            )
+            .as_bytes()
+        )
+    );
+    let net = NetConfig { world, fingerprint: fingerprint.clone(), timeout: Duration::from_secs(3600) };
+    println!(
+        "diloco | role={role} world={world} steps={steps} inner={} outer_lr={} outer_momentum={} batch={} lr={} params={n} train_tokens={} fingerprint={fingerprint} key={}",
+        dcfg.inner_steps,
+        dcfg.outer_lr,
+        dcfg.outer_momentum,
+        run.batch_size,
+        run.learning_rate,
+        split.train.len(),
+        key.public_hex()
+    );
+
+    let mut ws = TrainWorkspace::new(&gpt);
+    let inner = match device.as_str() {
+        "" | "cpu" => Inner::Host,
+        "gpu" => {
+            #[cfg(feature = "gpu")]
+            {
+                let info = ws.use_gpu(&gpt)?;
+                println!("device | gpu name={:?} backend={} resident=on", info.name, info.backend);
+                Inner::Resident
+            }
+            #[cfg(not(feature = "gpu"))]
+            return Err("--device gpu: este binario se compiló sin --features gpu".into());
+        }
+        other => return Err(format!("--device {other:?}: usa cpu o gpu")),
+    };
+
+    let transport = net_transport("diloco", role, end, &key, &net)?;
+    // A round can take minutes of compute: the receive timeout covers it.
+    let mut comm = Communicator::new(transport, Duration::from_secs(3600)).map_err(|e| e.to_string())?;
+    let rank = comm.rank();
+    let mut adam = Adam::new(n, run.learning_rate);
+    let start = Instant::now();
+    let mut save_error = None;
+    let outer = auralis::diloco::train(
+        &mut comm,
+        &mut gpt,
+        &mut adam,
+        &mut ws,
+        &split.train,
+        run.train_config(),
+        &dcfg,
+        steps,
+        inner,
+        |r| {
+            let tokens = r.inner_steps as f64 * (run.batch_size * architecture.block) as f64;
+            println!(
+                "diloco | rank={rank} round={} steps={}/{steps} loss={:.4} delta_norm={:.4} tok_s={:.0} comm_ms={:.0} comm_mb={:.1} params={:016x}",
+                r.stats.round,
+                r.steps_done,
+                r.mean_loss,
+                r.stats.delta_norm,
+                tokens / (r.compute_nanos as f64 / 1e9).max(1e-9),
+                r.stats.comm_nanos as f64 / 1e6,
+                r.stats.comm_bytes as f64 / 1e6,
+                r.stats.params_fingerprint,
+            );
+        },
+    )?;
+    // The global parameters are in gpt (identical on every rank).
+    if rank == 0 {
+        if let Some(path) = save.as_deref() {
+            if let Err(e) = checkpoint::save(path, &gpt, &tok) {
+                save_error = Some(format!("{}: {e}", path.display()));
+            } else {
+                println!("diloco | checkpoint {}", path.display());
+            }
+        }
+    }
+    println!(
+        "diloco | rank={rank} done rounds={} params_fingerprint={:016x} seconds={:.1}",
+        outer.rounds,
+        params_fingerprint(&outer.global),
+        start.elapsed().as_secs_f64()
+    );
+    save_error.map_or(Ok(()), Err)
+}
+
+#[cfg(not(feature = "net"))]
+fn run_diloco(_args: &[String]) -> Result<(), String> {
+    Err("esta compilación no trae la red: cargo build --release --features net".into())
 }
 
 #[cfg(not(feature = "net"))]
@@ -2882,6 +3100,12 @@ fn main() {
         }
         Some("check") => run_check(),
         Some("bpe") => run_bpe(),
+        Some("diloco") => {
+            if let Err(e) = run_diloco(&args[2..]) {
+                eprintln!("diloco | error: {e}");
+                std::process::exit(2);
+            }
+        }
         Some("dp-net") => {
             if let Err(e) = run_dp_net(&args[2..]) {
                 eprintln!("dp_net | error: {e}");
