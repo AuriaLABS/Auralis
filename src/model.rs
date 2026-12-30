@@ -1478,6 +1478,27 @@ impl Gpt {
         grads: &mut [f32],
         workspace: &mut BackwardWorkspace,
     ) -> f32 {
+        self.backward_into_reuse_weighted(x, y, None, grads, workspace)
+    }
+
+    /// Like [`Gpt::backward_into_reuse`], with an optional weight per
+    /// position: the loss is `Σ wᵢ·CEᵢ / Σ wᵢ` (supervised fine-tuning
+    /// trains only on the assistant's tokens with weights 0/1). `None` is
+    /// the plain mean, bit for bit. Weights must be finite, non-negative and
+    /// not all zero.
+    pub(crate) fn backward_into_reuse_weighted(
+        &self,
+        x: &[usize],
+        y: &[usize],
+        weights: Option<&[f32]>,
+        grads: &mut [f32],
+        workspace: &mut BackwardWorkspace,
+    ) -> f32 {
+        if let Some(w) = weights {
+            assert_eq!(w.len(), x.len());
+            assert!(w.iter().all(|v| v.is_finite() && *v >= 0.0));
+            assert!(w.iter().any(|v| *v > 0.0), "all position weights are zero");
+        }
         assert_eq!(x.len(), y.len());
         assert!(!x.is_empty() && x.len() <= self.cfg.block);
         assert_eq!(grads.len(), self.param_count());
@@ -1510,10 +1531,18 @@ impl Gpt {
             }
             let target = start + y[i];
             let p = dlogits[target].max(1e-20);
-            loss -= p.ln();
             dlogits[target] -= 1.0;
+            match weights {
+                None => loss -= p.ln(),
+                Some(w) => {
+                    loss -= w[i] * p.ln();
+                    for g in &mut dlogits[start..end] {
+                        *g *= w[i];
+                    }
+                }
+            }
         }
-        let inv_t = 1.0 / t as f32;
+        let inv_t = 1.0 / weights.map_or(t as f32, |w| w.iter().sum::<f32>());
         loss *= inv_t;
         for g in &mut dlogits {
             *g *= inv_t;

@@ -14,3 +14,5 @@ data/c2-parquet/
 data/c2-*/
 __pycache__/
 *.pyc
+data/sft-cache/
+data/sft/c3a-es.jsonl

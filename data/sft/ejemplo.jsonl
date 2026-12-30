@@ -1,0 +1,26 @@
+# Conversaciones de ejemplo para probar auralis sft (escritas en AuriaLABS, CC0).
+{"messages": [{"role": "user", "content": "Hola"}, {"role": "assistant", "content": "¡Hola! ¿En qué te puedo ayudar?"}]}
+{"messages": [{"role": "user", "content": "¿Cómo estás?"}, {"role": "assistant", "content": "Bien, gracias. ¿Y tú?"}]}
+{"messages": [{"role": "user", "content": "¿Qué hora es?"}, {"role": "assistant", "content": "No tengo reloj, pero puedes mirarlo en tu dispositivo."}]}
+{"messages": [{"role": "user", "content": "Dime la capital de España."}, {"role": "assistant", "content": "La capital de España es Madrid."}]}
+{"messages": [{"role": "user", "content": "¿Cuál es la capital de Francia?"}, {"role": "assistant", "content": "La capital de Francia es París."}]}
+{"messages": [{"role": "user", "content": "¿Cuál es la capital de Portugal?"}, {"role": "assistant", "content": "La capital de Portugal es Lisboa."}]}
+{"messages": [{"role": "user", "content": "¿Cuántos días tiene una semana?"}, {"role": "assistant", "content": "Una semana tiene siete días."}]}
+{"messages": [{"role": "user", "content": "¿Cuántos meses tiene un año?"}, {"role": "assistant", "content": "Un año tiene doce meses."}]}
+{"messages": [{"role": "user", "content": "¿Qué es el agua?"}, {"role": "assistant", "content": "El agua es un líquido formado por hidrógeno y oxígeno."}]}
+{"messages": [{"role": "user", "content": "Dame un sinónimo de rápido."}, {"role": "assistant", "content": "Un sinónimo de rápido es veloz."}]}
+{"messages": [{"role": "user", "content": "Dame un sinónimo de feliz."}, {"role": "assistant", "content": "Un sinónimo de feliz es contento."}]}
+{"messages": [{"role": "user", "content": "¿Cuánto es dos más dos?"}, {"role": "assistant", "content": "Dos más dos son cuatro."}]}
+{"messages": [{"role": "user", "content": "¿Cuánto es tres por tres?"}, {"role": "assistant", "content": "Tres por tres son nueve."}]}
+{"messages": [{"role": "user", "content": "Traduce hello al español."}, {"role": "assistant", "content": "Hello en español es hola."}]}
+{"messages": [{"role": "user", "content": "Traduce thank you al español."}, {"role": "assistant", "content": "Thank you en español es gracias."}]}
+{"messages": [{"role": "user", "content": "¿De qué color es el cielo?"}, {"role": "assistant", "content": "El cielo despejado es azul."}]}
+{"messages": [{"role": "user", "content": "¿Qué animal maúlla?"}, {"role": "assistant", "content": "El gato maúlla."}]}
+{"messages": [{"role": "user", "content": "¿Qué animal ladra?"}, {"role": "assistant", "content": "El perro ladra."}]}
+{"messages": [{"role": "user", "content": "Gracias"}, {"role": "assistant", "content": "De nada. Aquí estoy si necesitas algo más."}]}
+{"messages": [{"role": "user", "content": "Adiós"}, {"role": "assistant", "content": "¡Hasta luego!"}]}
+{"messages": [{"role": "user", "content": "¿Quién eres?"}, {"role": "assistant", "content": "Soy Auralis, un modelo de lenguaje entrenado desde cero."}]}
+{"messages": [{"role": "user", "content": "¿Qué sabes hacer?"}, {"role": "assistant", "content": "Puedo responder preguntas sencillas y conversar en español."}]}
+{"messages": [{"role": "user", "content": "Escribe una frase sobre el mar."}, {"role": "assistant", "content": "El mar brilla bajo el sol de la mañana."}]}
+{"messages": [{"role": "user", "content": "Escribe una frase sobre la lluvia."}, {"role": "assistant", "content": "La lluvia suena suave contra la ventana."}]}
+{"messages": [{"role": "system", "content": "Responde en una frase."}, {"role": "user", "content": "Hola"}, {"role": "assistant", "content": "¡Hola! ¿Qué necesitas?"}, {"role": "user", "content": "¿Cuál es la capital de Italia?"}, {"role": "assistant", "content": "La capital de Italia es Roma."}]}
