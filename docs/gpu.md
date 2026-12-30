@@ -119,11 +119,20 @@ entrenamiento solo se bajan los pesos cada 20 pasos y todo al final.
 ### Varios buffers y modelos de tamaño C2
 
 Un buffer de almacenamiento admite como mucho 2 GiB en la RTX 3060, y un paso
-de C2 necesita más. El paso se reparte en hasta 4 buffers (`GPU_MAX_BUFFERS`):
-los shaders leen y escriben con `ld`/`st`, que eligen el buffer con los 3
-bits altos del offset. Ningún tensor cruza buffers, y lo que toca el host
-(parámetros, gradientes, momentos de Adam, norma y pérdidas) va en el buffer
-0. Si falta memoria, `GpuTrainer::new` devuelve un error, no un pánico.
+de C2 necesita más. El paso se reparte en hasta 7 buffers (`GPU_MAX_BUFFERS`;
+con el de enteros son los 8 que wgpu deja enlazar por etapa): los shaders
+leen y escriben con `ld`/`st`, que eligen el buffer con los 3 bits altos del
+offset. Ningún tensor cruza buffers. Si falta memoria, `GpuTrainer::new`
+devuelve un error, no un pánico.
+
+Los parámetros empiezan siempre en el buffer 0. Si parámetros, gradientes y
+los dos momentos de Adam caben juntos (16 bytes por parámetro: hasta unos
+130 M), van uno tras otro en el buffer 0, como hasta ahora. Si no, los
+gradientes y cada momento ocupan un buffer propio desde su primer elemento,
+así que el gradiente del parámetro `s` sigue en `s + gp`. Los kernels y su
+orden no cambian: `split_state_layout_gives_the_same_bits` exige los mismos
+bits en gradientes, pasos de Adam y estado descargado. El límite pasa a ser
+que los parámetros quepan en un buffer: unos 500 M en f32.
 
 La atención usa un kernel `bmm`: las seis operaciones (Q·Kᵀ, dO·Vᵀ, P·V,
 dS·K, dSᵀ·Q, Pᵀ·dO) como productos por (batch, cabeza) con los tiles de la

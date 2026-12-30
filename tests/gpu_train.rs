@@ -136,7 +136,7 @@ fn gpu_step_matches_cpu_over_several_buffers() {
     }
     let buffers = compare_with_cap(cfg, 4, 24, Some(cap)).unwrap();
     assert!(buffers >= 3, "con buffers de {cap} elementos se usaron {buffers}");
-    // Too small for parameters, gradients and Adam together: refused.
+    // Too small even for the parameters alone: refused.
     assert!(GpuTrainer::with_buffer_cap(&ctx, &gpt, 4, 24, Some(1024)).is_err());
 }
 
@@ -245,4 +245,51 @@ fn prefetching_matmul_gives_the_same_bits() {
     // And the prefetching path against the CPU, within the tolerances.
     let cfg = Config { vocab: 300, n_embd: 128, n_head: 4, n_layer: 1, block: 150, n_ff: 384 };
     compare_with(cfg, 2, 150, GpuTrainerOptions { matmul_big_min_tiles: 1, matmul_prefetch: true, ..Default::default() });
+}
+
+/// Large models: when parameters, gradients and Adam's moments do not fit in
+/// one buffer, the gradients and each moment get a buffer of their own. The
+/// same kernels run in the same order, so the gradients, a few resident
+/// Adam steps and the downloaded state are bit for bit those of the
+/// one-buffer layout.
+#[test]
+fn split_state_layout_gives_the_same_bits() {
+    use auralis::gpu_train::GpuAdamStep;
+    let cfg = Config { vocab: 37, n_embd: 40, n_head: 5, n_layer: 2, block: 24, n_ff: 72 };
+    let Some(ctx) = context() else { return };
+    let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
+    let params = gpt.collect_params().len() as u64;
+    let one = GpuTrainer::new(&ctx, &gpt, 4, 24).unwrap();
+    // Room for the parameters and some activations, not for 4 × params.
+    let split = GpuTrainer::with_buffer_cap(&ctx, &gpt, 4, 24, Some(params * 3)).unwrap();
+    assert_eq!(one.memory().0, 1);
+    assert!(split.memory().0 >= 4, "{} buffers", split.memory().0);
+
+    let b = batch(cfg, 4, 24, 7);
+    let (l1, g1) = one.loss_and_grads(&b.inputs, &b.targets).unwrap();
+    let (l2, g2) = split.loss_and_grads(&b.inputs, &b.targets).unwrap();
+    assert_eq!(l1.to_bits(), l2.to_bits());
+    assert!(g1.iter().zip(&g2).all(|(x, y)| x.to_bits() == y.to_bits()), "gradientes");
+
+    for t in 1..=3i32 {
+        let step = GpuAdamStep {
+            learning_rate: 3e-3,
+            beta1: 0.9,
+            beta2: 0.999,
+            eps: 1e-8,
+            bias1: 1.0 - 0.9f32.powi(t),
+            bias2: 1.0 - 0.999f32.powi(t),
+            clip: 0.5,
+            prefix_len: 0,
+            prefix_lr_scale: 1.0,
+        };
+        let b = batch(cfg, 4, 24, 100 + t as u64);
+        let a = one.train_step_resident(&b.inputs, &b.targets, step).unwrap();
+        let c = split.train_step_resident(&b.inputs, &b.targets, step).unwrap();
+        assert_eq!((a.0.to_bits(), a.1.to_bits()), (c.0.to_bits(), c.1.to_bits()), "paso {t}");
+    }
+    let (p1, m1, v1) = one.download_state().unwrap();
+    let (p2, m2, v2) = split.download_state().unwrap();
+    let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+    assert!(same(&p1, &p2) && same(&m1, &m2) && same(&v1, &v2), "estado tras Adam");
 }
