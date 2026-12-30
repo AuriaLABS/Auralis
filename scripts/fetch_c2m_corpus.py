@@ -253,11 +253,20 @@ def build_manifest(args, by_lang):
     if not binary.is_file():
         log(f"sin {binary}: no se escribe el manifest. Compílalo y repite con --manifest-only.")
         return
-    if MANIFEST.exists():
-        MANIFEST.unlink()
-    mix = ", ".join(f"{lang} {chars / 1e6:.0f} M" for lang, chars in by_lang.items()) or "data/c2m-sources.tsv"
+    name = getattr(args, "name", "c2-multi")
+    tokenizer = getattr(args, "tokenizer", "bpe")
+    manifest = DATA / f"{name}.dataset"
+    mix = ", ".join(f"{lang} {chars / 1e6:.0f} M" for lang, chars in by_lang.items())
+    if not mix and manifest != MANIFEST and MANIFEST.exists():
+        # The same shards as c2-multi: keep its characters per language.
+        for line in MANIFEST.read_text(encoding="utf-8").splitlines():
+            if line.startswith("source=") and "caracteres:" in line:
+                mix = line.split("caracteres:", 1)[1].strip()
+    mix = mix or "data/c2m-sources.tsv"
+    if manifest.exists():
+        manifest.unlink()
     command = [
-        str(binary), "dataset", "build", "c2-multi", str(MANIFEST),
+        str(binary), "dataset", "build", name, str(manifest),
         "--source", "Wikipedia (wikimedia/wikipedia 20231101: es, en, pt, fr, it, ca, gl), "
                     "FineWeb-2 (spa, por, fra, ita, cat y glg_Latn) y FineWeb (sample/10BT, inglés), "
                     f"en revisiones fijadas: data/c2m-sources.tsv (scripts/fetch_c2m_corpus.py); caracteres: {mix}",
@@ -272,9 +281,10 @@ def build_manifest(args, by_lang):
         "--split", "0.98,0.01",
         "--bpe-merges", str(args.bpe_merges),
         "--bpe-fit-chars", str(args.bpe_fit_chars),
+        "--tokenizer", tokenizer,
     ] + [f"c2m/{i:04d}.txt" for i in range(SHARD_COUNT)]
     subprocess.run(command, check=True)
-    log(f"manifest {MANIFEST.name}")
+    log(f"manifest {manifest.name}")
 
 
 def main():
@@ -283,6 +293,9 @@ def main():
     parser.add_argument("--only", default="", help="solo estas lenguas, separadas por comas")
     parser.add_argument("--bpe-merges", type=int, default=4000)
     parser.add_argument("--bpe-fit-chars", type=int, default=200_000_000)
+    parser.add_argument("--tokenizer", choices=["bpe", "bytebpe"], default="bpe",
+                        help="bytebpe: BPE sobre bytes (C3); con --manifest-only y --name, sobre los mismos shards")
+    parser.add_argument("--name", default="c2-multi", help="nombre del manifest (data/NOMBRE.dataset)")
     parser.add_argument("--bin", default=str(ROOT / "target" / "release" /
                                              ("auralis.exe" if os.name == "nt" else "auralis")))
     parser.add_argument("--keep-parquet", action="store_true")

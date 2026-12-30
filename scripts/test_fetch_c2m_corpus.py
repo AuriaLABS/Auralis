@@ -168,6 +168,18 @@ class FetchC2mTest(unittest.TestCase):
         self.assertIn("FineWeb", manifest)
         subprocess.run([binary, "dataset", "verify", str(fetch.MANIFEST)], check=True,
                        stdout=subprocess.DEVNULL, cwd=fetch.DATA.parent)
+        # A second manifest over the same shards with the BPE over bytes of C3
+        # keeps c2-multi's characters per language and leaves c2-multi alone.
+        before = fetch.MANIFEST.read_text()
+        args = argparse.Namespace(bin=binary, bpe_merges=60, bpe_fit_chars=2000, name="c2-multi-32k", tokenizer="bytebpe")
+        fetch.build_manifest(args, {})
+        other = (fetch.DATA / "c2-multi-32k.dataset").read_text()
+        self.assertIn("name=c2-multi-32k", other)
+        self.assertIn("preprocess=bytebpe merges=60", other)
+        self.assertIn(before.split("caracteres:", 1)[1].split("\n", 1)[0], other)
+        self.assertEqual(fetch.MANIFEST.read_text(), before)
+        subprocess.run([binary, "dataset", "verify", str(fetch.DATA / "c2-multi-32k.dataset")], check=True,
+                       stdout=subprocess.DEVNULL, cwd=fetch.DATA.parent)
 
 
 if __name__ == "__main__":
