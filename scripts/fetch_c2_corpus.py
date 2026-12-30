@@ -320,11 +320,14 @@ def build_manifest(args, stats):
     if not binary.is_file():
         log(f"sin {binary}: no se escribe el manifest. Compílalo y repite con --manifest-only.")
         return
-    if MANIFEST.exists():
-        MANIFEST.unlink()
+    name = getattr(args, "name", "c2-es")
+    tokenizer = getattr(args, "tokenizer", "bpe")
+    manifest = DATA / f"{name}.dataset"
+    if manifest.exists():
+        manifest.unlink()
     wiki, web = stats.get("wiki", (0,)), stats.get("web", (0,))
     command = [
-        str(binary), "dataset", "build", "c2-es", str(MANIFEST),
+        str(binary), "dataset", "build", name, str(manifest),
         "--source", "Wikipedia en español (wikimedia/wikipedia 20231101.es) y FineWeb-2 spa_Latn "
                     "(HuggingFaceFW/fineweb-2), en revisiones fijadas: data/c2-sources.tsv "
                     "(scripts/fetch_c2_corpus.py)",
@@ -340,9 +343,10 @@ def build_manifest(args, stats):
         "--split", "0.98,0.01",
         "--bpe-merges", str(args.bpe_merges),
         "--bpe-fit-chars", str(args.bpe_fit_chars),
+        "--tokenizer", tokenizer,
     ] + [f"c2/{i:04d}.txt" for i in range(SHARD_COUNT)]
     subprocess.run(command, check=True)
-    log(f"manifest {MANIFEST.name} (wiki {wiki[0] / 1e6:.0f} M, web {web[0] / 1e6:.0f} M caracteres)")
+    log(f"manifest {manifest.name} (wiki {wiki[0] / 1e6:.0f} M, web {web[0] / 1e6:.0f} M caracteres)")
 
 
 def main():
@@ -361,6 +365,9 @@ def main():
     parser.add_argument("--keep-parquet", action="store_true", help="no borrar los parquet descargados")
     parser.add_argument("--refresh", action="store_true", help="tomar la revisión actual de cada fuente")
     parser.add_argument("--manifest-only", action="store_true", help="solo escribir el manifest")
+    parser.add_argument("--tokenizer", choices=["bpe", "bytebpe"], default="bpe",
+                        help="bytebpe: BPE sobre bytes (C3); con --manifest-only y --name, sobre los mismos shards")
+    parser.add_argument("--name", default="c2-es", help="nombre del manifest (data/NOMBRE.dataset)")
     args = parser.parse_args()
     if sys.version_info < (3, 10):
         raise SystemExit("Se necesita Python 3.10 o posterior.")
