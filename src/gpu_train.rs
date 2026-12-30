@@ -981,6 +981,54 @@ struct LayerActs {
     ff_act: u32,
 }
 
+/// Estimated work of one dispatch, in FLOP-equivalents, to cut a step into
+/// submissions ([`SUBMIT_FLOP`]). Products count `2·rows·inner·cols` (times
+/// batch·heads for `bmm`); the per-row attention kernels, about ten times
+/// slower per FLOP on an RTX 3060, count ten times; the rest is cheap.
+fn op_cost(op: &Op) -> f64 {
+    let [a, b, c, ..] = op.uniform;
+    match op.kernel {
+        Kernel::Matmul | Kernel::MatmulBig | Kernel::MatmulBigPf => 2.0 * a as f64 * b as f64 * c as f64,
+        Kernel::Bmm => 2.0 * a as f64 * b as f64 * c as f64 * op.groups.2 as f64,
+        Kernel::AttnFwd | Kernel::AttnBwdQ => {
+            // uniform a = [batch, t, heads, head_dim]
+            let [batch, t, heads, hd] = [a, b, c, op.uniform[3]].map(|x| x as f64);
+            20.0 * batch * heads * t * t * hd
+        }
+        _ => 0.0,
+    }
+}
+
+/// Work per submission (FLOP-equivalents of [`op_cost`]): about a tenth of
+/// a second on an RTX 3060. Windows resets a GPU whose submission runs for
+/// more than about two seconds (TDR); a whole step of a 369 M model does.
+/// `AURALIS_GPU_SUBMIT_GFLOP` overrides it.
+pub const SUBMIT_FLOP: f64 = 250e9;
+
+/// Where to cut `ops` into submissions of at most `budget` work (each with
+/// at least one dispatch): the start of every submission after the first.
+fn submit_cuts(ops: &[Op], budget: f64) -> Vec<usize> {
+    let mut cuts = Vec::new();
+    let mut acc = 0.0;
+    for (i, op) in ops.iter().enumerate() {
+        let c = op_cost(op);
+        if acc > 0.0 && acc + c > budget {
+            cuts.push(i);
+            acc = 0.0;
+        }
+        acc += c;
+    }
+    cuts
+}
+
+fn submit_budget() -> f64 {
+    std::env::var("AURALIS_GPU_SUBMIT_GFLOP")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+        .filter(|&g| g > 0.0)
+        .map_or(SUBMIT_FLOP, |g| g * 1e9)
+}
+
 /// Storage buffers the step's tensors can spread over (bindings 0..4).
 pub const GPU_MAX_BUFFERS: usize = 7;
 /// Elements one buffer can address: the low 29 bits of an offset.
@@ -1066,6 +1114,8 @@ pub struct GpuTrainerOptions {
     /// `None`: when the activations of all layers would pass
     /// [`RECOMPUTE_AUTO_BYTES`]. `AURALIS_GPU_RECOMPUTE=0|1` forces it.
     pub recompute: Option<bool>,
+    /// Work per submission ([`SUBMIT_FLOP`] by default).
+    pub submit_flop: Option<f64>,
 }
 
 /// Above this many bytes of per-layer activations, [`GpuTrainerOptions`]
@@ -1084,6 +1134,7 @@ impl Default for GpuTrainerOptions {
                 Ok("0") => Some(false),
                 _ => None,
             },
+            submit_flop: None,
         }
     }
 }
@@ -1100,6 +1151,8 @@ pub struct GpuTrainer {
     /// Offset of the gradients (`gp`: the gradient of slot s is at s + gp).
     grads: u32,
     recompute: bool,
+    /// Indices of `ops` where a new submission starts ([`submit_cuts`]).
+    cuts: Vec<usize>,
     buffers: usize,
     total_bytes: u64,
     ints: wgpu::Buffer,
@@ -1630,6 +1683,7 @@ impl GpuTrainer {
             mems,
             grads: gp,
             recompute,
+            cuts: submit_cuts(&ops, options.submit_flop.unwrap_or_else(submit_budget)),
             buffers,
             total_bytes,
             ints,
@@ -1717,16 +1771,52 @@ impl GpuTrainer {
         Ok(())
     }
 
-    fn encode_step(&self, enc: &mut wgpu::CommandEncoder) {
-        // Gradients are accumulated with +=, so they start at zero.
-        let (gb, go) = self.at(self.grads);
-        enc.clear_buffer(gb, go, Some((self.params * 4) as u64));
-        let mut pass = enc.begin_compute_pass(&Default::default());
-        for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
-            pass.set_pipeline(&self.pipelines[op.kernel as usize]);
-            pass.set_bind_group(0, bg, &[]);
-            pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
+    /// Submits `self.ops[range]` cut at [`Self::cuts`]: `pre` runs on the
+    /// first encoder before its dispatches and `post` on the last one after
+    /// them. The queue keeps the order, so the result is that of one
+    /// submission; only no submission runs long enough for a GPU reset.
+    fn submit_ops(
+        &self,
+        range: std::ops::Range<usize>,
+        pre: impl FnOnce(&mut wgpu::CommandEncoder),
+        post: impl FnOnce(&mut wgpu::CommandEncoder),
+    ) {
+        let mut bounds = vec![range.start];
+        bounds.extend(self.cuts.iter().copied().filter(|&c| c > range.start && c < range.end));
+        bounds.push(range.end);
+        let (mut pre, mut post) = (Some(pre), Some(post));
+        for (k, w) in bounds.windows(2).enumerate() {
+            let mut enc = self.device.create_command_encoder(&Default::default());
+            if let Some(f) = pre.take() {
+                f(&mut enc);
+            }
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                for (op, bg) in self.ops[w[0]..w[1]].iter().zip(&self.bind_groups[w[0]..w[1]]) {
+                    pass.set_pipeline(&self.pipelines[op.kernel as usize]);
+                    pass.set_bind_group(0, bg, &[]);
+                    pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
+                }
+            }
+            if k + 2 == bounds.len() {
+                if let Some(f) = post.take() {
+                    f(&mut enc);
+                }
+            }
+            self.queue.submit([enc.finish()]);
         }
+    }
+
+    /// The whole step (forward and backward, gradients from zero), then `post`.
+    fn submit_step(&self, post: impl FnOnce(&mut wgpu::CommandEncoder)) {
+        let (gb, go) = self.at(self.grads);
+        // Gradients are accumulated with +=, so they start at zero.
+        self.submit_ops(0..self.ops.len(), |enc| enc.clear_buffer(gb, go, Some((self.params * 4) as u64)), post);
+    }
+
+    /// Submissions a whole step is cut into.
+    pub fn submissions(&self) -> usize {
+        self.cuts.len() + 1
     }
 
     /// Mean minibatch loss and mean parameter gradient, as
@@ -1738,18 +1828,12 @@ impl GpuTrainer {
     ) -> Result<(f32, Vec<f32>), GpuError> {
         self.upload_batch(inputs, targets)?;
         let rows = self.batch * self.t;
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        self.encode_step(&mut enc);
         let (gb, go) = self.at(self.grads);
-        enc.copy_buffer_to_buffer(gb, go, &self.readback, 0, (self.params * 4) as u64);
-        enc.copy_buffer_to_buffer(
-            self.at(self.loss_off).0,
-            self.at(self.loss_off).1,
-            &self.readback,
-            (self.params * 4) as u64,
-            (rows * 4) as u64,
-        );
-        self.queue.submit([enc.finish()]);
+        let (lb, lo) = self.at(self.loss_off);
+        self.submit_step(|enc| {
+            enc.copy_buffer_to_buffer(gb, go, &self.readback, 0, (self.params * 4) as u64);
+            enc.copy_buffer_to_buffer(lb, lo, &self.readback, (self.params * 4) as u64, (rows * 4) as u64);
+        });
         let data = read_back(&self.device, &self.readback)?;
         let grads = data[..self.params].to_vec();
         // Per-sequence means, then the batch mean: the CPU definition.
@@ -1772,17 +1856,10 @@ impl GpuTrainer {
     pub fn sequence_losses(&self, inputs: &[Vec<usize>], targets: &[Vec<usize>]) -> Result<Vec<f32>, GpuError> {
         self.upload_batch(inputs, targets)?;
         let rows = self.batch * self.t;
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            for (op, bg) in self.ops[..self.forward_ops].iter().zip(&self.bind_groups) {
-                pass.set_pipeline(&self.pipelines[op.kernel as usize]);
-                pass.set_bind_group(0, bg, &[]);
-                pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
-            }
-        }
-        enc.copy_buffer_to_buffer(self.at(self.loss_off).0, self.at(self.loss_off).1, &self.small_readback, 0, (rows * 4) as u64);
-        self.queue.submit([enc.finish()]);
+        let (lb, lo) = self.at(self.loss_off);
+        self.submit_ops(0..self.forward_ops, |_| {}, |enc| {
+            enc.copy_buffer_to_buffer(lb, lo, &self.small_readback, 0, (rows * 4) as u64);
+        });
         let data = read_back(&self.device, &self.small_readback)?;
         Ok((0..self.batch)
             .map(|s| data[s * self.t..(s + 1) * self.t].iter().sum::<f32>() / self.t as f32)
@@ -1802,9 +1879,7 @@ impl GpuTrainer {
         let mut times = Vec::with_capacity(steps as usize);
         for _ in 0..steps {
             let start = std::time::Instant::now();
-            let mut enc = self.device.create_command_encoder(&Default::default());
-            self.encode_step(&mut enc);
-            self.queue.submit([enc.finish()]);
+            self.submit_step(|_| {});
             crate::gpu_wgpu::wait_gpu(&self.device)?;
             times.push(start.elapsed().as_secs_f64());
         }
@@ -1869,19 +1944,20 @@ impl GpuTrainer {
         u[6] = step.prefix_lr_scale.to_bits();
         self.queue.write_buffer(&self.adam_uniform, 0, bytemuck::cast_slice(&u));
         let rows = self.batch * self.t;
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        self.encode_step(&mut enc);
-        {
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            for (op, bg) in self.opt_ops.iter().zip(&self.opt_bind_groups) {
-                pass.set_pipeline(&self.pipelines[op.kernel as usize]);
-                pass.set_bind_group(0, bg, &[]);
-                pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
+        let (lb, lo) = self.at(self.loss_off);
+        let (nb, no) = self.at(self.norm2);
+        self.submit_step(|enc| {
+            {
+                let mut pass = enc.begin_compute_pass(&Default::default());
+                for (op, bg) in self.opt_ops.iter().zip(&self.opt_bind_groups) {
+                    pass.set_pipeline(&self.pipelines[op.kernel as usize]);
+                    pass.set_bind_group(0, bg, &[]);
+                    pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
+                }
             }
-        }
-        enc.copy_buffer_to_buffer(self.at(self.loss_off).0, self.at(self.loss_off).1, &self.small_readback, 0, (rows * 4) as u64);
-        enc.copy_buffer_to_buffer(self.at(self.norm2).0, self.at(self.norm2).1, &self.small_readback, (rows * 4) as u64, 4);
-        self.queue.submit([enc.finish()]);
+            enc.copy_buffer_to_buffer(lb, lo, &self.small_readback, 0, (rows * 4) as u64);
+            enc.copy_buffer_to_buffer(nb, no, &self.small_readback, (rows * 4) as u64, 4);
+        });
         let data = read_back(&self.device, &self.small_readback)?;
         let mut loss = 0.0f32;
         for s in 0..self.batch {

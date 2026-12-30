@@ -345,3 +345,36 @@ fn recomputed_activations_give_the_same_bits() {
     assert_eq!(l1.to_bits(), l3.to_bits());
     assert!(g1.iter().zip(&g3).all(|(x, y)| x.to_bits() == y.to_bits()), "gradientes con el estado repartido");
 }
+
+/// A step cut into many submissions (to stay under Windows' two-second GPU
+/// reset) runs the same dispatches in the same order: the same bits.
+#[test]
+fn split_submissions_give_the_same_bits() {
+    use auralis::gpu_train::GpuAdamStep;
+    let cfg = Config { vocab: 37, n_embd: 40, n_head: 5, n_layer: 2, block: 24, n_ff: 72 };
+    let Some(ctx) = context() else { return };
+    let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
+    let whole = GpuTrainer::with_options(&ctx, &gpt, 4, 24, GpuTrainerOptions { submit_flop: Some(f64::INFINITY), ..Default::default() }).unwrap();
+    let cut = GpuTrainer::with_options(&ctx, &gpt, 4, 24, GpuTrainerOptions { submit_flop: Some(1.0), ..Default::default() }).unwrap();
+    assert_eq!(whole.submissions(), 1);
+    assert!(cut.submissions() > 20, "{}", cut.submissions());
+    let b = batch(cfg, 4, 24, 7);
+    let (l1, g1) = whole.loss_and_grads(&b.inputs, &b.targets).unwrap();
+    let (l2, g2) = cut.loss_and_grads(&b.inputs, &b.targets).unwrap();
+    assert_eq!(l1.to_bits(), l2.to_bits());
+    assert!(g1.iter().zip(&g2).all(|(x, y)| x.to_bits() == y.to_bits()));
+    let s1 = whole.sequence_losses(&b.inputs, &b.targets).unwrap();
+    let s2 = cut.sequence_losses(&b.inputs, &b.targets).unwrap();
+    assert!(s1.iter().zip(&s2).all(|(x, y)| x.to_bits() == y.to_bits()));
+    for t in 1..=2i32 {
+        let step = GpuAdamStep { learning_rate: 3e-3, beta1: 0.9, beta2: 0.999, eps: 1e-8,
+            bias1: 1.0 - 0.9f32.powi(t), bias2: 1.0 - 0.999f32.powi(t), clip: 0.5, prefix_len: 0, prefix_lr_scale: 1.0 };
+        let x = whole.train_step_resident(&b.inputs, &b.targets, step).unwrap();
+        let y = cut.train_step_resident(&b.inputs, &b.targets, step).unwrap();
+        assert_eq!((x.0.to_bits(), x.1.to_bits()), (y.0.to_bits(), y.1.to_bits()));
+    }
+    let (p1, m1, v1) = whole.download_state().unwrap();
+    let (p2, m2, v2) = cut.download_state().unwrap();
+    let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+    assert!(same(&p1, &p2) && same(&m1, &m2) && same(&v1, &v2));
+}

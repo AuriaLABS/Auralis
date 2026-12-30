@@ -180,6 +180,21 @@ Se activa solo cuando las activaciones de todas las capas pasarían de
 `RECOMPUTE_AUTO_BYTES` (2 GiB); `AURALIS_GPU_RECOMPUTE=1` o `=0` lo fuerza.
 C1 y C2 no cambian.
 
+### Pasos en varios envíos (límite de Windows)
+
+Windows reinicia la GPU cuando un envío pasa de unos dos segundos (TDR), y
+wgpu lo ve como un dispositivo perdido. Con recomputación, un modelo de 369 M
+cabe en la RTX 3060 (6,1 GB), pero su paso entero en un solo envío lo
+superaba: `Parent device is lost` en `medir_c3` (30 de diciembre de 2026).
+
+El paso se parte en envíos de como mucho `SUBMIT_FLOP` (250 GFLOP
+equivalentes, del orden de una décima de segundo en la 3060): los productos
+cuentan `2·filas·interior·columnas` y los kernels de atención por fila, diez
+veces más lentos por FLOP, cuentan diez veces. La cola mantiene el orden, así
+que el resultado no cambia: `split_submissions_give_the_same_bits` lo exige
+con un envío por operación. `AURALIS_GPU_SUBMIT_GFLOP` cambia el presupuesto,
+y `c2-bench` dice cuántos envíos hace por paso. C1 y C2 caben en uno o dos.
+
 ### Lectura anticipada en `matmul_big` (opcional, por medir)
 
 `matmul_big_pf` es `matmul_big` con dos cambios en las lecturas, no en las
