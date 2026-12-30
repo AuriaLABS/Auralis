@@ -2496,7 +2496,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe\n  auralis bytebpe fit OUT --merges N [--fit-chars N] FILE...\n  auralis bytebpe stats TOK FILE...\n  auralis bytebpe encode TOK TEXTO\n  auralis net keygen FILE | pubkey FILE   (con --features net)\n  auralis dp-net coordinator --listen ADDR --key FILE --authorized FILE [--save CKPT] [--check] [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis dp-net join --connect ADDR --rank R --key FILE --coordinator PUBKEY [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis diloco coordinator --listen ADDR --key FILE --authorized FILE --world N [--steps N] [--inner H] [--outer-lr X] [--outer-momentum X] [--batch B] [--lr X] [--seed N] [--device cpu|gpu] [--dataset FILE|--corpus FILE] [--model-config FILE] [--save CKPT]\n  auralis diloco join --connect ADDR --rank R --key FILE --coordinator PUBKEY --world N [same options]"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis sft CKPT DATA.jsonl --out OUT [--steps N] [--batch B] [--lr X] [--seed N] [--eval-fraction F] [--eval-every N] [--save-every N]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe\n  auralis bytebpe fit OUT --merges N [--fit-chars N] FILE...\n  auralis bytebpe stats TOK FILE...\n  auralis bytebpe encode TOK TEXTO\n  auralis net keygen FILE | pubkey FILE   (con --features net)\n  auralis dp-net coordinator --listen ADDR --key FILE --authorized FILE [--save CKPT] [--check] [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis dp-net join --connect ADDR --rank R --key FILE --coordinator PUBKEY [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis diloco coordinator --listen ADDR --key FILE --authorized FILE --world N [--steps N] [--inner H] [--outer-lr X] [--outer-momentum X] [--batch B] [--lr X] [--seed N] [--device cpu|gpu] [--dataset FILE|--corpus FILE] [--model-config FILE] [--save CKPT]\n  auralis diloco join --connect ADDR --rank R --key FILE --coordinator PUBKEY --world N [same options]"
     );
 }
 
@@ -2925,6 +2925,104 @@ fn run_dp_net(_args: &[String]) -> Result<(), String> {
     Err("esta compilación no trae la red: cargo build --release --features net".into())
 }
 
+/// `auralis sft CKPT DATA.jsonl --out OUT [--steps N] [--batch B] [--lr X]
+/// [--seed N] [--eval-fraction F] [--eval-every N] [--save-every N]`:
+/// supervised fine-tuning on conversations (C3a, docs/sft.md). The loss
+/// counts only the assistant's tokens; the learning rate warms up over the
+/// first 5 % of the steps and then follows a cosine down to a tenth.
+fn run_sft(args: &[String]) -> Result<(), String> {
+    use auralis::sft::{self, SftConfig, SftWorkspace};
+    let ckpt = args.first().ok_or("sft: falta CKPT")?;
+    let data_path = args.get(1).ok_or("sft: falta DATA.jsonl")?;
+    let (mut out, mut steps, mut batch, mut lr, mut seed) = (None, 1000u64, 8usize, 1e-5f32, 0x5f7u64);
+    let (mut eval_fraction, mut eval_every, mut save_every) = (0.05f64, 100u64, 0u64);
+    let mut i = 2;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let v = args.get(i + 1).ok_or_else(|| format!("{flag} requiere un valor"))?;
+        let bad = || format!("{flag}: valor no válido {v:?}");
+        match flag {
+            "--out" => out = Some(PathBuf::from(v)),
+            "--steps" => steps = v.parse().map_err(|_| bad())?,
+            "--batch" => batch = v.parse().map_err(|_| bad())?,
+            "--lr" => lr = v.parse().map_err(|_| bad())?,
+            "--seed" => seed = v.parse().map_err(|_| bad())?,
+            "--eval-fraction" => eval_fraction = v.parse().map_err(|_| bad())?,
+            "--eval-every" => eval_every = v.parse().map_err(|_| bad())?,
+            "--save-every" => save_every = v.parse().map_err(|_| bad())?,
+            other => return Err(format!("sft: opción desconocida {other}")),
+        }
+        i += 2;
+    }
+    let out = out.ok_or("sft: falta --out OUT (no se sobrescribe el checkpoint de partida)")?;
+    if out == Path::new(ckpt) {
+        return Err("sft: --out tiene que ser otro fichero que el checkpoint de partida".into());
+    }
+    if !(lr.is_finite() && lr > 0.0) || batch == 0 || steps == 0 || !(0.0..0.5).contains(&eval_fraction) {
+        return Err("sft: --lr, --batch y --steps tienen que ser positivos y --eval-fraction estar en [0, 0,5)".into());
+    }
+    let (mut gpt, tok) = checkpoint::load(ckpt).map_err(|e| format!("{ckpt}: {e}"))?;
+    let text = fs::read_to_string(data_path).map_err(|e| format!("{data_path}: {e}"))?;
+    let data = sft::load(&text, &tok, gpt.cfg.block)?;
+    let (conversations, truncated, skipped) = (data.conversations, data.truncated, data.skipped);
+    let (train, eval) = data.split_eval(eval_fraction);
+    if train.is_empty() {
+        return Err("sft: no queda ninguna conversación para entrenar".into());
+    }
+    let assistant_tokens: usize = train.iter().map(|s| s.weights.iter().filter(|w| **w > 0.0).count()).sum();
+    println!(
+        "sft | ckpt={ckpt} data={data_path} data_fingerprint={:016x} conversations={conversations} train={} eval={} truncated={truncated} skipped={skipped} assistant_tokens={assistant_tokens} block={} params={}",
+        fingerprint_bytes(text.as_bytes()),
+        train.len(),
+        eval.len(),
+        gpt.cfg.block,
+        gpt.collect_params().len()
+    );
+    drop(text);
+    let threads = auralis::threads::effective_threads(None);
+    let mut ws = SftWorkspace::new(&gpt, threads);
+    let mut adam = Adam::new(gpt.collect_params().len(), lr);
+    let cfg = SftConfig { seed, batch_size: batch, grad_clip_norm: 1.0 };
+    let warmup = (steps / 20).max(1);
+    let eval_line = |gpt: &Gpt, step: u64| {
+        if !eval.is_empty() {
+            println!("sft_eval | step={step} assistant_loss={:.4}", sft::eval_loss(gpt, &eval));
+        }
+    };
+    eval_line(&gpt, 0);
+    let t0 = Instant::now();
+    let mut done_tokens = 0usize;
+    for s in 1..=steps {
+        let rate = if s <= warmup {
+            lr * s as f32 / warmup as f32
+        } else {
+            let p = (s - warmup) as f32 / (steps - warmup).max(1) as f32;
+            lr * (0.1 + 0.9 * 0.5 * (1.0 + (std::f32::consts::PI * p).cos()))
+        };
+        adam.set_learning_rate(rate).map_err(|e| e.to_string())?;
+        let r = sft::step(&mut gpt, &mut adam, &train, cfg, &mut ws)?;
+        done_tokens += r.tokens;
+        if s == 1 || s % 10 == 0 || s == steps {
+            println!(
+                "sft | step={s}/{steps} loss={:.4} grad={:.3} lr={rate:.2e} tok_s={:.0}",
+                r.loss,
+                r.grad_norm,
+                done_tokens as f64 / t0.elapsed().as_secs_f64().max(1e-9)
+            );
+        }
+        if eval_every > 0 && s % eval_every == 0 && s != steps {
+            eval_line(&gpt, s);
+        }
+        if save_every > 0 && s % save_every == 0 && s != steps {
+            checkpoint::save(&out, &gpt, &tok).map_err(|e| format!("{}: {e}", out.display()))?;
+        }
+    }
+    eval_line(&gpt, steps);
+    checkpoint::save(&out, &gpt, &tok).map_err(|e| format!("{}: {e}", out.display()))?;
+    println!("sft | checkpoint {} seconds={:.1}", out.display(), t0.elapsed().as_secs_f64());
+    Ok(())
+}
+
 /// `auralis bytebpe fit OUT --merges N [--fit-chars N] FILE...`: learns a
 /// byte-level BPE on the first `--fit-chars` characters of the files.
 /// `auralis bytebpe stats TOK FILE...`: characters per token of each file.
@@ -3100,6 +3198,12 @@ fn main() {
         }
         Some("check") => run_check(),
         Some("bpe") => run_bpe(),
+        Some("sft") => {
+            if let Err(e) = run_sft(&args[2..]) {
+                eprintln!("sft | error: {e}");
+                std::process::exit(2);
+            }
+        }
         Some("diloco") => {
             if let Err(e) = run_diloco(&args[2..]) {
                 eprintln!("diloco | error: {e}");

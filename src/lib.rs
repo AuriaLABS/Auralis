@@ -11,6 +11,8 @@ pub mod batch;
 pub mod backend;
 pub mod data_parallel;
 pub mod diloco;
+pub mod json;
+pub mod sft;
 pub mod dataset;
 pub mod device;
 pub mod gpu;

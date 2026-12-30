@@ -152,9 +152,10 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
 Sale de C3, sin entrenarlo de cero: el mismo modelo, afinado para conversar y
 seguir instrucciones en el chat.
 
-- **Formato de conversación:** turnos de usuario y de asistente marcados con
-  tokens reservados del tokenizador de C3. El chat, el navegador y la API
-  usan ese mismo formato.
+- **Formato de conversación:** el del chat, un turno por línea
+  (`Usuario: …`, `Auralis: …`, y `Sistema: …` opcional al principio), así no
+  hace falta cambiar el vocabulario de C3. El chat, el navegador y la API usan
+  ese mismo formato. `auralis sft` ya lo entrena ([sft.md](docs/sft.md)).
 - **Afinado supervisado:** pérdida solo sobre las respuestas del asistente,
   con un lr bajo y pocas pasadas, para no perder lo aprendido en C3.
   Reanudable como el resto.
