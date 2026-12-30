@@ -147,6 +147,26 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
   Aquí empiezan a tener sentido de verdad el agente, el ciclo científico y la
   memoria.
 
+## C3a — Asistente sobre C3
+
+Sale de C3, sin entrenarlo de cero: el mismo modelo, afinado para conversar y
+seguir instrucciones en el chat.
+
+- **Formato de conversación:** turnos de usuario y de asistente marcados con
+  tokens reservados del tokenizador de C3. El chat, el navegador y la API
+  usan ese mismo formato.
+- **Afinado supervisado:** pérdida solo sobre las respuestas del asistente,
+  con un lr bajo y pocas pasadas, para no perder lo aprendido en C3.
+  Reanudable como el resto.
+- **Datos:** conversaciones e instrucciones en español con licencia libre,
+  más las que escribamos y revisemos aquí. Llevan manifest y deduplicación
+  contra los de evaluación.
+- **Listón:** un conjunto fijo de instrucciones en español, puntuado con
+  rúbrica, que tiene que mejorar claramente a C3 sin afinar. La pérdida y el
+  `eval-es` no pueden empeorar más que un margen fijado antes de empezar.
+- **Después:** preferencias (por ejemplo, DPO sobre pares buena/mala
+  respuesta), cuando el afinado supervisado esté medido.
+
 ## C4 — Multimodal
 
 Por etapas, cada una con su listón:
