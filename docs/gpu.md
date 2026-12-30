@@ -160,6 +160,26 @@ frente a 1 870 del de 64×64. Las salidas pequeñas con `k` largo (gradientes de
 pesos) usan split-K: `k` en trozos de al menos 256 que `matmul_reduce` suma en
 orden.
 
+### Recomputar activaciones (E5)
+
+Con modelos del tamaño de C3 las activaciones guardadas para el backward son
+lo que no cabe: en la RTX 3060, un modelo de 220 M con contexto 1 024 y batch
+1 ocupa 6,0 GB y entrena a 1 161 tok/s, pero uno de 369 M pide 9,1 GB y la
+GPU lo rechaza (`runs/medir-c3.txt`, 30 de diciembre de 2026).
+
+Con `recompute`, cada capa guarda solo su entrada y un único juego de
+buffers sirve a todas las capas para lo demás (normas, Q, K, V, la matriz
+de atención, la FFN). Antes del backward de cada capa se repite su forward
+sin la salida. Son los mismos kernels sobre las mismas entradas:
+`recomputed_activations_give_the_same_bits` exige los mismos bits en
+gradientes, pérdidas, pasos de Adam y estado, también con el estado del
+optimizador repartido. Cuesta un forward más por paso, del orden de un
+tercio del cálculo.
+
+Se activa solo cuando las activaciones de todas las capas pasarían de
+`RECOMPUTE_AUTO_BYTES` (2 GiB); `AURALIS_GPU_RECOMPUTE=1` o `=0` lo fuerza.
+C1 y C2 no cambian.
+
 ### Lectura anticipada en `matmul_big` (opcional, por medir)
 
 `matmul_big_pf` es `matmul_big` con dos cambios en las lecturas, no en las
