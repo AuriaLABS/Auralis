@@ -762,58 +762,88 @@ fn colsum(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: 
 fn row_off(b: u32, i: u32, h: u32) -> u32 { return (b * u.a.y + i) * (u.a.z * u.a.w) + h * u.a.w; }
 fn p_off(b: u32, h: u32, i: u32) -> u32 { return ((b * u.a.z + h) * u.a.y + i) * u.a.y; }
 
+// The softmax rows: one workgroup of 64 lanes per (batch, head, query row
+// i). Lane l takes columns l, l + 64, …, so neighbouring lanes read
+// neighbouring scores; the row max and sum are reduced in shared memory in a
+// fixed tree order, so the result does not depend on timing.
+var<workgroup> arow: array<f32, 64>;
+
+fn attn_row(w: vec3<u32>, n: vec3<u32>) -> u32 { return w.x + w.y * n.x; }
+
+fn arow_max(l: u32, v: f32) -> f32 {
+    arow[l] = v;
+    workgroupBarrier();
+    for (var s = 32u; s > 0u; s = s >> 1u) {
+        if (l < s) { arow[l] = max(arow[l], arow[l + s]); }
+        workgroupBarrier();
+    }
+    let r = arow[0];
+    workgroupBarrier();
+    return r;
+}
+
+fn arow_sum(l: u32, v: f32) -> f32 {
+    arow[l] = v;
+    workgroupBarrier();
+    for (var s = 32u; s > 0u; s = s >> 1u) {
+        if (l < s) { arow[l] = arow[l] + arow[l + s]; }
+        workgroupBarrier();
+    }
+    let r = arow[0];
+    workgroupBarrier();
+    return r;
+}
+
 @compute @workgroup_size(64)
-fn attn_fwd(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let k = flat(g, n);
+fn attn_fwd(@builtin(workgroup_id) w: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>, @builtin(local_invocation_id) li: vec3<u32>) {
+    let k = attn_row(w, n);
     let t = u.a.y;
     let heads = u.a.z;
-    let hd = u.a.w;
     if (k >= u.a.x * heads * t) { return; }
+    let l = li.x;
     let b = k / (heads * t);
     let h = (k / t) % heads;
     let i = k % t;
-    // Scores come from attn_dot (scaled); this is the causal softmax.
-    let po = p_off(b, h, i);
+    // Scores come from bmm (scaled); this is the causal softmax.
+    let base = u.c.x + p_off(b, h, i);
     var mx = -3.4028235e38;
-    for (var j = 0u; j <= i; j = j + 1u) { mx = max(mx, ld(u.c.x + po + j)); }
+    for (var j = l; j <= i; j = j + 64u) { mx = max(mx, ld(base + j)); }
+    let m = arow_max(l, mx);
     var sum = 0.0;
-    for (var j = 0u; j <= i; j = j + 1u) {
-        let e = exp(ld(u.c.x + po + j) - mx);
-        st(u.c.x + po + j, e);
+    for (var j = l; j <= i; j = j + 64u) {
+        let e = exp(ld(base + j) - m);
+        st(base + j, e);
         sum = sum + e;
     }
-    let inv = 1.0 / max(sum, 1e-20);
-    for (var j = 0u; j < t; j = j + 1u) {
-        if (j <= i) { st(u.c.x + po + j, ld(u.c.x + po + j) * inv); } else { st(u.c.x + po + j, 0.0); }
+    let inv = 1.0 / max(arow_sum(l, sum), 1e-20);
+    for (var j = l; j < t; j = j + 64u) {
+        if (j <= i) { st(base + j, ld(base + j) * inv); } else { st(base + j, 0.0); }
     }
 }
 
-// dS and dQ, one thread per (batch, head, query row i).
+// dS from dP, one workgroup per (batch, head, query row i), as attn_fwd.
 @compute @workgroup_size(64)
-fn attn_bwd_q(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let k = flat(g, n);
+fn attn_bwd_q(@builtin(workgroup_id) w: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>, @builtin(local_invocation_id) li: vec3<u32>) {
+    let k = attn_row(w, n);
     let t = u.a.y;
     let heads = u.a.z;
-    let hd = u.a.w;
     if (k >= u.a.x * heads * t) { return; }
+    let l = li.x;
     let b = k / (heads * t);
     let h = (k / t) % heads;
     let i = k % t;
-    // dP = dOut·Vᵀ comes from attn_dot (unscaled) in ds; this turns it into dS.
+    // dP = dOut·Vᵀ comes from bmm (unscaled) in ds; this turns it into dS.
     let scale = bitcast<f32>(u.d.x);
     let po = p_off(b, h, i);
-    var dot = 0.0;
-    for (var j = 0u; j <= i; j = j + 1u) { dot = dot + ld(u.c.y + po + j) * ld(u.c.x + po + j); }
-    for (var j = 0u; j < t; j = j + 1u) {
-        if (j <= i) {
-            st(u.c.y + po + j, ld(u.c.x + po + j) * (ld(u.c.y + po + j) - dot) * scale);
-        } else {
-            st(u.c.y + po + j, 0.0);
-        }
+    let p = u.c.x + po;
+    let d = u.c.y + po;
+    var part = 0.0;
+    for (var j = l; j <= i; j = j + 64u) { part = part + ld(d + j) * ld(p + j); }
+    let dot = arow_sum(l, part);
+    for (var j = l; j < t; j = j + 64u) {
+        if (j <= i) { st(d + j, ld(p + j) * (ld(d + j) - dot) * scale); } else { st(d + j, 0.0); }
     }
 }
-
-
 
 
 // ---- GELU (tanh form): a = (n) b = (pre -> derivative, act)
@@ -1404,6 +1434,15 @@ impl GpuTrainer {
             let groups = match kernel {
                 // One 16×16 workgroup per 16 columns (column reductions).
                 Kernel::Colsum | Kernel::LnBwdParams => ((n as u32).div_ceil(16).max(1), 1, 1),
+                // One 64-lane workgroup per attention row (`attn_row`).
+                Kernel::AttnFwd | Kernel::AttnBwdQ => {
+                    let rows = n as u32;
+                    if rows <= 65_535 {
+                        (rows.max(1), 1, 1)
+                    } else {
+                        (65_535, rows.div_ceil(65_535), 1)
+                    }
+                }
                 _ => {
                     let (x, y) = groups_1d(n);
                     (x, y, 1)

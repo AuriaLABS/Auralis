@@ -195,6 +195,19 @@ que el resultado no cambia: `split_submissions_give_the_same_bits` lo exige
 con un envío por operación. `AURALIS_GPU_SUBMIT_GFLOP` cambia el presupuesto,
 y `c2-bench` dice cuántos envíos hace por paso. C1 y C2 caben en uno o dos.
 
+### Softmax de atención por filas
+
+`attn_fwd` (softmax causal) y `attn_bwd_q` (dS a partir de dP) usaban un hilo
+por fila de la matriz de atención: hilos vecinos leían filas separadas por
+`t` elementos, sin agrupar los accesos, y cada uno recorría su fila en serie.
+Con contexto 1 024 se llevaban hasta el 35 % del paso de un modelo de C3
+(`runs/medir-c3.txt`). Ahora va un grupo de 64 hilos por fila: el hilo `l`
+toma las columnas `l, l + 64, …`, y el máximo y la suma de la fila se
+reducen en memoria compartida en un árbol de orden fijo. El resultado es
+determinista; cambia el orden de la suma respecto al kernel anterior, dentro
+de la tolerancia declarada frente a la CPU (`tests/gpu_train.rs`,
+`tests/gpu_train_curve.rs`).
+
 ### Lectura anticipada en `matmul_big` (opcional, por medir)
 
 `matmul_big_pf` es `matmul_big` con dos cambios en las lecturas, no en las
