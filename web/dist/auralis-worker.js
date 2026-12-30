@@ -1,6 +1,6 @@
 /*
  * Local Auralis inference. No fetch, external dependencies or persistence.
- * Matches src/{checkpoint,bpe,model,attention}.rs: AURLIS02/03 checkpoints of
+ * Matches src/{checkpoint,bpe,byte_bpe,model,attention}.rs: AURLIS02/03 checkpoints of
  * any size with dense multi-head attention and learned absolute positions,
  * LayerNorm or RMSNorm, and an untied or tied output projection. The
  * architecture sidecar is not embedded in the checkpoint: tied models need it
@@ -39,8 +39,43 @@ function header(buffer) {
   if (magic !== 'AURLIS02' && magic !== 'AURLIS03') invalid();
   const [V, D, H, L, B, F, kind] = Array.from({length: 7}, int);
   if (V < 2 || V > 65536 || !D || D > 8192 || !H || D % H || !L || L > 256 ||
-      !B || B > 65536 || !F || F > 65536 || kind > 1) invalid();
+      !B || B > 65536 || !F || F > 65536 || kind > 2) invalid();
   const tokens = [], ids = new Map(), merges = [];
+  if (kind === 2) {
+    // BPE over bytes (src/byte_bpe.rs): ids 0..255 are bytes, 256 + i merge i.
+    const count = int();
+    if (count + 256 !== V) invalid();
+    const vocab = Array.from({length: 256}, (_, b) => Uint8Array.of(b));
+    const ranks = new Map();
+    for (let i = 0; i < count; i++) {
+      const a = int(), b = int();
+      if (a >= vocab.length || b >= vocab.length || ranks.has(a * 65536 + b)) invalid();
+      ranks.set(a * 65536 + b, i);
+      merges.push([a, b]);
+      const v = new Uint8Array(vocab[a].length + vocab[b].length);
+      v.set(vocab[a]); v.set(vocab[b], vocab[a].length);
+      vocab.push(v);
+    }
+    const bytes = new TextEncoder();
+    function piece(p) {
+      let seq = Array.from(bytes.encode(p));
+      for (;;) {
+        let best = -1;
+        for (let i = 0; i + 1 < seq.length; i++) {
+          const r = ranks.get(seq[i] * 65536 + seq[i + 1]);
+          if (r !== undefined && (best < 0 || r < best)) best = r;
+        }
+        if (best < 0) return seq;
+        const [a, b] = merges[best], out = [];
+        for (let i = 0; i < seq.length; i++) {
+          if (seq[i] === a && seq[i + 1] === b) { out.push(256 + best); i++; } else out.push(seq[i]);
+        }
+        seq = out;
+      }
+    }
+    return {cfg: {V, D, H, L, B, F, HD: D / H}, adam: magic === 'AURLIS03', vocab,
+            encode: prompt => pieces(prompt).flatMap(piece), parameters: int(), size: index};
+  }
   if (kind === 0) {
     for (const ch of str(4 * V)) { ids.set(ch, tokens.length); tokens.push(ch); }
     if (tokens.length !== V || ids.size !== V) invalid();
@@ -84,6 +119,43 @@ function header(buffer) {
   }
   return {cfg: {V, D, H, L, B, F, HD: D / H}, adam: magic === 'AURLIS03',
           tokens, encode, parameters: int(), size: index};
+}
+
+// Pieces of src/byte_bpe.rs: line breaks; spaces (the last one joins what
+// follows); an optional space, then letters, one digit or other symbols.
+const NEWLINE = /[\n\r]/u, SPACE = /\p{White_Space}/u, LETTER = /\p{Alphabetic}/u, DIGIT = /\p{N}/u;
+function charClass(c) {
+  if (NEWLINE.test(c)) return 'n';
+  if (SPACE.test(c)) return 's';
+  if (LETTER.test(c)) return 'l';
+  if (DIGIT.test(c)) return 'd';
+  return 'o';
+}
+function pieces(text) {
+  const cs = Array.from(text), cl = cs.map(charClass), out = [];
+  const word = i => {
+    if (cs[i] === ' ' && i + 1 < cs.length && cl[i + 1] !== 's' && cl[i + 1] !== 'n') i++;
+    if (cl[i] === 'd') return i + 1;
+    if (cl[i] === 'l' || cl[i] === 'o') { const c = cl[i]; while (i < cs.length && cl[i] === c) i++; return i; }
+    return i + 1;
+  };
+  let i = 0;
+  while (i < cs.length) {
+    const start = i;
+    if (cl[i] === 'n') { while (i < cs.length && cl[i] === 'n') i++; }
+    else if (cl[i] === 's') {
+      while (i < cs.length && cl[i] === 's') i++;
+      if (i < cs.length && cl[i] !== 'n' && cs[i - 1] === ' ') {
+        if (i - 1 > start) out.push(cs.slice(start, i - 1).join(''));
+        const end = word(i - 1);
+        out.push(cs.slice(i - 1, end).join(''));
+        i = end;
+        continue;
+      }
+    } else i = word(i);
+    out.push(cs.slice(start, i).join(''));
+  }
+  return out;
 }
 
 // key=value sidecar written next to the checkpoint (auralis_architecture=5/6).
@@ -167,7 +239,7 @@ async function load(file, architectureText) {
   const bias = take(V);
   if (index !== n) invalid();
   return {cfg, rms: arch.normalization === 'rmsnorm', tied, parameters: n,
-          tokens: head.tokens, encode: head.encode, tok, pos, layers, g, b, out, bias};
+          tokens: head.tokens, vocab: head.vocab, encode: head.encode, tok, pos, layers, g, b, out, bias};
 }
 
 function rmsnorm(x, gain, y) {
@@ -290,6 +362,8 @@ function generate(model, {prompt, temperature = 0.7, maxTokens = 32}) {
   const ids = model.encode(prompt).slice(-B);
   const step = decoder(model);
   let text = '', cached = 0;
+  // Byte tokens can end inside a character: decode the stream of bytes.
+  const utf8 = model.vocab ? new TextDecoder('utf-8') : null;
   for (let i = 0; i < maxTokens; i++) {
     // When the context shifts, all learned position indices change.
     if (ids.length > B) { ids.shift(); cached = 0; }
@@ -297,9 +371,10 @@ function generate(model, {prompt, temperature = 0.7, maxTokens = 32}) {
     const id = sample(step(ids[cached], cached), temperature);
     cached++;
     ids.push(id);
-    text += model.tokens[id];
+    text += utf8 ? utf8.decode(model.vocab[id], {stream: true}) : model.tokens[id];
     self.postMessage({type: 'progress', text});
   }
+  if (utf8) text += utf8.decode();
   self.postMessage({type: 'done', text});
 }
 

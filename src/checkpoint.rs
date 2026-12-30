@@ -4,6 +4,7 @@
 //! never reach a parameter-size assertion inside the model.
 
 use crate::bpe::BpeTokenizer;
+use crate::byte_bpe::ByteBpe;
 use crate::model::{Config, Gpt};
 use crate::optim::Adam;
 use crate::tokenizer::{AnyTok, CharTokenizer};
@@ -199,6 +200,17 @@ pub fn save_full(
                 write_str(&mut f, b)?;
             }
         }
+        AnyTok::ByteBpe(t) => {
+            write_u32(&mut f, 2)?;
+            write_u32(
+                &mut f,
+                u32::try_from(t.merges.len()).map_err(|_| invalid_input("too many byte BPE merges"))?,
+            )?;
+            for &(a, b) in &t.merges {
+                write_u32(&mut f, a)?;
+                write_u32(&mut f, b)?;
+            }
+        }
     }
 
     write_u32(&mut f, n_params)?;
@@ -281,6 +293,14 @@ pub fn load_full(path: impl AsRef<Path>) -> std::io::Result<(Gpt, AnyTok, Option
                 .map(|(i, s)| (s, i))
                 .collect();
             AnyTok::Bpe(BpeTokenizer { itos, stoi, merges })
+        }
+        2 => {
+            let nm = read_bounded_count(&mut f, "byte BPE merges")? as usize;
+            let mut merges = Vec::with_capacity(nm);
+            for _ in 0..nm {
+                merges.push((read_u32(&mut f)?, read_u32(&mut f)?));
+            }
+            AnyTok::ByteBpe(ByteBpe::from_merges(merges).map_err(invalid_data)?)
         }
         _ => return Err(invalid_data("unknown tokenizer type")),
     };

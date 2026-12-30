@@ -53,6 +53,13 @@ pub fn cache_key_parts(tok: &AnyTok, parts: [(u64, usize); 3]) -> u64 {
                 bytes.push(0);
             }
         }
+        AnyTok::ByteBpe(t) => {
+            bytes.extend_from_slice(b"bytebpe\n");
+            for &(a, b) in &t.merges {
+                bytes.extend_from_slice(&a.to_le_bytes());
+                bytes.extend_from_slice(&b.to_le_bytes());
+            }
+        }
     }
     for (fingerprint, len) in parts {
         bytes.extend_from_slice(&fingerprint.to_le_bytes());
