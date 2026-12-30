@@ -168,6 +168,25 @@ seguir instrucciones en el chat.
 - **Después:** preferencias (por ejemplo, DPO sobre pares buena/mala
   respuesta), cuando el afinado supervisado esté medido.
 
+## C3b — C3 con más tokens
+
+C3 sigue entrenando desde su checkpoint, con la misma arquitectura y el mismo
+tokenizador y muchos más datos. Es la forma más barata de mejorar un modelo
+que ya funciona.
+
+- **Datos:** el objetivo es unos 6 000 M de tokens, tres veces los de C3, con
+  la misma mezcla (la mitad o más en español). Salen de partes nuevas de
+  FineWeb-2 y Wikipedia, del rastreo propio (Auralis-Crawl) y de código. Todo
+  va con manifest, deduplicado contra lo ya visto y contra la evaluación.
+- **Entrenamiento:** reanuda C3 con DiLoCo en GPUs alquiladas, con un
+  calentamiento corto del lr. Lo justo es repetir pocas veces cada texto:
+  una o dos pasadas.
+- **Listón:** mejora a C3 en bits por carácter de validación y en la
+  evaluación en español y en dos lenguas más, con el mismo conjunto fijado
+  al cerrar C2.
+- **Después:** C3a se repite sobre C3b con las mismas conversaciones, y así se
+  ve cuánto aporta cada token más al asistente.
+
 ## C4 — Multimodal
 
 Por etapas, cada una con su listón:
