@@ -1245,6 +1245,24 @@ impl GpuTrainer {
         Self::with_options(ctx, gpt, batch, t, GpuTrainerOptions { buffer_cap, ..Default::default() })
     }
 
+    /// Whether the GPU step supports `gpt` (normalization, positions,
+    /// attention), without allocating anything on the device. A model of
+    /// hundreds of millions of parameters takes most of a 12 GB card: probing
+    /// it with a whole trainer and then building the real one held both.
+    pub fn supports(gpt: &Gpt) -> Result<(), GpuError> {
+        let unsupported = |what: &str| GpuError::Device(format!("modelo no soportado en GPU: {what}"));
+        if gpt.normalization() != NormalizationKind::LayerNorm {
+            return Err(unsupported("solo LayerNorm"));
+        }
+        if gpt.position_kind() != PositionKind::LearnedAbsolute {
+            return Err(unsupported("solo posiciones aprendidas absolutas"));
+        }
+        if gpt.n_kv_head() != gpt.cfg.n_head || gpt.attention_window() != 0 {
+            return Err(unsupported("solo atención densa multi-cabeza"));
+        }
+        Ok(())
+    }
+
     /// As [`Self::new`] with layout and kernel-choice overrides (tests).
     pub fn with_options(
         ctx: &GpuContext,
@@ -1258,15 +1276,7 @@ impl GpuTrainer {
         let prefetch = options.matmul_prefetch;
         let cfg = gpt.cfg;
         let unsupported = |what: &str| GpuError::Device(format!("modelo no soportado en GPU: {what}"));
-        if gpt.normalization() != NormalizationKind::LayerNorm {
-            return Err(unsupported("solo LayerNorm"));
-        }
-        if gpt.position_kind() != PositionKind::LearnedAbsolute {
-            return Err(unsupported("solo posiciones aprendidas absolutas"));
-        }
-        if gpt.n_kv_head() != cfg.n_head || gpt.attention_window() != 0 {
-            return Err(unsupported("solo atención densa multi-cabeza"));
-        }
+        Self::supports(gpt)?;
         if batch == 0 || t == 0 || t > cfg.block {
             return Err(GpuError::Shape);
         }
