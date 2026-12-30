@@ -317,7 +317,7 @@ fn c2_bench(ctx: &GpuContext) -> ExitCode {
             Ok(t) => {
                 let (buffers, bytes) = t.memory();
                 let mode = if t.recomputes() { ", recomputando activaciones" } else { "" };
-                println!("c2 | batch={batch}: {} MiB en {buffers} buffers{mode}", bytes >> 20);
+                println!("c2 | batch={batch}: {} MiB en {buffers} buffers{mode}, {} envíos por paso", bytes >> 20, t.submissions());
                 drop(t);
                 // Let wgpu free those buffers before the training ones exist.
                 let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
