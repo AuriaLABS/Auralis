@@ -293,3 +293,55 @@ fn split_state_layout_gives_the_same_bits() {
     let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
     assert!(same(&p1, &p2) && same(&m1, &m2) && same(&v1, &v2), "estado tras Adam");
 }
+
+/// Recomputing each layer's activations in the backward pass runs the same
+/// kernels on the same inputs: gradients, losses, resident Adam steps and the
+/// state are bit for bit those of keeping them, with less memory.
+#[test]
+fn recomputed_activations_give_the_same_bits() {
+    use auralis::gpu_train::GpuAdamStep;
+    let cfg = Config { vocab: 37, n_embd: 40, n_head: 5, n_layer: 3, block: 24, n_ff: 72 };
+    let Some(ctx) = context() else { return };
+    let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
+    let keep = GpuTrainer::with_options(&ctx, &gpt, 4, 24, GpuTrainerOptions { recompute: Some(false), ..Default::default() }).unwrap();
+    let again = GpuTrainer::with_options(&ctx, &gpt, 4, 24, GpuTrainerOptions { recompute: Some(true), ..Default::default() }).unwrap();
+    assert!(!keep.recomputes() && again.recomputes());
+    assert!(again.memory().1 < keep.memory().1, "{} >= {}", again.memory().1, keep.memory().1);
+
+    let b = batch(cfg, 4, 24, 7);
+    let (l1, g1) = keep.loss_and_grads(&b.inputs, &b.targets).unwrap();
+    let (l2, g2) = again.loss_and_grads(&b.inputs, &b.targets).unwrap();
+    assert_eq!(l1.to_bits(), l2.to_bits());
+    assert!(g1.iter().zip(&g2).all(|(x, y)| x.to_bits() == y.to_bits()), "gradientes");
+    let s1 = keep.sequence_losses(&b.inputs, &b.targets).unwrap();
+    let s2 = again.sequence_losses(&b.inputs, &b.targets).unwrap();
+    assert!(s1.iter().zip(&s2).all(|(x, y)| x.to_bits() == y.to_bits()), "pérdidas por secuencia");
+
+    for t in 1..=3i32 {
+        let step = GpuAdamStep {
+            learning_rate: 3e-3,
+            beta1: 0.9,
+            beta2: 0.999,
+            eps: 1e-8,
+            bias1: 1.0 - 0.9f32.powi(t),
+            bias2: 1.0 - 0.999f32.powi(t),
+            clip: 0.5,
+            prefix_len: 0,
+            prefix_lr_scale: 1.0,
+        };
+        let b = batch(cfg, 4, 24, 200 + t as u64);
+        let x = keep.train_step_resident(&b.inputs, &b.targets, step).unwrap();
+        let y = again.train_step_resident(&b.inputs, &b.targets, step).unwrap();
+        assert_eq!((x.0.to_bits(), x.1.to_bits()), (y.0.to_bits(), y.1.to_bits()), "paso {t}");
+    }
+    let (p1, m1, v1) = keep.download_state().unwrap();
+    let (p2, m2, v2) = again.download_state().unwrap();
+    let same = |a: &[f32], b: &[f32]| a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits());
+    assert!(same(&p1, &p2) && same(&m1, &m2) && same(&v1, &v2), "estado tras Adam");
+    // Recomputation and the split optimizer state together.
+    let params = gpt.collect_params().len() as u64;
+    let both = GpuTrainer::with_options(&ctx, &gpt, 4, 24, GpuTrainerOptions { recompute: Some(true), buffer_cap: Some(params * 3), ..Default::default() }).unwrap();
+    let (l3, g3) = both.loss_and_grads(&b.inputs, &b.targets).unwrap();
+    assert_eq!(l1.to_bits(), l3.to_bits());
+    assert!(g1.iter().zip(&g3).all(|(x, y)| x.to_bits() == y.to_bits()), "gradientes con el estado repartido");
+}

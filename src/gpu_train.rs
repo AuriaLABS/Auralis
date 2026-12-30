@@ -962,6 +962,7 @@ struct BlockOffsets {
     b2: u32,
 }
 
+#[derive(Clone, Copy)]
 struct LayerActs {
     x_in: u32,
     xhat1: u32,
@@ -1058,7 +1059,19 @@ pub struct GpuTrainerOptions {
     /// current one is multiplied; same bits as `matmul_big`). Off by default
     /// until measured on hardware: `AURALIS_GPU_PREFETCH=1` turns it on.
     pub matmul_prefetch: bool,
+    /// Recompute each layer's activations in the backward pass instead of
+    /// keeping them: only each layer's input stays, and one set of buffers
+    /// serves every layer. The same kernels run on the same inputs, so the
+    /// gradients are bit for bit the same, for about a third more work.
+    /// `None`: when the activations of all layers would pass
+    /// [`RECOMPUTE_AUTO_BYTES`]. `AURALIS_GPU_RECOMPUTE=0|1` forces it.
+    pub recompute: Option<bool>,
 }
+
+/// Above this many bytes of per-layer activations, [`GpuTrainerOptions`]
+/// recomputes them. A 220 M model at context 1 024 (6 GB in all) trains on a
+/// 12 GB RTX 3060; 8.3 GB does not.
+pub const RECOMPUTE_AUTO_BYTES: u64 = 2 << 30;
 
 impl Default for GpuTrainerOptions {
     fn default() -> Self {
@@ -1066,6 +1079,11 @@ impl Default for GpuTrainerOptions {
             buffer_cap: None,
             matmul_big_min_tiles: MATMUL_BIG_TILES,
             matmul_prefetch: std::env::var("AURALIS_GPU_PREFETCH").as_deref() == Ok("1"),
+            recompute: match std::env::var("AURALIS_GPU_RECOMPUTE").as_deref() {
+                Ok("1") => Some(true),
+                Ok("0") => Some(false),
+                _ => None,
+            },
         }
     }
 }
@@ -1081,6 +1099,7 @@ pub struct GpuTrainer {
     mems: Vec<wgpu::Buffer>,
     /// Offset of the gradients (`gp`: the gradient of slot s is at s + gp).
     grads: u32,
+    recompute: bool,
     buffers: usize,
     total_bytes: u64,
     ints: wgpu::Buffer,
@@ -1237,12 +1256,13 @@ impl GpuTrainer {
         let norm2 = a.take(1)?;
         let loss_off = a.take(rows)?;
 
-        // Activations.
+        // Activations. With recomputation, each layer keeps only its input
+        // and one set of buffers serves every layer's other activations.
+        let per_layer = (rows * (11 * d + 2 + 2 * ff) + batch * heads * t * t) as u64 * 4;
+        let recompute = options.recompute.unwrap_or(per_layer * cfg.n_layer as u64 > RECOMPUTE_AUTO_BYTES);
         let x0 = a.take(rows * d)?;
-        let mut layers = Vec::with_capacity(cfg.n_layer);
-        let mut x_in = x0;
-        for _ in 0..cfg.n_layer {
-            let l = LayerActs {
+        let take_acts = |a: &mut Arena, x_in: u32| -> Result<LayerActs, GpuError> {
+            Ok(LayerActs {
                 x_in,
                 xhat1: a.take(rows * d)?,
                 inv1: a.take(rows)?,
@@ -1258,6 +1278,15 @@ impl GpuTrainer {
                 h2: a.take(rows * d)?,
                 ff_pre: a.take(rows * ff)?,
                 ff_act: a.take(rows * ff)?,
+            })
+        };
+        let shared = if recompute { Some(take_acts(&mut a, NONE)?) } else { None };
+        let mut layers = Vec::with_capacity(cfg.n_layer);
+        let mut x_in = x0;
+        for _ in 0..cfg.n_layer {
+            let l = match shared {
+                Some(s) => LayerActs { x_in, ..s },
+                None => take_acts(&mut a, x_in)?,
             };
             x_in = a.take(rows * d)?; // this layer's output, next layer's input
             layers.push(l);
@@ -1345,23 +1374,30 @@ impl GpuTrainer {
 
         // ---------------- forward ----------------
         one(&mut ops, Kernel::Embed, rows * d, uni([r, t as u32, d32, x_i], [tok_emb, pos_emb, x0, 0], [0; 4], [0; 4]));
-        for (li, (l, b)) in layers.iter().zip(&blocks).enumerate() {
-            let out = if li + 1 < cfg.n_layer { layers[li + 1].x_in } else { x_last };
-            one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [l.x_in, b.ln1_g, b.ln1_b, l.h1], [l.xhat1, l.inv1, 0, 0], [0; 4]));
-            mm(&mut ops, r, d32, d32, ab, (l.h1, b.wq, l.q), NONE, NONE, false);
-            mm(&mut ops, r, d32, d32, ab, (l.h1, b.wk, l.k), NONE, NONE, false);
-            mm(&mut ops, r, d32, d32, ab, (l.h1, b.wv, l.v), NONE, NONE, false);
+        // One layer's forward; without `out`, everything but its output (what
+        // recomputation needs before the layer's backward).
+        let forward_layer = |ops: &mut Vec<Op>, l: &LayerActs, b: &BlockOffsets, out: Option<u32>| {
+            one(ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [l.x_in, b.ln1_g, b.ln1_b, l.h1], [l.xhat1, l.inv1, 0, 0], [0; 4]));
+            mm(ops, r, d32, d32, ab, (l.h1, b.wq, l.q), NONE, NONE, false);
+            mm(ops, r, d32, d32, ab, (l.h1, b.wk, l.k), NONE, NONE, false);
+            mm(ops, r, d32, d32, ab, (l.h1, b.wv, l.v), NONE, NONE, false);
             let au = [batch as u32, t as u32, heads as u32, hd as u32];
             // S = Q·Kᵀ · scale (all t×t; the softmax masks j > i).
-            bmm(&mut ops, abt, (l.q, l.k, l.probs), 0b100, (t32, hd32, t32), scale_att);
-            one(&mut ops, Kernel::AttnFwd, batch * heads * t, uni(au, [l.q, l.k, l.v, l.att], [l.probs, 0, 0, 0], [scale_att, 0, 0, 0]));
+            bmm(ops, abt, (l.q, l.k, l.probs), 0b100, (t32, hd32, t32), scale_att);
+            one(ops, Kernel::AttnFwd, batch * heads * t, uni(au, [l.q, l.k, l.v, l.att], [l.probs, 0, 0, 0], [scale_att, 0, 0, 0]));
             // att = P·V
-            bmm(&mut ops, ab, (l.probs, l.v, l.att), 0b001, (t32, t32, hd32), one_f);
-            mm(&mut ops, r, d32, d32, ab, (l.att, b.wo, l.r1), NONE, l.x_in, false);
-            one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [l.r1, b.ln2_g, b.ln2_b, l.h2], [l.xhat2, l.inv2, 0, 0], [0; 4]));
-            mm(&mut ops, r, d32, ff32, ab, (l.h2, b.w1, l.ff_pre), b.b1, NONE, false);
-            one(&mut ops, Kernel::Gelu, rows * ff, uni([r * ff32, 0, 0, 0], [l.ff_pre, l.ff_act, 0, 0], [0; 4], [0; 4]));
-            mm(&mut ops, r, ff32, d32, ab, (l.ff_act, b.w2, out), b.b2, l.r1, false);
+            bmm(ops, ab, (l.probs, l.v, l.att), 0b001, (t32, t32, hd32), one_f);
+            mm(ops, r, d32, d32, ab, (l.att, b.wo, l.r1), NONE, l.x_in, false);
+            one(ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [l.r1, b.ln2_g, b.ln2_b, l.h2], [l.xhat2, l.inv2, 0, 0], [0; 4]));
+            mm(ops, r, d32, ff32, ab, (l.h2, b.w1, l.ff_pre), b.b1, NONE, false);
+            one(ops, Kernel::Gelu, rows * ff, uni([r * ff32, 0, 0, 0], [l.ff_pre, l.ff_act, 0, 0], [0; 4], [0; 4]));
+            if let Some(out) = out {
+                mm(ops, r, ff32, d32, ab, (l.ff_act, b.w2, out), b.b2, l.r1, false);
+            }
+        };
+        for (li, (l, b)) in layers.iter().zip(&blocks).enumerate() {
+            let out = if li + 1 < cfg.n_layer { layers[li + 1].x_in } else { x_last };
+            forward_layer(&mut ops, l, b, Some(out));
         }
         one(&mut ops, Kernel::LnFwd, rows, uni([r, d32, 0, 0], [x_last, ln_f_g, ln_f_b, h_f], [xhat_f, inv_f, 0, 0], [0; 4]));
         // Tied output: every product with tok_emb carries gpt.output_scale().
@@ -1409,6 +1445,9 @@ impl GpuTrainer {
         for li in (0..cfg.n_layer).rev() {
             let l = &layers[li];
             let b = &blocks[li];
+            if recompute {
+                forward_layer(&mut ops, l, b, None);
+            }
             // FF: dx is the gradient of the layer output.
             mm(&mut ops, ff32, r, d32, atb, (l.ff_act, dx, b.w2 + gp), NONE, NONE, true);
             one(&mut ops, Kernel::Colsum, d, uni([r, d32, 0, 0], [dx, b.b2 + gp, 0, 0], [0; 4], [0; 4]));
@@ -1590,6 +1629,7 @@ impl GpuTrainer {
             mem,
             mems,
             grads: gp,
+            recompute,
             buffers,
             total_bytes,
             ints,
@@ -1611,6 +1651,11 @@ impl GpuTrainer {
             adam_v,
             norm2,
         })
+    }
+
+    /// Whether the backward pass recomputes each layer's activations.
+    pub fn recomputes(&self) -> bool {
+        self.recompute
     }
 
     /// The buffer holding `off` and its byte offset there.

@@ -316,7 +316,8 @@ fn c2_bench(ctx: &GpuContext) -> ExitCode {
         match GpuTrainer::new(ctx, &gpt, batch, cfg.block) {
             Ok(t) => {
                 let (buffers, bytes) = t.memory();
-                println!("c2 | batch={batch}: {} MiB en {buffers} buffers", bytes >> 20);
+                let mode = if t.recomputes() { ", recomputando activaciones" } else { "" };
+                println!("c2 | batch={batch}: {} MiB en {buffers} buffers{mode}", bytes >> 20);
                 drop(t);
                 // Let wgpu free those buffers before the training ones exist.
                 let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
