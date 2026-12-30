@@ -276,3 +276,27 @@ reanudación exacta sigue pendiente (#124). Solo texto; los
 datasets multimodales tienen su propio manifest
 ([mm-dataset.md](mm-dataset.md)). El linaje es declarativo: registra qué se
 hizo, no lo vuelve a ejecutar.
+
+## Tokenizador de C3: BPE sobre bytes
+
+`dataset build --tokenizer bytebpe` escribe `preprocess=bytebpe merges=N
+fit_on=…`: el entrenamiento ajusta entonces un BPE sobre bytes
+([`src/byte_bpe.rs`](../src/byte_bpe.rs)) en vez del BPE sobre caracteres de
+C1 y C2. Sin la opción, el manifest y su id no cambian.
+
+- Base de 256 bytes: cualquier texto se codifica, en cualquier lengua, sin
+  `<|unk|>`. El id `b < 256` es el byte `b`; el `256 + i`, la fusión `i`.
+- El texto se parte en piezas (saltos de línea; espacios, con el último unido
+  a lo que sigue; letras; un dígito; otros símbolos) y las fusiones no las
+  cruzan. Así se entrena sobre la tabla de piezas distintas: 32 000 fusiones
+  sobre 200 M de caracteres en unos 10 s con dos núcleos.
+- Entrenamiento determinista (empates por bytes menores), igual con
+  cualquier número de hilos; codificación en paralelo con los mismos ids.
+- El checkpoint guarda las fusiones (tipo de tokenizador 2), y el chat del
+  navegador (`web/dist/auralis-worker.js`) parte y fusiona igual que Rust
+  (`test_browser_matches_native_byte_bpe`).
+
+Para medir un tokenizador sin entrenar: `auralis bytebpe fit OUT --merges N
+[--fit-chars N] FICHERO...`, `auralis bytebpe stats TOK FICHERO...`
+(caracteres por token por fichero) y `auralis bytebpe encode TOK TEXTO`.
+

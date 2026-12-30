@@ -1,6 +1,7 @@
-//! Tokenizadores: caracteres y fachada común (char | BPE).
+//! Tokenizadores: caracteres y fachada común (char | BPE | BPE sobre bytes).
 
 use crate::bpe::BpeTokenizer;
+use crate::byte_bpe::ByteBpe;
 use std::collections::HashMap;
 
 #[derive(Clone)]
@@ -36,6 +37,7 @@ impl CharTokenizer {
 pub enum AnyTok {
     Char(CharTokenizer),
     Bpe(BpeTokenizer),
+    ByteBpe(ByteBpe),
 }
 
 impl AnyTok {
@@ -43,24 +45,28 @@ impl AnyTok {
         match self {
             AnyTok::Char(t) => t.encode(text),
             AnyTok::Bpe(t) => t.encode(text),
+            AnyTok::ByteBpe(t) => t.encode(text),
         }
     }
     pub fn decode(&self, ids: &[usize]) -> String {
         match self {
             AnyTok::Char(t) => t.decode(ids),
             AnyTok::Bpe(t) => t.decode(ids),
+            AnyTok::ByteBpe(t) => t.decode(ids),
         }
     }
     pub fn vocab_size(&self) -> usize {
         match self {
             AnyTok::Char(t) => t.vocab_size(),
             AnyTok::Bpe(t) => t.vocab_size(),
+            AnyTok::ByteBpe(t) => t.vocab_size(),
         }
     }
     pub fn kind(&self) -> &'static str {
         match self {
             AnyTok::Char(_) => "char",
             AnyTok::Bpe(_) => "bpe",
+            AnyTok::ByteBpe(_) => "bytebpe",
         }
     }
 }
@@ -70,10 +76,12 @@ impl AnyTok {
 /// in a buffer that is encoded, up to its last safe cut, whenever it passes
 /// `flush_bytes`: a cut between two characters that no vocabulary string
 /// joins never changes the tokens ([`BpeTokenizer::encode_chunked`]); with
-/// characters as tokens every cut is safe. Memory: the buffer and the tokens.
+/// characters as tokens every cut is safe; with BPE over bytes, a cut after
+/// a line break followed by something else ([`crate::byte_bpe`]). Memory:
+/// the buffer and the tokens.
 pub struct StreamEncoder<'a> {
     tok: &'a AnyTok,
-    joined: Option<std::collections::HashSet<(char, char)>>,
+    cuts: Cuts,
     pending: String,
     flush_bytes: usize,
     out: Vec<u16>,
@@ -82,19 +90,27 @@ pub struct StreamEncoder<'a> {
     chars_expected: usize,
 }
 
+/// Where a stream can be cut without changing the tokens.
+enum Cuts {
+    Any,
+    NotJoined(std::collections::HashSet<(char, char)>),
+    AfterLine,
+}
+
 impl<'a> StreamEncoder<'a> {
     /// Fails when the vocabulary does not fit in `u16`.
     pub fn new(tok: &'a AnyTok, flush_bytes: usize) -> Result<Self, String> {
         if tok.vocab_size() > crate::experiment::U16_VOCAB_LIMIT {
             return Err(format!("vocabulario de {} tokens: no cabe en u16", tok.vocab_size()));
         }
-        let joined = match tok {
-            AnyTok::Char(_) => None,
-            AnyTok::Bpe(t) => Some(t.joined_pairs()),
+        let cuts = match tok {
+            AnyTok::Char(_) => Cuts::Any,
+            AnyTok::Bpe(t) => Cuts::NotJoined(t.joined_pairs()),
+            AnyTok::ByteBpe(_) => Cuts::AfterLine,
         };
         Ok(Self {
             tok,
-            joined,
+            cuts,
             pending: String::new(),
             flush_bytes: flush_bytes.max(1),
             out: Vec::new(),
@@ -127,9 +143,10 @@ impl<'a> StreamEncoder<'a> {
         let mut next: Option<(usize, char)> = None;
         for (at, c) in self.pending.char_indices().rev() {
             if let Some((cut, after)) = next {
-                let safe = match &self.joined {
-                    None => true,
-                    Some(j) => !j.contains(&(c, after)),
+                let safe = match &self.cuts {
+                    Cuts::Any => true,
+                    Cuts::NotJoined(j) => !j.contains(&(c, after)),
+                    Cuts::AfterLine => c == '\n' && after != '\n' && after != '\r',
                 };
                 if safe {
                     return Some(cut);
@@ -171,6 +188,7 @@ mod tests {
         for tok in [
             AnyTok::Char(CharTokenizer::fit(&text)),
             AnyTok::Bpe(crate::bpe::BpeTokenizer::fit(&text, 120)),
+            AnyTok::ByteBpe(crate::byte_bpe::ByteBpe::fit(&text, 120, 2)),
         ] {
             let whole: Vec<u16> = tok.encode(&text).into_iter().map(|t| t as u16).collect();
             for (piece, flush) in [(1usize, 7usize), (13, 64), (97, 1), (5000, 100_000)] {

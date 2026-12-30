@@ -129,3 +129,50 @@ class NativeInference(unittest.TestCase):
                                      capture_output=True, encoding="utf-8", timeout=60)
             self.assertNotEqual(refused.returncode, 0)
             self.assertIn(".architecture", refused.stderr)
+
+    def test_browser_matches_native_byte_bpe(self):
+        # A model with the BPE over bytes of C3 (src/byte_bpe.rs): the
+        # browser must split and merge exactly like Rust, in any script, and
+        # decode byte tokens that end inside a character.
+        import shutil
+        node = shutil.which("node")
+        if not node or int(subprocess.check_output([node, "-p", "process.versions.node.split('.')[0]"])) < 20:
+            self.skipTest("Node 20+ required for the browser worker")
+        binary = os.environ["AURALIS_TEST_BIN"]
+        with tempfile.TemporaryDirectory() as tmp:
+            corpus = Path(tmp) / "corpus.txt"
+            corpus.write_text("".join(
+                f"En un lugar de la Mancha vivía un hidalgo {i}. A casa é bonita.\n"
+                f"La ciutat és gran; o rio corre.  ¿Qué tal? 日本語のテキスト 🙂 x{i % 7}\n\n"
+                for i in range(300)), encoding="utf-8")
+            arch = Path(tmp) / "arch.cfg"
+            arch.write_text("auralis_architecture=5\nn_embd=32\nn_head=4\nn_kv_head=4\n"
+                            "attention_window=0\nn_layer=2\nblock=32\nn_ff=64\n"
+                            "normalization=layernorm\nposition=learned_absolute\n", encoding="utf-8")
+            manifest = Path(tmp) / "mini.dataset"
+            subprocess.run([binary, "dataset", "build", "mini", "mini.dataset", "--source", "prueba",
+                            "--license", "prueba", "--tokenizer", "bytebpe", "--bpe-merges", "300", "corpus.txt"],
+                           cwd=tmp, stdout=subprocess.DEVNULL, check=True, timeout=60)
+            checkpoint = Path(tmp) / "bytes.bin"
+            subprocess.run([
+                binary, "train-fresh", "30", str(checkpoint), "3", "4", "1",
+                "--dataset", str(manifest), "--model-config", str(arch),
+                "--eval-windows", "2", "--skip-test",
+            ], cwd=tmp, stdout=subprocess.DEVNULL, check=True, timeout=120)
+            sidecar = Path(str(checkpoint) + ".architecture")
+            for text in ["En un lugar  de la Mancha, 2024.\n\nLa ciutat és gran",
+                         "  ¿Qué?\r\n日本語🙂 o rio\tcorre x7", "ñ"]:
+                native = subprocess.check_output([binary, "bytebpe", "encode", str(checkpoint), text],
+                                                 encoding="utf-8", timeout=60).split()
+                browser = json.loads(subprocess.check_output(
+                    [node, "checks/encode-worker.cjs", str(checkpoint), text], encoding="utf-8", timeout=60))
+                self.assertEqual([int(x) for x in native], browser, text)
+            prompt = "En un lugar de la"
+            native = subprocess.check_output([
+                binary, "sample", str(checkpoint), "--seed", "1", "--tokens", "20",
+                "--temperature", "0.000001", "--prompt", prompt,
+            ], cwd=tmp, encoding="utf-8", timeout=60).split("\n", 2)[2].rstrip("\n")
+            browser = json.loads(subprocess.check_output([
+                node, "checks/run-worker.cjs", str(checkpoint), str(sidecar), prompt, "20",
+            ], encoding="utf-8", timeout=60))
+            self.assertEqual(prompt + browser, native)

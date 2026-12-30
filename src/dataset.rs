@@ -80,13 +80,17 @@ pub struct Transform {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preprocess {
     pub bpe_merges: usize,
+    /// BPE over bytes ([`crate::byte_bpe`], `preprocess=bytebpe …`) instead
+    /// of the BPE over characters (`preprocess=bpe …`).
+    pub byte_level: bool,
     /// `Some(n)`: the BPE is fitted on the first `n` characters of train
     /// (`fit_on=train_prefix:n`), so a large corpus does not need memory for
     /// the whole split. `None`: on all of train (`fit_on=train`).
     pub fit_chars: Option<usize>,
 }
 
-/// `bpe merges=N fit_on=train` or `… fit_on=train_prefix:N`, canonical
+/// `bpe merges=N fit_on=train` or `… fit_on=train_prefix:N` (`bytebpe` in
+/// place of `bpe` for the BPE over bytes), canonical
 /// (decimal without sign or leading zeros), as [`DatasetManifest::encode`]
 /// writes it.
 fn parse_preprocess(line: &str) -> Option<Preprocess> {
@@ -94,17 +98,30 @@ fn parse_preprocess(line: &str) -> Option<Preprocess> {
         let n: usize = text.parse().ok()?;
         (n.to_string() == text).then_some(n)
     };
-    let (merges, on) = line.strip_prefix("bpe merges=")?.split_once(" fit_on=")?;
+    let (byte_level, rest) = match line.strip_prefix("bytebpe ") {
+        Some(rest) => (true, rest),
+        None => (false, line.strip_prefix("bpe ")?),
+    };
+    let (merges, on) = rest.strip_prefix("merges=")?.split_once(" fit_on=")?;
     let fit_chars = match on {
         "train" => None,
         _ => Some(canonical(on.strip_prefix("train_prefix:")?).filter(|&n| n > 0)?),
     };
-    Some(Preprocess { bpe_merges: canonical(merges)?, fit_chars })
+    Some(Preprocess { bpe_merges: canonical(merges)?, byte_level, fit_chars })
 }
 
 impl Preprocess {
     pub fn new(bpe_merges: usize) -> Self {
-        Self { bpe_merges, fit_chars: None }
+        Self { bpe_merges, byte_level: false, fit_chars: None }
+    }
+
+    /// `bpe` or `bytebpe`, as in the manifest.
+    pub fn kind(&self) -> &'static str {
+        if self.byte_level {
+            "bytebpe"
+        } else {
+            "bpe"
+        }
     }
 
     fn fit_on(&self) -> String {
@@ -422,12 +439,13 @@ impl DatasetManifest {
             out.push_str(&format!("entry={} {} {:016x}\n", e.path, e.bytes, e.fingerprint));
         }
         out.push_str(&format!(
-            "concat=bytes\nsplit=contiguous_chars train_bits={:08x} validation_bits={:08x}\nsplit_fingerprints=train:{:016x} validation:{:016x} test:{:016x}\npreprocess=bpe merges={} fit_on={}\ncontent_chars={}\ncontent_fingerprint={:016x}\n",
+            "concat=bytes\nsplit=contiguous_chars train_bits={:08x} validation_bits={:08x}\nsplit_fingerprints=train:{:016x} validation:{:016x} test:{:016x}\npreprocess={} merges={} fit_on={}\ncontent_chars={}\ncontent_fingerprint={:016x}\n",
             self.split.train.to_bits(),
             self.split.validation.to_bits(),
             self.split_fingerprints.train,
             self.split_fingerprints.validation,
             self.split_fingerprints.test,
+            self.preprocess.kind(),
             self.preprocess.bpe_merges,
             self.preprocess.fit_on(),
             self.content_chars,
@@ -756,7 +774,7 @@ mod tests {
     #[test]
     fn bpe_fit_prefix_round_trips_canonically() {
         let d = dir("fitprefix");
-        let m = DatasetManifest { preprocess: Preprocess { bpe_merges: 64, fit_chars: Some(5) }, ..build(&d) };
+        let m = DatasetManifest { preprocess: Preprocess { bpe_merges: 64, byte_level: false, fit_chars: Some(5) }, ..build(&d) };
         let text = m.encode();
         assert!(text.contains("\npreprocess=bpe merges=64 fit_on=train_prefix:5\n"));
         assert_eq!(DatasetManifest::decode(&text).unwrap(), m);
@@ -764,10 +782,16 @@ mod tests {
         assert!(build(&d).encode().contains("\npreprocess=bpe merges=64 fit_on=train\n"));
         for bad in ["bpe merges=64 fit_on=train_prefix:0", "bpe merges=64 fit_on=train_prefix:05",
                     "bpe merges=64 fit_on=train_prefix:", "bpe merges=064 fit_on=train",
-                    "bpe merges=64 fit_on=test", "bpe merges=64 fit_on=train_prefix:+5"] {
+                    "bpe merges=64 fit_on=test", "bpe merges=64 fit_on=train_prefix:+5",
+                    "bytebpe merges=064 fit_on=train", "bytes merges=64 fit_on=train", " bpe merges=64 fit_on=train"] {
             assert_eq!(parse_preprocess(bad), None, "{bad}");
         }
-        let p = Preprocess { bpe_merges: 1, fit_chars: Some(3) };
+        // BPE over bytes: its own line, and a different metadata fingerprint.
+        let b = DatasetManifest { preprocess: Preprocess { bpe_merges: 32000, byte_level: true, fit_chars: Some(5) }, ..build(&d) };
+        assert!(b.encode().contains("\npreprocess=bytebpe merges=32000 fit_on=train_prefix:5\n"));
+        assert_eq!(DatasetManifest::decode(&b.encode()).unwrap(), b);
+        assert_ne!(b.metadata_fingerprint(), m.metadata_fingerprint());
+        let p = Preprocess { bpe_merges: 1, byte_level: false, fit_chars: Some(3) };
         assert_eq!(p.fit_text("añbcd"), "añb");
         assert_eq!(p.fit_text("ab"), "ab");
         assert_eq!(Preprocess::new(1).fit_text("añbcd"), "añbcd");
