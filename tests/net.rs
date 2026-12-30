@@ -123,3 +123,65 @@ fn coordinator_gives_up_when_a_rank_never_comes() {
         let _ = p.join();
     });
 }
+
+/// D1: data-parallel training over TCP, one microbatch per rank, gives the
+/// parameters of training on one machine, bit for bit, on every rank.
+#[test]
+fn data_parallel_training_over_tcp_is_bitwise_identical_to_one_machine() {
+    use auralis::data_parallel::train_step_data_parallel;
+    use auralis::model::{Config, Gpt};
+    use auralis::optim::Adam;
+    use auralis::training::{train_step, TrainConfig, TrainWorkspace};
+    use rand::{rngs::StdRng, SeedableRng};
+
+    let world = 3;
+    let model = Gpt::new(Config { vocab: 9, n_embd: 16, n_head: 2, n_layer: 2, block: 8, n_ff: 32 }, &mut StdRng::seed_from_u64(7));
+    let tokens: Vec<usize> = (0..400).map(|i| (i * 5 + i / 7) % 9).collect();
+    let cfg = TrainConfig { seed: 690, batch_size: 3, gradient_accumulation_steps: world, grad_clip_norm: 1.0 };
+    let steps = 5u64;
+    let n = model.collect_params().len();
+
+    let mut single = model.clone();
+    let mut adam = Adam::new(n, 3e-3);
+    let mut grads = vec![0.0f32; n];
+    for s in 0..steps {
+        train_step(&mut single, &mut adam, &tokens, cfg, s, &mut grads).unwrap();
+    }
+    let want: Vec<u32> = single.collect_params().iter().map(|x| x.to_bits()).collect();
+
+    let keys: Vec<NodeKey> = (0..world).map(|_| NodeKey::generate().unwrap()).collect();
+    let authorized: Vec<[u8; 32]> = keys.iter().map(NodeKey::public).collect();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let coord_pub = keys[0].public();
+    let train = |transport: TcpTransport| {
+        let mut comm = Communicator::new(transport, Duration::from_secs(30)).unwrap();
+        let mut gpt = model.clone();
+        let mut adam = Adam::new(n, 3e-3);
+        let mut grads = vec![0.0f32; n];
+        let mut ws = TrainWorkspace::with_threads(&gpt, 1);
+        for s in 0..steps {
+            train_step_data_parallel(&mut comm, &mut gpt, &mut adam, &tokens, cfg, s, &mut grads, &mut ws).unwrap();
+        }
+        gpt.collect_params().iter().map(|x| x.to_bits()).collect::<Vec<u32>>()
+    };
+    let got: Vec<Vec<u32>> = std::thread::scope(|s| {
+        let handles: Vec<_> = (1..world)
+            .map(|rank| {
+                let key = keys[rank].clone();
+                let train = &train;
+                s.spawn(move || train(TcpTransport::participant(addr, rank, &key, &coord_pub, &cfg_net(world)).unwrap()))
+            })
+            .collect();
+        let mut out = vec![train(TcpTransport::coordinator(&listener, &keys[0], &authorized, &cfg_net(world)).unwrap())];
+        out.extend(handles.into_iter().map(|h| h.join().unwrap()));
+        out
+    });
+    for (rank, params) in got.iter().enumerate() {
+        assert!(params == &want, "rank {rank}: parámetros distintos de una sola máquina");
+    }
+}
+
+fn cfg_net(world: usize) -> NetConfig {
+    cfg(world)
+}

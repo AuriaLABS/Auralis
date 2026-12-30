@@ -2480,7 +2480,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe\n  auralis net keygen FILE | pubkey FILE   (con --features net)"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe\n  auralis net keygen FILE | pubkey FILE   (con --features net)\n  auralis dp-net coordinator --listen ADDR --key FILE --authorized FILE [--save CKPT] [--check] [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis dp-net join --connect ADDR --rank R --key FILE --coordinator PUBKEY [steps] [world] [batch] [--corpus FILE] [--model-config FILE]"
     );
 }
 
@@ -2511,6 +2511,183 @@ fn run_net(args: &[String]) -> Result<(), String> {
 
 #[cfg(not(feature = "net"))]
 fn run_net(_args: &[String]) -> Result<(), String> {
+    Err("esta compilación no trae la red: cargo build --release --features net".into())
+}
+
+/// `auralis dp-net`: data-parallel training across machines over the TCP
+/// transport (D1, docs/net.md). The coordinator (rank 0) listens; every other
+/// rank joins with its key. All ranks must use the same corpus, model config
+/// and training arguments: the handshake compares their fingerprint.
+///
+/// ```text
+/// auralis dp-net coordinator --listen ADDR --key FILE --authorized FILE [--save CKPT] [--check] ARGS
+/// auralis dp-net join --connect ADDR --rank R --key FILE --coordinator PUBKEY ARGS
+/// ARGS: [steps] [world] [batch] [--corpus FILE] [--model-config FILE]
+/// ```
+///
+/// `--authorized`: one line per rank, `RANK PUBKEY` (the coordinator's own
+/// key as rank 0). With one microbatch per rank the result is bit for bit
+/// that of one machine; `--check` trains that reference too and compares.
+#[cfg(feature = "net")]
+fn run_dp_net(args: &[String]) -> Result<(), String> {
+    use auralis::collectives::Communicator;
+    use auralis::data_parallel::{params_fingerprint, train_step_data_parallel};
+    use auralis::net::{parse_public, NetConfig, NodeKey, TcpTransport};
+    use std::time::Duration;
+
+    let role = args.first().map(String::as_str).ok_or("dp-net: coordinator o join")?;
+    let (mut listen, mut connect, mut key_path, mut authorized_path, mut coordinator_pub) = (None, None, None, None, None);
+    let (mut rank, mut save, mut check, mut corpus, mut architecture) = (None, None, false, None, None);
+    let mut positional = Vec::new();
+    let mut i = 1;
+    while i < args.len() {
+        let value = || args.get(i + 1).cloned().ok_or_else(|| format!("{} requiere un valor", args[i]));
+        match args[i].as_str() {
+            "--listen" => listen = Some(value()?),
+            "--connect" => connect = Some(value()?),
+            "--key" => key_path = Some(value()?),
+            "--authorized" => authorized_path = Some(value()?),
+            "--coordinator" => coordinator_pub = Some(value()?),
+            "--rank" => rank = Some(value()?.parse::<usize>().map_err(|_| "--rank N")?),
+            "--save" => save = Some(PathBuf::from(value()?)),
+            "--corpus" => corpus = Some(PathBuf::from(value()?)),
+            "--model-config" => architecture = Some(ArchitectureConfig::load(Path::new(&value()?))?),
+            "--check" => {
+                check = true;
+                i += 1;
+                continue;
+            }
+            other if other.starts_with("--") => return Err(format!("dp-net: opción desconocida {other}")),
+            other => {
+                positional.push(other.parse::<usize>().map_err(|_| format!("dp-net: se esperaba un número, no {other:?}"))?);
+                i += 1;
+                continue;
+            }
+        }
+        i += 2;
+    }
+    let steps = *positional.first().unwrap_or(&20) as u64;
+    let world = *positional.get(1).unwrap_or(&2);
+    let batch = *positional.get(2).unwrap_or(&4);
+    let key_path = key_path.ok_or("falta --key")?;
+    let key = NodeKey::from_text(&fs::read_to_string(&key_path).map_err(|e| format!("{key_path}: {e}"))?).map_err(|e| e.to_string())?;
+
+    // One microbatch per rank: the bitwise-exact partition.
+    let run = RunConfig { batch_size: batch, gradient_accumulation_steps: world, ..RunConfig::default() };
+    run.validate()?;
+    let text = match corpus.as_deref() {
+        Some(path) => load_corpus_file(path)?,
+        None => load_corpus(),
+    };
+    let architecture = architecture.unwrap_or_default();
+    let raw_split = split_text(&text, run.split_config()).map_err(|e| e.to_string())?;
+    let (gpt0, tok) = new_model(&raw_split.train, &run, architecture)?;
+    let split = encode_split(&tok, &raw_split);
+    let cfg = run.train_config();
+    let n = gpt0.collect_params().len();
+    let fingerprint = format!(
+        "{:016x}",
+        fingerprint_bytes(
+            format!(
+                "{}\n{}\nsteps={steps} world={world} batch={batch} seed={} lr={} clip={}\ncorpus={:016x}\n",
+                auralis::manifest::build_revision(),
+                architecture.line(),
+                run.seed,
+                run.learning_rate,
+                run.grad_clip_norm,
+                fingerprint_bytes(text.as_bytes())
+            )
+            .as_bytes()
+        )
+    );
+    let net = NetConfig { world, fingerprint: fingerprint.clone(), timeout: Duration::from_secs(600) };
+    println!("dp_net | role={role} world={world} steps={steps} batch={batch} params={n} train_tokens={} fingerprint={fingerprint} key={}", split.train.len(), key.public_hex());
+
+    let transport = match role {
+        "coordinator" => {
+            let listen = listen.ok_or("falta --listen ADDR (por ejemplo 0.0.0.0:7070)")?;
+            let path = authorized_path.ok_or("falta --authorized FICHERO")?;
+            let mut authorized = vec![None; world];
+            for (ln, line) in fs::read_to_string(&path).map_err(|e| format!("{path}: {e}"))?.lines().enumerate() {
+                let line = line.trim();
+                if line.is_empty() || line.starts_with('#') {
+                    continue;
+                }
+                let (r, k) = line.split_once(char::is_whitespace).ok_or(format!("{path}:{}: RANK CLAVE", ln + 1))?;
+                let r: usize = r.parse().map_err(|_| format!("{path}:{}: rank no numérico", ln + 1))?;
+                let slot = authorized.get_mut(r).ok_or(format!("{path}:{}: rank {r} fuera del mundo", ln + 1))?;
+                *slot = Some(parse_public(k).map_err(|e| format!("{path}:{}: {e}", ln + 1))?);
+            }
+            authorized[0] = Some(key.public());
+            let authorized: Vec<[u8; 32]> = authorized
+                .into_iter()
+                .enumerate()
+                .map(|(r, k)| k.ok_or(format!("{path}: falta la clave del rank {r}")))
+                .collect::<Result<_, _>>()?;
+            let listener = std::net::TcpListener::bind(&listen).map_err(|e| format!("{listen}: {e}"))?;
+            println!("dp_net | escuchando en {listen}, esperando {} nodos", world - 1);
+            TcpTransport::coordinator(&listener, &key, &authorized, &net).map_err(|e| e.to_string())?
+        }
+        "join" => {
+            let addr = connect.ok_or("falta --connect HOST:PUERTO")?;
+            let rank = rank.ok_or("falta --rank R")?;
+            let coord = parse_public(&coordinator_pub.ok_or("falta --coordinator CLAVE")?).map_err(|e| e.to_string())?;
+            TcpTransport::participant(addr.as_str(), rank, &key, &coord, &net).map_err(|e| e.to_string())?
+        }
+        other => return Err(format!("dp-net: coordinator o join, no {other}")),
+    };
+    let mut comm = Communicator::new(transport, Duration::from_secs(600)).map_err(|e| e.to_string())?;
+    let rank = comm.rank();
+    let mut gpt = gpt0.clone();
+    let mut adam = Adam::new(n, run.learning_rate);
+    let mut grads = vec![0.0f32; n];
+    let mut ws = TrainWorkspace::with_threads(&gpt, auralis::threads::effective_threads(None));
+    let (mut compute, mut comm_ns, mut bytes) = (0u64, 0u64, 0u64);
+    let start = Instant::now();
+    for step in 0..steps {
+        let s = train_step_data_parallel(&mut comm, &mut gpt, &mut adam, &split.train, cfg, step, &mut grads, &mut ws)
+            .map_err(|e| e.to_string())?;
+        compute += s.compute_nanos;
+        comm_ns += s.comm_nanos;
+        bytes += s.comm_bytes;
+        if step % 10 == 0 || step + 1 == steps {
+            println!("dp_net | rank={rank} step={step} loss={:.4}", s.metrics.loss);
+        }
+    }
+    let params = gpt.collect_params();
+    println!(
+        "dp_net | rank={rank} done params_fingerprint={:016x} seconds={:.1} compute_ms={:.0} comm_ms={:.0} bytes_per_step={}",
+        params_fingerprint(&params),
+        start.elapsed().as_secs_f64(),
+        compute as f64 / 1e6,
+        comm_ns as f64 / 1e6,
+        bytes / steps.max(1)
+    );
+    if rank == 0 {
+        if let Some(path) = save.as_deref() {
+            checkpoint::save(path, &gpt, &tok).map_err(|e| format!("{}: {e}", path.display()))?;
+            println!("dp_net | checkpoint {}", path.display());
+        }
+        if check {
+            let mut single = gpt0.clone();
+            let mut adam = Adam::new(n, run.learning_rate);
+            let mut grads = vec![0.0f32; n];
+            let mut ws = TrainWorkspace::with_threads(&single, auralis::threads::effective_threads(None));
+            for step in 0..steps {
+                train_step_reuse(&mut single, &mut adam, &split.train, cfg, step, &mut grads, &mut ws)?;
+            }
+            let bitwise = single.collect_params().iter().zip(&params).all(|(a, b)| a.to_bits() == b.to_bits());
+            println!("dp_net_result | bitwise={bitwise} single_fingerprint={:016x}", params_fingerprint(&single.collect_params()));
+            if !bitwise {
+                return Err("dp-net: el resultado no es el de una sola máquina".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(feature = "net"))]
+fn run_dp_net(_args: &[String]) -> Result<(), String> {
     Err("esta compilación no trae la red: cargo build --release --features net".into())
 }
 
@@ -2593,6 +2770,12 @@ fn main() {
         }
         Some("check") => run_check(),
         Some("bpe") => run_bpe(),
+        Some("dp-net") => {
+            if let Err(e) = run_dp_net(&args[2..]) {
+                eprintln!("dp_net | error: {e}");
+                std::process::exit(2);
+            }
+        }
         Some("net") => {
             if let Err(e) = run_net(&args[2..]) {
                 eprintln!("net | error: {e}");
