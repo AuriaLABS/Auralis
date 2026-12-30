@@ -168,6 +168,19 @@ class FetchC2Test(unittest.TestCase):
         self.assertIn("fit_on=train_prefix:2000", manifest)
         subprocess.run([binary, "dataset", "verify", str(fetch.MANIFEST)], check=True,
                        stdout=subprocess.DEVNULL)
+        # The same shards with the 32k BPE over bytes of C3: a second manifest,
+        # c2-es untouched, the same content id.
+        before = fetch.MANIFEST.read_text()
+        args = argparse.Namespace(bin=binary, bpe_merges=60, bpe_fit_chars=2000, name="c2-es-32k", tokenizer="bytebpe")
+        fetch.build_manifest(args, stats)
+        other = (fetch.DATA / "c2-es-32k.dataset").read_text()
+        self.assertIn("name=c2-es-32k", other)
+        self.assertIn("preprocess=bytebpe merges=60", other)
+        self.assertEqual(fetch.MANIFEST.read_text(), before)
+        content = lambda text: next(l for l in text.splitlines() if l.startswith("content_fingerprint="))
+        self.assertEqual(content(other), content(before))
+        subprocess.run([binary, "dataset", "verify", str(fetch.DATA / "c2-es-32k.dataset")], check=True,
+                       stdout=subprocess.DEVNULL)
 
 
 if __name__ == "__main__":

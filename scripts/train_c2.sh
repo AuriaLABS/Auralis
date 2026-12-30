@@ -15,7 +15,9 @@
 #   BATCH          sequences per step (default 4: the fastest on an RTX 3060)
 #   LR             peak learning rate (default 0.0006)
 #   EVAL_WINDOWS   holdout windows per evaluation (default 1024)
-#   DATASET, ARCH  another manifest or architecture file (tests)
+#   DATASET, ARCH  another manifest or architecture file
+#   CTX            context length (default 512; must match ARCH)
+#   TOKENS         train on at most this many tokens (default: one pass)
 #   RETRY_SLEEP    seconds before retrying a segment after a GPU failure (30)
 #
 # First a short dry run: it counts the tokens (total steps = one pass over
@@ -33,7 +35,7 @@ SEG=${SEG:-10000}
 BATCH=${BATCH:-4}
 LR=${LR:-0.0006}
 EVAL_WINDOWS=${EVAL_WINDOWS:-1024}
-CTX=512
+CTX=${CTX:-512}
 DATASET=${DATASET:-data/c2-es.dataset}
 export AURALIS_THREADS=${AURALIS_THREADS:-8}
 mkdir -p "$OUT"
@@ -74,7 +76,8 @@ arch=$OUT/architecture.cfg
 [[ -n "${ARCH:-}" && ! -f "$arch" ]] && cp "$ARCH" "$arch"
 [[ -f "$arch" ]] || printf 'auralis_architecture=5\nn_embd=512\nn_head=8\nn_kv_head=8\nattention_window=0\nn_layer=12\nblock=%s\nn_ff=2048\nnormalization=layernorm\nposition=learned_absolute\n' "$CTX" > "$arch"
 run=$OUT/run.cfg
-merges=$(sed -n 's/^preprocess=bpe merges=\([0-9]*\) .*/\1/p' "$DATASET")
+merges=$(sed -n 's/^preprocess=\(byte\)\{0,1\}bpe merges=\([0-9]*\) .*/\2/p' "$DATASET")
+[[ $merges =~ ^[1-9][0-9]*$ ]] || { echo "$DATASET: no encuentro preprocess=… merges=N" >&2; exit 1; }
 [[ -f "$run" ]] || printf 'auralis_run_config=2\nseed=%s\nbatch_size=%s\ngradient_accumulation_steps=1\nlearning_rate=%s\ngrad_clip_norm=1\ngrad_clip_enabled=true\ntrain_fraction=0.98\nvalidation_fraction=0.01\nbpe_merges=%s\n' \
   "$SEED" "$BATCH" "$LR" "$merges" > "$run"
 BATCH=$(sed -n 's/^batch_size=//p' "$run")
@@ -91,7 +94,9 @@ if [[ ! -f "$OUT/total_steps" ]]; then
   tokens=$(sed -n 's/^Auralis train | .* tokens=\([0-9]*\) .*/\1/p' "$OUT/dry.log")
   [[ $tokens =~ ^[1-9][0-9]*$ ]] || { echo "c2 | no encuentro tokens= en $OUT/dry.log" >&2; exit 1; }
   train_tokens=$(awk -v t="$tokens" 'BEGIN { printf "%d", t * 0.98 }')
-  total=$(( train_tokens / (BATCH * CTX) ))
+  budget=$train_tokens
+  [[ -n "${TOKENS:-}" ]] && (( TOKENS < train_tokens )) && budget=$TOKENS
+  total=$(( budget / (BATCH * CTX) ))
   tps=$(sed -n 's/.*tok_per_s=\([0-9.]*\).*/\1/p' "$OUT/dry.log" | tail -1)
   params=$(sed -n 's/^parameter_count=//p' "$dry/dry.bin.manifest")
   echo "$total" > "$OUT/total_steps"
