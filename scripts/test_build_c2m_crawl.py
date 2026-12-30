@@ -81,6 +81,33 @@ class BuildC2mCrawlTest(unittest.TestCase):
         self.assertEqual(len(list(out.glob("*.txt"))), crawl.SHARD_COUNT)
         self.assertEqual(sum(c for c, _ in by_lang.values()), len(text))
 
+    def test_english_cut_keeps_spanish_above_the_share(self):
+        c2m = {"es": 3900e6, "en": 1500e6, "pt": 600e6, "fr": 600e6, "it": 450e6, "ca": 400e6, "gl": 250e6}
+        cr = {"en": 1064e6, "es": 786e6, "ca": 125e6, "fr": 98e6, "gl": 81e6, "it": 62e6, "pt": 52e6}
+        frac = crawl.english_keep(c2m, cr, 0.51)
+        total = sum(c2m.values()) + sum(cr.values()) - (1 - frac) * cr["en"]
+        self.assertAlmostEqual((c2m["es"] + cr["es"]) / total, 0.51, places=6)
+        self.assertTrue(0 < frac < 1)
+        self.assertEqual(crawl.english_keep(c2m, {"es": 100e6}, 0.51), 1.0)
+        self.assertEqual(crawl.english_keep(c2m, cr, 0), 1.0)
+
+    def test_sample_is_by_hash_and_proportional(self):
+        keys = [crawl.base.doc_key(f"documento {i}") for i in range(20000)]
+        kept = sum(crawl.keep_doc(k, 0.3) for k in keys)
+        self.assertTrue(5700 < kept < 6300, kept)
+        self.assertTrue(all(crawl.keep_doc(k, 1.0) for k in keys[:50]))
+        self.assertFalse(any(crawl.keep_doc(k, 0.0) for k in keys[:50]))
+
+    def test_shards_drop_sampled_language_only(self):
+        kept = self.root / "kept.jsonl.gz"
+        with gzip.open(kept, "wt", encoding="utf-8") as f:
+            for i in range(40):
+                f.write(json.dumps({"lang": "en", "text": f"Report {i}. " + "The harbour was quiet that morning and nobody spoke. " * 8}) + "\n")
+                f.write(json.dumps({"lang": "es", "text": f"Informe {i}. " + PROSE}) + "\n")
+        by_lang, _, _ = crawl.write_shards(kept, self.root / "out", {"en": 0.0})
+        self.assertEqual(sorted(by_lang), ["es"])
+        self.assertEqual(by_lang["es"][1], 40)
+
     def test_manifest_interleaves_both_parts(self):
         c2m = [crawl.DATA / "c2m" / f"{i:04d}.txt" for i in range(3)]
         self.assertEqual(crawl.interleaved(c2m), [
