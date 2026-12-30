@@ -10,7 +10,8 @@
 //!
 //! Con orden 3 da lo mismo que [`crate::ngram`]. Lo que cambia es cómo se
 //! cuenta: en vez de tablas hash, cada orden es un array ordenado de claves
-//! empaquetadas (los `n` tokens en `n · bits` bits de un `u64`) con su
+//! empaquetadas (los `n` tokens en `n · bits` bits de un `u64`, o de un
+//! `u128` cuando no caben, como un 5-grama de más de 4096 tokens) con su
 //! cuenta, y se busca por bisección. Así un 5-grama sobre 100 M tokens cabe
 //! en unos pocos GB y se puede calcular en la misma máquina que entrena.
 //!
@@ -27,15 +28,18 @@ pub const MAX_ORDER: usize = 5;
 
 /// Cuentas de un orden: claves ordenadas sin repetir y su número de apariciones.
 #[derive(Clone, Debug, Default)]
-struct Table {
-    keys: Vec<u64>,
+struct Keyed<K> {
+    keys: Vec<K>,
     counts: Vec<u32>,
 }
 
-impl Table {
-    fn build(mut keys: Vec<u64>) -> Self {
+impl<K: Ord + Copy> Keyed<K> {
+    fn build(mut keys: Vec<K>) -> Self {
         keys.sort_unstable();
-        let mut out = Table::default();
+        let mut out = Keyed {
+            keys: Vec::new(),
+            counts: Vec::new(),
+        };
         let mut i = 0;
         while i < keys.len() {
             let k = keys[i];
@@ -52,10 +56,45 @@ impl Table {
         out
     }
 
-    fn get(&self, key: u64) -> u64 {
+    fn get(&self, key: K) -> u64 {
         match self.keys.binary_search(&key) {
             Ok(i) => self.counts[i] as u64,
             Err(_) => 0,
+        }
+    }
+}
+
+/// Un orden: claves de 64 bits si los `n` tokens caben, de 128 si no (por
+/// ejemplo un 5-grama de un vocabulario de más de 4096 tokens).
+#[derive(Clone, Debug)]
+enum Table {
+    Narrow(Keyed<u64>),
+    Wide(Keyed<u128>),
+}
+
+impl Table {
+    fn build(train: &[u16], n: usize, bits: u32) -> Self {
+        let windows = || train.windows(n);
+        if n as u32 * bits <= 64 {
+            Table::Narrow(Keyed::build(windows().map(|w| pack(w, bits)).collect()))
+        } else {
+            Table::Wide(Keyed::build(
+                windows().map(|w| pack_wide(w, bits)).collect(),
+            ))
+        }
+    }
+
+    fn get(&self, gram: &[u16], bits: u32) -> u64 {
+        match self {
+            Table::Narrow(t) => t.get(pack(gram, bits)),
+            Table::Wide(t) => t.get(pack_wide(gram, bits)),
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Table::Narrow(t) => t.keys.len(),
+            Table::Wide(t) => t.keys.len(),
         }
     }
 }
@@ -88,9 +127,6 @@ impl NgramTables {
             return Err(format!("ngram order must be between 1 and {MAX_ORDER}"));
         }
         let bits = bits_for(vocab);
-        if order as u32 * bits > 64 {
-            return Err(format!("un {order}-grama de un vocabulario de {vocab} no cabe en 64 bits"));
-        }
         if train.len() > u32::MAX as usize {
             return Err("ngram train too long for u32 counts".into());
         }
@@ -103,15 +139,18 @@ impl NgramTables {
         }
         let mut tables = Vec::new();
         for n in 2..=order {
-            let keys: Vec<u64> = if train.len() >= n {
-                train.windows(n).map(|w| pack(w, bits)).collect()
-            } else {
-                Vec::new()
-            };
-            tables.push(Table::build(keys));
+            tables.push(Table::build(train, n, bits));
         }
         let tail = train[train.len().saturating_sub(order.saturating_sub(1))..].to_vec();
-        Ok(Self { vocab, bits, order, total: train.len() as u64, uni, tables, tail })
+        Ok(Self {
+            vocab,
+            bits,
+            order,
+            total: train.len() as u64,
+            uni,
+            tables,
+            tail,
+        })
     }
 
     pub fn order(&self) -> usize {
@@ -121,7 +160,7 @@ impl NgramTables {
     /// n-gramas distintos de cada orden, de 1 a `order`.
     pub fn distinct(&self) -> Vec<usize> {
         let mut v = vec![self.uni.iter().filter(|&&c| c > 0).count()];
-        v.extend(self.tables.iter().map(|t| t.keys.len()));
+        v.extend(self.tables.iter().map(Table::len));
         v
     }
 
@@ -129,7 +168,7 @@ impl NgramTables {
         match gram.len() {
             0 => self.total,
             1 => self.uni[gram[0] as usize],
-            n => self.tables[n - 2].get(pack(gram, self.bits)),
+            n => self.tables[n - 2].get(gram, self.bits),
         }
     }
 
@@ -200,6 +239,10 @@ fn pack(gram: &[u16], bits: u32) -> u64 {
     gram.iter().fold(0u64, |k, &t| (k << bits) | t as u64)
 }
 
+fn pack_wide(gram: &[u16], bits: u32) -> u128 {
+    gram.iter().fold(0u128, |k, &t| (k << bits) | t as u128)
+}
+
 struct Precomputed {
     p1: Vec<f64>,
     ml: Vec<f32>,
@@ -238,7 +281,10 @@ pub struct NgramNReport {
 
 impl NgramNReport {
     pub fn line(&self) -> String {
-        let mut s = format!("ngram_n | order={} fit_tokens={}", self.order, self.fit_tokens);
+        let mut s = format!(
+            "ngram_n | order={} fit_tokens={}",
+            self.order, self.fit_tokens
+        );
         for n in 1..=self.order {
             s += &format!(
                 " n{n}_validation_loss={:.6} n{n}_test_loss={:.6}",
@@ -248,7 +294,15 @@ impl NgramNReport {
         }
         let ls: Vec<String> = self.lambdas.iter().map(|l| format!("{l:.2}")).collect();
         let ds: Vec<String> = self.distinct.iter().map(|d| d.to_string()).collect();
-        s += &format!(" lambdas={} distinct={}", if ls.is_empty() { "-".into() } else { ls.join(",") }, ds.join(","));
+        s += &format!(
+            " lambdas={} distinct={}",
+            if ls.is_empty() {
+                "-".into()
+            } else {
+                ls.join(",")
+            },
+            ds.join(",")
+        );
         s
     }
 }
@@ -313,7 +367,13 @@ mod tests {
     fn every_order_is_a_distribution_over_the_vocab() {
         let c = NgramTables::fit(&corpus(), 8, 5).unwrap();
         let lambdas = [0.7, 0.6, 0.5, 0.4];
-        for hist in [&[0u16, 1, 2, 3][..], &[7, 7, 7, 7], &[2, 3, 1, 2], &[1, 6], &[]] {
+        for hist in [
+            &[0u16, 1, 2, 3][..],
+            &[7, 7, 7, 7],
+            &[2, 3, 1, 2],
+            &[1, 6],
+            &[],
+        ] {
             let s: f64 = (0..8).map(|t| c.prob(hist, t, &lambdas)).sum();
             assert!((s - 1.0).abs() < 1e-12, "suma {s} tras {hist:?}");
         }
@@ -323,7 +383,8 @@ mod tests {
     fn order_three_matches_the_trigram_baseline() {
         let train = corpus();
         let held: Vec<u16> = [0, 1, 2, 4, 1, 2, 0, 1, 2, 3, 1, 6, 7, 0, 1].to_vec();
-        let old = ngram::baseline_report(&usize_of(&train), &usize_of(&held), &usize_of(&held), 8).unwrap();
+        let old = ngram::baseline_report(&usize_of(&train), &usize_of(&held), &usize_of(&held), 8)
+            .unwrap();
         let new = baseline_report(&train, &held, &held, 8, 3).unwrap();
         assert_eq!(new.lambdas, vec![old.lambda2, old.lambda3]);
         for (a, b) in [
@@ -363,7 +424,9 @@ mod tests {
         assert!(r.validation[4] <= r.validation[3] + 1e-12);
         assert_eq!(r.lambdas.len(), 4);
         assert_eq!(r.distinct.len(), 5);
-        assert!(r.line().starts_with("ngram_n | order=5 fit_tokens=243 n1_validation_loss="));
+        assert!(r
+            .line()
+            .starts_with("ngram_n | order=5 fit_tokens=243 n1_validation_loss="));
     }
 
     #[test]
@@ -371,12 +434,29 @@ mod tests {
         assert!(NgramTables::fit(&[0, 5], 5, 3).is_err());
         assert!(NgramTables::fit(&[0], 0, 3).is_err());
         assert!(NgramTables::fit(&[0, 1], 4, 6).is_err());
-        // 5 tokens de 16 bits no caben en un u64.
-        assert!(NgramTables::fit(&[0, 1], 40_000, 5).is_err());
+        // 5 tokens de 16 bits no caben en un u64: van en claves de 128 bits.
+        assert!(NgramTables::fit(&[0, 1], 40_000, 5).is_ok());
         assert!(NgramTables::fit(&[0, 1], 40_000, 4).is_ok());
         let c = NgramTables::fit(&corpus(), 8, 3).unwrap();
         assert!(c.precompute(&[0]).is_err());
         assert!(c.precompute(&[0, 9]).is_err());
+    }
+
+    /// Con claves de 128 bits (vocabulario de 6292, 13 bits por token, como
+    /// C2) el 5-grama da lo mismo que con el corpus en un vocabulario pequeño.
+    #[test]
+    fn wide_keys_match_narrow_keys() {
+        let train = corpus();
+        let narrow = NgramTables::fit(&train, 8, 5).unwrap();
+        let wide = NgramTables::fit(&train, 6292, 5).unwrap();
+        assert!(matches!(narrow.tables[3], Table::Narrow(_)));
+        assert!(matches!(wide.tables[3], Table::Wide(_)));
+        assert_eq!(narrow.distinct()[1..], wide.distinct()[1..]);
+        for gram in train.windows(5).take(50) {
+            assert_eq!(narrow.count(gram), wide.count(gram));
+            assert_eq!(narrow.count(&gram[..4]), wide.count(&gram[..4]));
+        }
+        assert_eq!(wide.count(&[7, 7, 7, 7, 7]), narrow.count(&[7, 7, 7, 7, 7]));
     }
 
     #[test]
