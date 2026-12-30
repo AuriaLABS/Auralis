@@ -11,11 +11,14 @@ license = "AGPL-3.0-only"
 default = []
 alloc-profile = []
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
+# D1: real TCP transport with Noise (ADR 0003, docs/net.md).
+net = ["dep:snow"]
 
 [dependencies]
 bytemuck = { version = "1", optional = true }
 pollster = { version = "1", optional = true }
 rand = "0.8"
+snow = { version = "0.10", optional = true }
 wgpu = { version = "31", default-features = false, features = ["std", "wgsl", "vulkan", "dx12", "metal"], optional = true }
 
 [[bin]]

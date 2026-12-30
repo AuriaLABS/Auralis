@@ -31,6 +31,8 @@ pub mod checkpoint;
 pub mod code_suite;
 pub mod ci_matrix;
 pub mod collectives;
+#[cfg(feature = "net")]
+pub mod net;
 pub mod cpu_matmul;
 pub mod dist_checkpoint;
 pub mod docs_check;
