@@ -34,7 +34,7 @@ acaba de terminar un tramo, el script lo dice y basta con volver a ejecutarlo.
 
 Junto a un entrenamiento en la GPU funciona, pero usa CPU y memoria:
 
-- **5-grama:** unos minutos y unos 5 GB de RAM (los tokens de train y las
+- **5-grama:** unos minutos y unos 6–7 GB de RAM (los tokens de train y las
   tablas de un 5-grama sobre 100 M tokens). Con 16 GB y C2 entrenando, mejor
   sin otros programas pesados abiertos.
 - **eval-es-v1:** unos minutos de CPU.
@@ -59,8 +59,9 @@ comprueba que coinciden.
 
 Para caber en memoria, cada orden se guarda como un array ordenado de
 claves empaquetadas (los `n` tokens en un `u64`) en vez de una tabla hash.
-Por eso el orden máximo depende del vocabulario: 5 con hasta 4096 tokens
-(12 bits por token) y 4 con el de 32k de C3 (15 bits).
+Cuando no caben en 64 bits, ese orden usa claves de 128 bits: es el caso del
+5-grama de C2, con 6292 tokens (13 bits por token), y del de C3 con 32k (15
+bits). Esas tablas ocupan el doble: con C2, del orden de 1–2 GB más.
 
 El test no se mira hasta el último tramo: hasta entonces, el informe dice
 «en curso» y se sigue la curva de validación.
