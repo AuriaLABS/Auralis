@@ -69,12 +69,15 @@ const WG: u32 = 64;
 const TRAIN_WGSL: &str = r#"
 struct U { a: vec4<u32>, b: vec4<u32>, c: vec4<u32>, d: vec4<u32> }
 
-// The step's f32 tensors live in up to four storage buffers (each at most
+// The step's f32 tensors live in up to seven storage buffers (each at most
 // 2 GiB). An offset's top 3 bits pick the buffer, the low 29 the element.
 @group(0) @binding(0) var<storage, read_write> m0: array<f32>;
 @group(0) @binding(1) var<storage, read_write> m1: array<f32>;
 @group(0) @binding(2) var<storage, read_write> m2: array<f32>;
 @group(0) @binding(3) var<storage, read_write> m3: array<f32>;
+@group(0) @binding(6) var<storage, read_write> m4: array<f32>;
+@group(0) @binding(7) var<storage, read_write> m5: array<f32>;
+@group(0) @binding(8) var<storage, read_write> m6: array<f32>;
 @group(0) @binding(4) var<storage, read> ints: array<u32>;
 @group(0) @binding(5) var<uniform> u: U;
 
@@ -84,7 +87,10 @@ fn ld(o: u32) -> f32 {
         case 0u: { return m0[i]; }
         case 1u: { return m1[i]; }
         case 2u: { return m2[i]; }
-        default: { return m3[i]; }
+        case 3u: { return m3[i]; }
+        case 4u: { return m4[i]; }
+        case 5u: { return m5[i]; }
+        default: { return m6[i]; }
     }
 }
 fn st(o: u32, v: f32) {
@@ -93,7 +99,10 @@ fn st(o: u32, v: f32) {
         case 0u: { m0[i] = v; }
         case 1u: { m1[i] = v; }
         case 2u: { m2[i] = v; }
-        default: { m3[i] = v; }
+        case 3u: { m3[i] = v; }
+        case 4u: { m4[i] = v; }
+        case 5u: { m5[i] = v; }
+        default: { m6[i] = v; }
     }
 }
 
@@ -972,7 +981,7 @@ struct LayerActs {
 }
 
 /// Storage buffers the step's tensors can spread over (bindings 0..4).
-pub const GPU_MAX_BUFFERS: usize = 4;
+pub const GPU_MAX_BUFFERS: usize = 7;
 /// Elements one buffer can address: the low 29 bits of an offset.
 const BUF_SHIFT: u32 = 29;
 const BUF_ELEMS: u64 = 1 << BUF_SHIFT;
@@ -1015,15 +1024,26 @@ impl Arena {
         Ok(((b as u32) << BUF_SHIFT) | at as u32)
     }
 
+    /// Starts a new buffer and returns the offset of its first element.
+    fn fresh(&mut self) -> Result<u32, GpuError> {
+        if self.used.len() == GPU_MAX_BUFFERS {
+            return Err(GpuError::Device(format!(
+                "el paso no cabe en {GPU_MAX_BUFFERS} buffers de {} MiB",
+                (self.cap * 4) >> 20
+            )));
+        }
+        self.used.push(0);
+        Ok(((self.used.len() - 1) as u32) << BUF_SHIFT)
+    }
+
     fn total_bytes(&self) -> u64 {
         self.used.iter().sum::<u64>() * 4
     }
 }
 
-/// Byte offset of a buffer-0 tensor (the ones the host reads and writes).
-fn host_byte(off: u32) -> u64 {
-    debug_assert_eq!(off >> BUF_SHIFT, 0, "host-side tensors live in buffer 0");
-    off as u64 * 4
+/// Storage buffer of an offset (its top bits) and the byte offset inside it.
+fn host_at(off: u32) -> (usize, u64) {
+    ((off >> BUF_SHIFT) as usize, (off & (BUF_ELEMS as u32 - 1)) as u64 * 4)
 }
 
 /// Overrides for [`GpuTrainer::with_options`].
@@ -1054,10 +1074,13 @@ impl Default for GpuTrainerOptions {
 pub struct GpuTrainer {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    /// Buffer 0: parameters, gradients, Adam's moments, norm and losses,
-    /// then activations. Kept apart from `_mems` for the host-side copies.
+    /// Buffer 0 starts with the parameters; gradients, Adam's moments, norm
+    /// and losses follow (or, for large models, the gradients and moments
+    /// have buffers of their own), then the activations.
     mem: wgpu::Buffer,
-    _mems: Vec<wgpu::Buffer>,
+    mems: Vec<wgpu::Buffer>,
+    /// Offset of the gradients (`gp`: the gradient of slot s is at s + gp).
+    grads: u32,
     buffers: usize,
     total_bytes: u64,
     ints: wgpu::Buffer,
@@ -1192,22 +1215,27 @@ impl GpuTrainer {
         if host_params.len() != params {
             return Err(unsupported("la disposición de parámetros no coincide"));
         }
-        let gp = params as u32; // gradient of slot s is at s + gp
-        a.take(params)?;
-        // Everything the host reads or writes stays in buffer 0, after the
-        // gradients: Adam's moments, the gradient norm and the losses.
-        let adam_m = a.take(params)?;
-        let adam_v = a.take(params)?;
+        // The gradient of slot s is at s + gp. If parameters, gradients and
+        // Adam's moments fit in buffer 0 they go there one after the other;
+        // if not (large models), the gradients and each moment take a buffer
+        // of their own, from its first element, so that s + gp still holds.
+        let state = 4 * params as u64 + NORM_PARTS as u64 + 1 + rows as u64;
+        let (gp, adam_m, adam_v) = if state <= a.cap {
+            let gp = a.take(params)?;
+            (gp, a.take(params)?, a.take(params)?)
+        } else {
+            let gp = a.fresh()?;
+            a.take(params)?;
+            let m = a.fresh()?;
+            a.take(params)?;
+            let v = a.fresh()?;
+            a.take(params)?;
+            (gp, m, v)
+        };
+        // The gradient norm and the losses, read by the host.
         let norm_parts = a.take(NORM_PARTS as usize)?;
         let norm2 = a.take(1)?;
         let loss_off = a.take(rows)?;
-        if a.used.len() != 1 {
-            return Err(GpuError::Device(format!(
-                "parámetros, gradientes y estado de Adam ({} MiB) no caben en un buffer de {} MiB",
-                (a.used.iter().sum::<u64>() * 4) >> 20,
-                (a.cap * 4) >> 20
-            )));
-        }
 
         // Activations.
         let x0 = a.take(rows * d)?;
@@ -1478,6 +1506,9 @@ impl GpuTrainer {
                 entry(3, wgpu::BufferBindingType::Storage { read_only: false }),
                 entry(4, wgpu::BufferBindingType::Storage { read_only: true }),
                 entry(5, wgpu::BufferBindingType::Uniform),
+                entry(6, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(7, wgpu::BufferBindingType::Storage { read_only: false }),
+                entry(8, wgpu::BufferBindingType::Storage { read_only: false }),
             ],
         });
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -1516,6 +1547,9 @@ impl GpuTrainer {
                     wgpu::BindGroupEntry { binding: 3, resource: mems[3].as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 4, resource: ints.as_entire_binding() },
                     wgpu::BindGroupEntry { binding: 5, resource: ub.as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 6, resource: mems[4].as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 7, resource: mems[5].as_entire_binding() },
+                    wgpu::BindGroupEntry { binding: 8, resource: mems[6].as_entire_binding() },
                 ],
             });
             (ub, bg)
@@ -1554,7 +1588,8 @@ impl GpuTrainer {
             device,
             queue,
             mem,
-            _mems: mems,
+            mems,
+            grads: gp,
             buffers,
             total_bytes,
             ints,
@@ -1576,6 +1611,12 @@ impl GpuTrainer {
             adam_v,
             norm2,
         })
+    }
+
+    /// The buffer holding `off` and its byte offset there.
+    fn at(&self, off: u32) -> (&wgpu::Buffer, u64) {
+        let (b, byte) = host_at(off);
+        (&self.mems[b], byte)
     }
 
     /// Storage buffers the step uses (1..=[`GPU_MAX_BUFFERS`]) and their
@@ -1633,7 +1674,8 @@ impl GpuTrainer {
 
     fn encode_step(&self, enc: &mut wgpu::CommandEncoder) {
         // Gradients are accumulated with +=, so they start at zero.
-        enc.clear_buffer(&self.mem, (self.params * 4) as u64, Some((self.params * 4) as u64));
+        let (gb, go) = self.at(self.grads);
+        enc.clear_buffer(gb, go, Some((self.params * 4) as u64));
         let mut pass = enc.begin_compute_pass(&Default::default());
         for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
             pass.set_pipeline(&self.pipelines[op.kernel as usize]);
@@ -1653,10 +1695,11 @@ impl GpuTrainer {
         let rows = self.batch * self.t;
         let mut enc = self.device.create_command_encoder(&Default::default());
         self.encode_step(&mut enc);
-        enc.copy_buffer_to_buffer(&self.mem, (self.params * 4) as u64, &self.readback, 0, (self.params * 4) as u64);
+        let (gb, go) = self.at(self.grads);
+        enc.copy_buffer_to_buffer(gb, go, &self.readback, 0, (self.params * 4) as u64);
         enc.copy_buffer_to_buffer(
-            &self.mem,
-            host_byte(self.loss_off),
+            self.at(self.loss_off).0,
+            self.at(self.loss_off).1,
             &self.readback,
             (self.params * 4) as u64,
             (rows * 4) as u64,
@@ -1693,7 +1736,7 @@ impl GpuTrainer {
                 pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
             }
         }
-        enc.copy_buffer_to_buffer(&self.mem, host_byte(self.loss_off), &self.small_readback, 0, (rows * 4) as u64);
+        enc.copy_buffer_to_buffer(self.at(self.loss_off).0, self.at(self.loss_off).1, &self.small_readback, 0, (rows * 4) as u64);
         self.queue.submit([enc.finish()]);
         let data = read_back(&self.device, &self.small_readback)?;
         Ok((0..self.batch)
@@ -1753,8 +1796,8 @@ impl GpuTrainer {
         if m.len() != self.params || v.len() != self.params {
             return Err(GpuError::Shape);
         }
-        self.queue.write_buffer(&self.mem, host_byte(self.adam_m), bytemuck::cast_slice(m));
-        self.queue.write_buffer(&self.mem, host_byte(self.adam_v), bytemuck::cast_slice(v));
+        self.queue.write_buffer(self.at(self.adam_m).0, self.at(self.adam_m).1, bytemuck::cast_slice(m));
+        self.queue.write_buffer(self.at(self.adam_v).0, self.at(self.adam_v).1, bytemuck::cast_slice(v));
         Ok(())
     }
 
@@ -1791,8 +1834,8 @@ impl GpuTrainer {
                 pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
             }
         }
-        enc.copy_buffer_to_buffer(&self.mem, host_byte(self.loss_off), &self.small_readback, 0, (rows * 4) as u64);
-        enc.copy_buffer_to_buffer(&self.mem, host_byte(self.norm2), &self.small_readback, (rows * 4) as u64, 4);
+        enc.copy_buffer_to_buffer(self.at(self.loss_off).0, self.at(self.loss_off).1, &self.small_readback, 0, (rows * 4) as u64);
+        enc.copy_buffer_to_buffer(self.at(self.norm2).0, self.at(self.norm2).1, &self.small_readback, (rows * 4) as u64, 4);
         self.queue.submit([enc.finish()]);
         let data = read_back(&self.device, &self.small_readback)?;
         let mut loss = 0.0f32;
@@ -1829,8 +1872,8 @@ impl GpuTrainer {
         });
         let mut enc = self.device.create_command_encoder(&Default::default());
         enc.copy_buffer_to_buffer(&self.mem, 0, &buf, 0, n);
-        enc.copy_buffer_to_buffer(&self.mem, host_byte(self.adam_m), &buf, n, n);
-        enc.copy_buffer_to_buffer(&self.mem, host_byte(self.adam_v), &buf, 2 * n, n);
+        enc.copy_buffer_to_buffer(self.at(self.adam_m).0, self.at(self.adam_m).1, &buf, n, n);
+        enc.copy_buffer_to_buffer(self.at(self.adam_v).0, self.at(self.adam_v).1, &buf, 2 * n, n);
         self.queue.submit([enc.finish()]);
         let data = read_back(&self.device, &buf)?;
         let p = self.params;

@@ -385,6 +385,12 @@ fn c2_bench(ctx: &GpuContext) -> ExitCode {
     }
     drop(trainer);
     let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
+    // AURALIS_C2_QUICK=1: stop after the profile. The threshold sweep and the
+    // prefetch A/B are for the C2 kernels, and the A/B holds two trainers at
+    // once, which a large model (C3) does not fit.
+    if std::env::var("AURALIS_C2_QUICK").as_deref() == Ok("1") {
+        return ExitCode::SUCCESS;
+    }
     // Which products go to the 128×128 kernel: matmul time per step for
     // several thresholds (in 128×128 output tiles).
     use auralis::gpu_train::GpuTrainerOptions;
