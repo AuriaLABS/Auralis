@@ -363,8 +363,9 @@ impl TrainWorkspace {
     #[cfg(feature = "gpu")]
     pub fn use_gpu(&mut self, gpt: &Gpt) -> Result<crate::gpu_wgpu::GpuInfo, String> {
         let ctx = crate::gpu_wgpu::GpuContext::new().map_err(|e| e.to_string())?;
-        // Builds once to refuse an unsupported model now, not at the first step.
-        crate::gpu_train::GpuTrainer::new(&ctx, gpt, 1, gpt.cfg.block).map_err(|e| e.to_string())?;
+        // Refuses an unsupported model now, not at the first step, without
+        // allocating: the real trainer comes at the first step.
+        crate::gpu_train::GpuTrainer::supports(gpt).map_err(|e| e.to_string())?;
         let info = ctx.info().clone();
         self.gpu = Some(GpuBackward { ctx, trainer: None, resident: false });
         Ok(info)
