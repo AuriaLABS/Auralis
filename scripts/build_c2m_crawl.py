@@ -173,9 +173,52 @@ def prepare_batch_dir(work, warcs, hashes):
     seen_file.write_text("".join(f"{w}\t{hashes[w]}\n" for w in warcs), encoding="utf-8", newline="\n")
 
 
-def write_shards(kept_jsonl, out_dir):
-    """Limpieza de la web de c2-multi y reparto por huella. Devuelve
-    caracteres y documentos por lengua, y los descartados."""
+def c2m_chars():
+    """Caracteres por lengua de c2-multi, de la línea source de su manifest."""
+    manifest = DATA / "c2-multi.dataset"
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        if line.startswith("source=") and "caracteres:" in line:
+            part = line.split("caracteres:", 1)[1]
+            return {m.group(1): int(m.group(2)) * 1_000_000
+                    for m in re.finditer(r"\b([a-z]{2}) (\d+) M", part)}
+    raise SystemExit(f"{manifest.name} no dice los caracteres por lengua")
+
+
+def raw_chars_by_lang(kept_jsonl):
+    """Caracteres por lengua del rastreo antes de la limpieza (para el reparto)."""
+    out = {}
+    with gzip.open(kept_jsonl, "rt", encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                d = json.loads(line)
+                lang = d.get("lang") or d.get("lang_declared") or "?"
+                out[lang] = out.get(lang, 0) + len(d.get("text") or "")
+    return out
+
+
+def english_keep(c2m, crawl, es_min):
+    """Fracción del inglés del rastreo que cabe con el español por encima de
+    `es_min` del total (c2-multi más el rastreo). 1.0 si cabe entero."""
+    total = sum(c2m.values()) + sum(crawl.values())
+    es = c2m.get("es", 0) + crawl.get("es", 0)
+    en = crawl.get("en", 0)
+    cut = max(0.0, total - es / es_min) if es_min > 0 else 0.0
+    if cut == 0 or en == 0:
+        return 1.0
+    return max(0.0, 1.0 - cut / en)
+
+
+def keep_doc(key, fraction):
+    """Muestra determinista por huella: no depende del orden del rastreo."""
+    return fraction >= 1.0 or int.from_bytes(key[4:8], "little") < fraction * 2**32
+
+
+def write_shards(kept_jsonl, out_dir, keep=None):
+    """Limpieza de la web de c2-multi y reparto por huella. `keep` da, por
+    lengua, la fracción de documentos que se queda (por huella). Devuelve
+    caracteres y documentos por lengua, los descartados por la limpieza y
+    los duplicados exactos."""
+    keep = keep or {}
     tmp = out_dir.with_name(out_dir.name + ".tmp")
     if tmp.exists():
         shutil.rmtree(tmp)
@@ -199,8 +242,10 @@ def write_shards(kept_jsonl, out_dir):
                     dups += 1
                     continue
                 seen.add(k)
-                shards[int.from_bytes(k[:4], "little") % SHARD_COUNT].write(doc + "\n\n")
                 lang = d.get("lang") or d.get("lang_declared") or "?"
+                if not keep_doc(k, keep.get(lang, 1.0)):
+                    continue
+                shards[int.from_bytes(k[:4], "little") % SHARD_COUNT].write(doc + "\n\n")
                 c, n = by_lang.get(lang, (0, 0))
                 by_lang[lang] = (c + len(doc) + 2, n + 1)
     finally:
@@ -268,7 +313,7 @@ def build(args):
 
     langid_sha = base.sha256_file(args.langid)
     new_config = {"crawl": crawl_commit(args.crawl_bin), "langid": langid_sha, "langs": args.langs,
-                  "min_chars": str(MIN_CHARS)}
+                  "min_chars": str(MIN_CHARS), "es_min": str(args.es_min)}
     if pinned and not args.refresh:
         for k in ("langid", "langs", "min_chars"):
             if config.get(k) != new_config[k]:
@@ -291,7 +336,22 @@ def build(args):
         kept.unlink()
     run([crawl, "dedup", "--against", work / "c2m-ref", "--out", kept, batch])
 
-    by_lang, dropped, dups = write_shards(kept, OUT)
+    keep = {}
+    if args.es_min > 0:
+        c2m_by_lang = c2m_chars()
+        frac = english_keep(c2m_by_lang, raw_chars_by_lang(kept), args.es_min)
+        if frac < 1.0:
+            keep["en"] = frac
+            log(f"inglés del rastreo: se queda el {100 * frac:.1f} % (español >= {100 * args.es_min:.0f} %)")
+    by_lang, dropped, dups = write_shards(kept, OUT, keep)
+    es_share = (c2m_by_lang.get("es", 0) + by_lang.get("es", (0, 0))[0]) / (
+        sum(c2m_by_lang.values()) + sum(c for c, _ in by_lang.values())) if args.es_min > 0 else None
+    if es_share is not None:
+        log(f"español en c2-multi-crawl: {100 * es_share:.1f} %")
+        # El reparto se calcula con el texto antes de la limpieza: puede
+        # quedar unas décimas por debajo del objetivo.
+        if es_share < args.es_min - 0.005:
+            log(f"aviso: el español queda por debajo del {100 * args.es_min:.0f} %")
     total = sum(c for c, _ in by_lang.values()) or 1
     for lang, (chars, docs) in sorted(by_lang.items(), key=lambda x: -x[1][0]):
         log(f"  {lang}: {docs} documentos, {chars / 1e6:.1f} M caracteres ({100 * chars / total:.1f} %)")
@@ -301,7 +361,7 @@ def build(args):
     write_pins(new_config, rows)
     lines = shard_lines()
     expected = None
-    if SHARDS_TSV.exists() and not args.refresh:
+    if SHARDS_TSV.exists() and not args.refresh and config.get("es_min") == new_config["es_min"]:
         expected = SHARDS_TSV.read_text(encoding="utf-8").splitlines()
     SHARDS_TSV.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     if expected is not None and expected != lines:
@@ -337,6 +397,8 @@ def build_manifest(args, by_lang):
                        "16 bands of 8 rows, 5-word shingles",
         "--transform", f"filter:like the web of c2-multi, min chars {MIN_CHARS}, letters >= 60%, "
                        "repeated lines < 30%, NFC, one paragraph per line, exact dedup",
+        "--transform", f"sample:crawl English kept by document hash so Spanish stays >= "
+                       f"{float(config.get('es_min', '0')):.0%} of the total",
         "--transform", f"shard-by-hash:{SHARD_COUNT} crawl shards by document hash",
         "--transform", "interleave:c2m/i and c2m-crawl/i alternated, so prefix and held-out tail mix both",
         "--split", "0.98,0.01",
@@ -355,6 +417,8 @@ def main():
     parser.add_argument("--work", default=str(DATA / "c2m-crawl-work"))
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--langs", default=LANGS, help="lenguas que se guardan (las de c2-multi)")
+    parser.add_argument("--es-min", type=float, default=0.51,
+                        help="parte mínima de español en el total; recorta el inglés del rastreo (0 = sin recorte)")
     parser.add_argument("--bpe-merges", type=int, default=4000)
     parser.add_argument("--bpe-fit-chars", type=int, default=200_000_000)
     parser.add_argument("--bin", default=str(ROOT / "target" / "release" /

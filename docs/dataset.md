@@ -229,7 +229,10 @@ que no estén ya en él:
    quita del rastreo lo que se les parece (MinHash, 16 × 8) y sus duplicados
    internos. `c2-multi` tiene prioridad.
 4. La misma limpieza que la web de `c2-multi` y 128 shards por huella en
-   `data/c2m-crawl/`.
+   `data/c2m-crawl/`. El rastreo tiene mucho inglés: para que el español
+   siga por encima de la mitad del total (listón de C2), se queda solo la
+   parte del inglés del rastreo que cabe con el español en `--es-min` (51 %
+   por defecto), elegida por huella del documento y no por orden de sitios.
 5. El manifest `data/c2-multi-crawl.dataset` alterna `c2m/i` y `c2m-crawl/i`:
    el principio (ajuste del BPE) y el final (validación y test) mezclan las
    dos partes en proporción. Por eso su validación no es la de `c2-multi` y
@@ -247,8 +250,11 @@ python3 scripts/build_c2m_crawl.py --rastreo D:/crawl/rastreo \
     --crawl-bin ../crawl-repo/target/release/auralis-crawl --langid D:/crawl/idioma.alid
 ```
 
-Medida con 416 739 páginas guardadas (29 de diciembre de 2026): por confirmar
-en la primera construcción.
+Primera construcción (29 de diciembre de 2026, 1 920 WARC, sin recorte):
+2 268 M de caracteres tras quitar lo que ya estaba en `c2-multi` (inglés
+1 064 M, español 786 M, catalán 125 M, francés 98 M, gallego 81 M, italiano
+62 M, portugués 52 M). Con todo el inglés, el español quedaba en el 47 %;
+con `--es-min 0.51` entra un 27 % del inglés del rastreo, unos 284 M.
 
 **Memoria.** Con la lectura fichero a fichero y los tokens de 2 bytes (#124),
 `c2-multi` cabe en 16 GB: unos 2 000 M tokens son unos 4 GB, más los tramos que
