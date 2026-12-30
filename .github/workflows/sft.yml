@@ -1,0 +1,27 @@
+name: sft
+
+on:
+  pull_request:
+    paths: ["src/sft.rs", "src/json.rs", "src/model.rs", "scripts/fetch_sft_es.py", "scripts/test_fetch_sft_es.py", "data/sft/**", ".github/workflows/sft.yml"]
+  push:
+    branches: [main]
+    paths: ["src/sft.rs", "src/json.rs", "src/model.rs", "scripts/fetch_sft_es.py", "scripts/test_fetch_sft_es.py", "data/sft/**", ".github/workflows/sft.yml"]
+
+jobs:
+  sft:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Afinado con conversaciones (sft, json)
+        run: cargo test --release --lib -- sft:: json::
+      - name: auralis sft con los ejemplos
+        run: |
+          cargo build --release
+          T=$(mktemp -d)
+          (cd "$T" && "$GITHUB_WORKSPACE/target/release/auralis" train-fresh 20 base.bin > /dev/null \
+            && "$GITHUB_WORKSPACE/target/release/auralis" sft base.bin "$GITHUB_WORKSPACE/data/sft/ejemplo.jsonl" --out a.bin --steps 20 --eval-fraction 0.1 \
+            && "$GITHUB_WORKSPACE/target/release/auralis" inspect a.bin > /dev/null)
+      - name: Script de datos (sin red)
+        run: |
+          python3 -m pip install --quiet pyarrow
+          python3 -m unittest scripts/test_fetch_sft_es.py
