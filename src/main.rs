@@ -2498,7 +2498,7 @@ fn run_dataset(args: &[String]) -> Result<(), String> {
 
 fn usage() {
     eprintln!(
-        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis sft CKPT DATA.jsonl --out OUT [--steps N] [--batch B] [--lr X] [--seed N] [--eval-fraction F] [--eval-every N] [--eval-max N] [--save-every N] [--device cpu|gpu] [--pack on|off]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe\n  auralis bytebpe fit OUT --merges N [--fit-chars N] FILE...\n  auralis bytebpe stats TOK FILE...\n  auralis bytebpe encode TOK TEXTO\n  auralis net keygen FILE | pubkey FILE   (con --features net)\n  auralis dp-net coordinator --listen ADDR --key FILE --authorized FILE [--save CKPT] [--check] [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis dp-net join --connect ADDR --rank R --key FILE --coordinator PUBKEY [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis diloco coordinator --listen ADDR --key FILE --authorized FILE --world N [--steps N] [--inner H] [--outer-lr X] [--outer-momentum X] [--batch B] [--lr X] [--seed N] [--device cpu|gpu] [--dataset FILE|--corpus FILE] [--model-config FILE] [--save CKPT]\n  auralis diloco join --connect ADDR --rank R --key FILE --coordinator PUBKEY --world N [same options]"
+        "Auralis\n  auralis train [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis train-fresh [steps] [checkpoint] [seed] [batch] [accum] [--config FILE] [--model-config FILE] [--scheduler-config FILE] [--corpus FILE] [--dataset FILE] [--eval-windows N] [--skip-test] [--diagnostics]\n  auralis config [FILE]\n  auralis inspect [checkpoint] [--json]\n  auralis release-check [ROOT] [--json] [--manifest FILE] [--blockers FILE] [--c1 FILE] [--benches FILE] [--ci FILE] [--compat FILE] [--tag FILE] [--snapshot-dir DIR]\n  auralis release-manifest [ROOT] [--out FILE] [--verify FILE] [--checkpoint PATH] [--model PATH] [--features LIST]\n  auralis sec-audit [SRC_ROOT]\n  auralis bench list [--json|--csv]\n  auralis bench describe ID [--json|--csv]\n  auralis bench run ID [--warmup N] [--iterations N] [--repeats N] [--json|--csv]\n  auralis numeric [VALUES|--fixture NAME]\n  auralis numeric forward CHECKPOINT --tokens 1,2,3\n  auralis eval [checkpoint]\n  auralis eval-es CKPT [--items FILE] [--limit N]\n  auralis eval-es --write FILE\n  auralis ngram-baseline CKPT --dataset FILE [--order N] [--fit-tokens N] [--tokens-cache FILE]\n  auralis sample CKPT [--seed N] [--tokens N] [--temperature T]... [--prompt TEXT]...\n  auralis chat [checkpoint]\n  auralis sft CKPT DATA.jsonl --out OUT [--steps N] [--batch B] [--lr X] [--seed N] [--eval-fraction F] [--eval-every N] [--eval-max N] [--save-every N] [--device cpu|gpu] [--pack on|off]\n  auralis sft-eval CKPT [--eval data/c3a-eval-v1.jsonl] [--tokens N] [--out FILE.tsv]\n  auralis dp-smoke [steps] [world] [batch] [accum] [--corpus FILE] [--model-config FILE] [--shard] [--save DIR]\n  auralis dataset build NAME OUT --source TEXT --license TEXT [--transform NAME:DETAIL]... [--split TRAIN,VAL] [--bpe-merges N] FILE...\n  auralis dataset verify MANIFEST\n  auralis dist-ckpt inspect DIR\n  auralis dist-ckpt consolidate DIR OUT\n  auralis check\n  auralis bpe\n  auralis bytebpe fit OUT --merges N [--fit-chars N] FILE...\n  auralis bytebpe stats TOK FILE...\n  auralis bytebpe encode TOK TEXTO\n  auralis net keygen FILE | pubkey FILE   (con --features net)\n  auralis dp-net coordinator --listen ADDR --key FILE --authorized FILE [--save CKPT] [--check] [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis dp-net join --connect ADDR --rank R --key FILE --coordinator PUBKEY [steps] [world] [batch] [--corpus FILE] [--model-config FILE]\n  auralis diloco coordinator --listen ADDR --key FILE --authorized FILE --world N [--steps N] [--inner H] [--outer-lr X] [--outer-momentum X] [--batch B] [--lr X] [--seed N] [--device cpu|gpu] [--dataset FILE|--corpus FILE] [--model-config FILE] [--save CKPT]\n  auralis diloco join --connect ADDR --rank R --key FILE --coordinator PUBKEY --world N [same options]"
     );
 }
 
@@ -2927,6 +2927,63 @@ fn run_dp_net(_args: &[String]) -> Result<(), String> {
     Err("esta compilación no trae la red: cargo build --release --features net".into())
 }
 
+/// `auralis sft-eval CKPT [--eval FILE] [--tokens N] [--out FILE.tsv]`: the
+/// C3a bar (docs/sft.md). Greedy replies to the fixed instructions of
+/// `data/c3a-eval-v1.jsonl`, each scored by its checks; prints the score per
+/// category and in total, and with `--out` every reply.
+fn run_sft_eval(args: &[String]) -> Result<(), String> {
+    use auralis::sft_eval;
+    let ckpt = args.first().ok_or("sft-eval: falta CKPT")?;
+    let (mut eval_path, mut tokens, mut out) = ("data/c3a-eval-v1.jsonl".to_string(), 160usize, None::<PathBuf>);
+    let mut i = 1;
+    while i < args.len() {
+        let flag = args[i].as_str();
+        let v = args.get(i + 1).ok_or_else(|| format!("{flag} requiere un valor"))?;
+        match flag {
+            "--eval" => eval_path = v.clone(),
+            "--tokens" => tokens = v.parse().map_err(|_| format!("--tokens: número, no {v:?}"))?,
+            "--out" => out = Some(PathBuf::from(v)),
+            other => return Err(format!("sft-eval: opción desconocida {other}")),
+        }
+        i += 2;
+    }
+    let text = fs::read_to_string(&eval_path).map_err(|e| format!("{eval_path}: {e}"))?;
+    let items = sft_eval::load(&text).map_err(|e| format!("{eval_path}: {e}"))?;
+    let (gpt, tok) = checkpoint::load(ckpt).map_err(|e| format!("{ckpt}: {e}"))?;
+    println!(
+        "sft_eval | ckpt={ckpt} eval={eval_path} eval_fingerprint={:016x} items={} tokens={tokens} decoding=greedy",
+        fingerprint_bytes(text.as_bytes()),
+        items.len()
+    );
+    let t0 = Instant::now();
+    let mut outcomes = Vec::with_capacity(items.len());
+    for item in &items {
+        let reply = sft_eval::greedy_reply(&gpt, &tok, &sft_eval::prompt(item), tokens)?;
+        let o = sft_eval::score(item, &reply);
+        println!("sft_eval_item | id={} passed={} reply={:?}", o.id, o.passed, o.reply.chars().take(120).collect::<String>());
+        outcomes.push(o);
+    }
+    let (cats, passed, total) = sft_eval::summary(&outcomes);
+    for (c, p, t) in &cats {
+        println!("sft_eval_category | {c} {p}/{t} {:.1}%", 100.0 * *p as f64 / *t as f64);
+    }
+    println!(
+        "sft_eval | score={passed}/{total} {:.1}% seconds={:.1}",
+        100.0 * passed as f64 / total as f64,
+        t0.elapsed().as_secs_f64()
+    );
+    if let Some(path) = out {
+        let mut tsv = String::from("id\tcategory\tpassed\tfailed_checks\treply\n");
+        for o in &outcomes {
+            let failed: Vec<String> = o.failed.iter().map(|i| i.to_string()).collect();
+            tsv.push_str(&format!("{}\t{}\t{}\t{}\t{}\n", o.id, o.category, o.passed, failed.join(","), o.reply.replace(['\t', '\n'], " ")));
+        }
+        fs::write(&path, tsv).map_err(|e| format!("{}: {e}", path.display()))?;
+        println!("sft_eval | report {}", path.display());
+    }
+    Ok(())
+}
+
 /// Where `auralis sft` takes its steps: the CPU or the resident GPU.
 enum SftEngine {
     Cpu(auralis::sft::SftWorkspace),
@@ -3276,6 +3333,12 @@ fn main() {
         }
         Some("check") => run_check(),
         Some("bpe") => run_bpe(),
+        Some("sft-eval") => {
+            if let Err(e) = run_sft_eval(&args[2..]) {
+                eprintln!("sft_eval | error: {e}");
+                std::process::exit(2);
+            }
+        }
         Some("sft") => {
             if let Err(e) = run_sft(&args[2..]) {
                 eprintln!("sft | error: {e}");

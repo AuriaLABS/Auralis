@@ -124,6 +124,43 @@ residentes en la GPU, como el preentrenamiento.
 auralis sft c3.bin data/sft/c3a-es.jsonl --out c3a.bin --device gpu --batch 2 --steps 6000 --lr 2e-5
 ```
 
+## El listón: `auralis sft-eval`
+
+`data/c3a-eval-v1.jsonl` tiene 123 instrucciones fijas escritas aquí (CC0),
+en ocho categorías:
+
+| Categoría | Ítems | Qué mide |
+| --- | --- | --- |
+| hechos | 25 | conocimiento general |
+| aritmética | 20 | cuentas y problemas cortos |
+| formato | 25 | seguir instrucciones de forma: líneas, palabras, JSON, sí/no |
+| identidad | 12 | saber que es Auralis, de AuriaLABS, sin decir que es otro modelo |
+| idiomas | 15 | traducir entre español, inglés, portugués, catalán, gallego, francés e italiano |
+| razonamiento | 12 | lógica y series sencillas |
+| contexto | 8 | recordar lo dicho en turnos anteriores |
+| sistema | 6 | obedecer el mensaje de sistema |
+
+Cada ítem lleva comprobaciones que hace un programa, sin juez humano ni otro
+modelo: `contains_any`, `contains_all`, `not_contains`, `starts_with`,
+`max_words`, `min_words`, `lines`, `max_lines`, `number` y `json_keys`.
+Las comprobaciones de texto no distinguen mayúsculas ni tildes. Un ítem
+aprueba si se cumplen todas sus comprobaciones.
+
+```
+auralis sft-eval c3a.bin --out c3a-eval.tsv
+```
+
+Genera de forma voraz (siempre el token más probable, con caché KV) hasta
+`<|fin|>` o hasta `--tokens` tokens, que por defecto son 160. Da la nota por
+categoría y la total, y con `--out` escribe cada respuesta.
+
+Un modelo sin entrenar saca alrededor de un 2 %. El listón de C3a se fija
+sobre C3 sin afinar: C3a tiene que mejorarlo claramente en la nota total y en
+formato, identidad y sistema.
+
+Sus enunciados no se usan para entrenar: `scripts/fetch_sft_es.py` descarta
+las conversaciones que los contienen.
+
 ## Qué falta
 
 - **Reanudar** con el estado de Adam.
