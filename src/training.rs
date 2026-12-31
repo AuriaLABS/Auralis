@@ -100,6 +100,9 @@ pub struct TrainWorkspace {
     /// de siempre; con más, cada worker tiene su buffer y su workspace.
     parallel_grads: Vec<Vec<f32>>,
     parallel_backward: Vec<BackwardWorkspace>,
+    /// Workers asked for; the CPU buffers are rebuilt with them after
+    /// [`TrainWorkspace::release_cpu_buffers`].
+    threads: usize,
     /// Backward en GPU (#68), si se pidió con [`TrainWorkspace::use_gpu`].
     #[cfg(feature = "gpu")]
     gpu: Option<GpuBackward>,
@@ -355,9 +358,37 @@ impl TrainWorkspace {
             backward: BackwardWorkspace::new(gpt),
             parallel_grads: (0..extra).map(|_| vec![0.0; param_count]).collect(),
             parallel_backward: (0..extra).map(|_| BackwardWorkspace::new(gpt)).collect(),
+            threads,
             #[cfg(feature = "gpu")]
             gpu: None,
         }
+    }
+
+    /// Frees the CPU backward buffers (gradients and scratch of every
+    /// worker: `2 + 2·workers` copies of the parameters; the serial
+    /// backward workspace stays). Resident GPU
+    /// training never touches them, and with 369 M parameters and 8
+    /// workers they would take some 30 GB of host memory. A later CPU
+    /// step rebuilds them ([`TrainWorkspace::ensure_cpu_buffers`]).
+    pub fn release_cpu_buffers(&mut self) {
+        self.micro_grads = Vec::new();
+        self.sample_grads = Vec::new();
+        self.parallel_grads = Vec::new();
+        self.parallel_backward = Vec::new();
+    }
+
+    /// Rebuilds the CPU buffers if [`TrainWorkspace::release_cpu_buffers`]
+    /// freed them; does nothing otherwise.
+    pub(crate) fn ensure_cpu_buffers(&mut self, gpt: &Gpt) {
+        if !self.micro_grads.is_empty() || self.params.is_empty() {
+            return;
+        }
+        let n = self.params.len();
+        let extra = if self.threads > 1 { self.threads } else { 0 };
+        self.micro_grads = vec![0.0; n];
+        self.sample_grads = vec![0.0; n];
+        self.parallel_grads = (0..extra).map(|_| vec![0.0; n]).collect();
+        self.parallel_backward = (0..extra).map(|_| BackwardWorkspace::new(gpt)).collect();
     }
 
     /// Computes every microbatch gradient on the GPU from now on (#68).
@@ -606,6 +637,7 @@ pub fn train_step_reuse<T: Token>(
 ) -> Result<StepMetrics, &'static str> {
     cfg.validate()?;
     let effective_batch_size = cfg.effective_batch_size()?;
+    workspace.ensure_cpu_buffers(gpt);
     if !workspace.matches(gpt, grads.len()) {
         return Err("training workspace has wrong size or model config");
     }
@@ -686,6 +718,7 @@ pub fn train_step_reuse_timed<T: Token>(
 ) -> Result<(StepMetrics, EngineStepTiming), &'static str> {
     cfg.validate()?;
     let effective_batch_size = cfg.effective_batch_size()?;
+    workspace.ensure_cpu_buffers(gpt);
     if !workspace.matches(gpt, grads.len()) {
         return Err("training workspace has wrong size or model config");
     }
@@ -1584,6 +1617,27 @@ mod tests {
         }
         assert_eq!(adam_acc.global_step(), 1);
         assert_eq!(adam_ref.global_step(), 1);
+    }
+
+    #[test]
+    fn released_cpu_buffers_are_rebuilt_and_give_the_same_step() {
+        let mut reference = model(101);
+        let mut candidate = reference.clone();
+        let tokens: Vec<usize> = (0..128).map(|i| (i * 5 + 2) % 7).collect();
+        let cfg = TrainConfig { seed: 4242, batch_size: 3, gradient_accumulation_steps: 2, grad_clip_norm: 1.0 };
+        let n = reference.collect_params().len();
+        let (mut ra, mut ca) = (Adam::new(n, 2e-3), Adam::new(n, 2e-3));
+        let (mut rg, mut cg) = (vec![0.0; n], vec![0.0; n]);
+        let mut rw = TrainWorkspace::with_threads(&reference, 3);
+        let mut cw = TrainWorkspace::with_threads(&candidate, 3);
+        cw.release_cpu_buffers();
+        assert!(cw.is_empty());
+        let a = train_step_reuse(&mut reference, &mut ra, &tokens, cfg, 6, &mut rg, &mut rw).unwrap();
+        let b = train_step_reuse(&mut candidate, &mut ca, &tokens, cfg, 6, &mut cg, &mut cw).unwrap();
+        assert_eq!(b, a);
+        assert_eq!(cg, rg);
+        assert_eq!(candidate.collect_params(), reference.collect_params());
+        assert!(!cw.is_empty());
     }
 
     #[test]

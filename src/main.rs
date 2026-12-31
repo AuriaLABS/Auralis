@@ -730,6 +730,8 @@ fn train(
         && std::env::var("AURALIS_GPU_RESIDENT").as_deref() != Ok("0");
     if resident {
         println!("device | resident=on (parámetros, clipping y Adam en GPU)");
+        // The CPU backward buffers are never used on this path.
+        workspace.release_cpu_buffers();
     }
 
     let sample_every: usize = match std::env::var("AURALIS_SAMPLE_EVERY") {
