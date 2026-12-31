@@ -69,6 +69,28 @@ SOURCES = {
         "files": ["train.jsonl", "validation.jsonl"],
         "license": "CC BY 4.0 (MentorES, Projecte AINA)",
     },
+    "aya": {
+        "repo": "CohereForAI/aya_dataset",
+        "files": ["data/train-00000-of-00001.parquet"],
+        "license": "Apache 2.0 (Aya Dataset, escrito por personas: español)",
+    },
+    "dolly-es": {
+        "repo": "argilla/databricks-dolly-15k-curated-multilingual",
+        "files": ["data/es-00000-of-00001-53219c9a687a3a48.parquet"],
+        "license": "CC BY-SA 3.0 (Dolly 15k de Databricks, traducido al español por Argilla)",
+    },
+    "aya-multi": {
+        "repo": "CohereForAI/aya_dataset",
+        "files": ["data/train-00000-of-00001.parquet"],
+        "license": "Apache 2.0 (Aya Dataset: portugués, catalán, gallego, francés, italiano e inglés)",
+        "output": "multi",
+    },
+    "dolly-fr": {
+        "repo": "argilla/databricks-dolly-15k-curated-multilingual",
+        "files": ["data/fr-00000-of-00001-e703cd094a648a3e.parquet"],
+        "license": "CC BY-SA 3.0 (Dolly 15k de Databricks, traducido al francés por Argilla)",
+        "output": "multi",
+    },
     # The other languages of C3, from the original release (the Spanish part
     # comes from bertin-project above): one best path per conversation tree.
     "oasst2-multi": {
@@ -246,7 +268,40 @@ def oasst_tree_rows(path):
             yield lang, msgs
 
 
+AYA_MULTI = {"por": "pt", "cat": "ca", "glg": "gl", "fra": "fr", "ita": "it", "eng": "en"}
+AYA_CAP = {"eng": 4000}
+
+
+def aya_rows(path, langs):
+    """Aya: one prompt and its human-written completion."""
+    import pyarrow.parquet as pq
+
+    t = pq.read_table(path, columns=["inputs", "targets", "language_code"])
+    taken = {}
+    for q, a, lang in zip(t.column("inputs").to_pylist(), t.column("targets").to_pylist(), t.column("language_code").to_pylist()):
+        if lang not in langs:
+            continue
+        if taken.get(lang, 0) >= AYA_CAP.get(lang, 10 ** 9):
+            continue
+        taken[lang] = taken.get(lang, 0) + 1
+        yield [{"role": "user", "content": clean(q)}, {"role": "assistant", "content": clean(a)}]
+
+
+def dolly_rows(path):
+    """Dolly (translated): instruction, optional context and response."""
+    import pyarrow.parquet as pq
+
+    t = pq.read_table(path, columns=["instruction", "context", "response"])
+    for q, c, a in zip(t.column("instruction").to_pylist(), t.column("context").to_pylist(), t.column("response").to_pylist()):
+        q, c, a = clean(q), clean(c), clean(a)
+        if not q or not a:
+            continue
+        yield [{"role": "user", "content": f"{q}\n\nContexto: {c}" if c else q}, {"role": "assistant", "content": a}]
+
+
 READERS = {"oasst2": oasst_rows, "mentor": mentor_rows,
+           "aya": lambda p: aya_rows(p, {"spa"}), "aya-multi": lambda p: aya_rows(p, set(AYA_MULTI)),
+           "dolly-es": dolly_rows, "dolly-fr": dolly_rows,
            "oasst2-multi": lambda p: (m for _, m in oasst_tree_rows(p))}
 
 
