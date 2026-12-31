@@ -93,10 +93,31 @@ El resultado se prueba con `auralis chat c2-chat.bin` o en el navegador. Para
 ver que no se ha estropeado el modelo, `auralis eval-es` y el informe de C2
 tienen que quedar cerca de los del checkpoint de partida.
 
+## En la GPU
+
+`--device gpu` (binario con `--features gpu`) afina con los parámetros y Adam
+residentes en la GPU, como el preentrenamiento.
+
+- **Pesos en el kernel:** el kernel de entropía cruzada aplica un peso por
+  posición. Con todos los pesos a 1 da los mismos bits que el
+  preentrenamiento.
+- **Filas empaquetadas:** la GPU necesita filas de una longitud. Cada fila se
+  llena hasta el contexto con conversaciones enteras, una tras otra, y la
+  última se corta donde acaba la fila (`--pack on`, por defecto en la GPU).
+  Así una conversación corta no deja la mayor parte del contexto vacía.
+- **Evaluación:** las conversaciones apartadas se evalúan en la GPU, rellenas
+  hasta el contexto con peso 0. `--eval-max` limita cuántas (500 por
+  defecto).
+- **Tolerancias:** `tests/gpu_sft.rs` compara la GPU con la CPU (pérdida,
+  gradientes, relleno y pasos residentes) dentro de las tolerancias de
+  ADR 0002.
+
+```
+auralis sft c3.bin data/sft/c3a-es.jsonl --out c3a.bin --device gpu --batch 2 --steps 6000 --lr 2e-5
+```
+
 ## Qué falta
 
-- **GPU.** El afinado va en la CPU. Con C2 sirve; para C3 hace falta la
-  pérdida con máscara en el entrenador de GPU.
 - **Reanudar** con el estado de Adam.
 - **Datos de verdad:**
   - conversaciones en español con licencia libre, con manifest y
