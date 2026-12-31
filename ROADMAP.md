@@ -147,6 +147,12 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
   Aquí empiezan a tener sentido de verdad el agente, el ciclo científico y la
   memoria.
 
+**En marcha (31 de diciembre de 2026):** C3 en la RTX 3060 con
+`scripts/train_c3.sh`: 24 × 1024, unos 369 M de parámetros, contexto 1 024,
+una pasada por c2-multi (~1 800 M tokens). Son unas cuatro semanas. C3
+pequeño (220 M, solo español) se para en el paso 10 000 y se queda como
+referencia.
+
 ## C3a — Asistente sobre C3
 
 Sale de C3, sin entrenarlo de cero: el mismo modelo, afinado para conversar y
