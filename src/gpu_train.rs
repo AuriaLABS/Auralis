@@ -2018,36 +2018,55 @@ impl GpuTrainer {
 
     /// Parameters only, from the GPU.
     pub fn download_params(&self) -> Result<Vec<f32>, GpuError> {
+        let mut out = vec![0.0f32; self.params];
+        self.download_params_into(&mut out)?;
+        Ok(out)
+    }
+
+    /// The parameters, written into `out` (as long as the model) without a
+    /// host copy in between: the only extra memory is the mapped staging
+    /// buffer, released before returning.
+    pub fn download_params_into(&self, out: &mut [f32]) -> Result<(), GpuError> {
+        self.download_range_into(&self.mem, 0, out)
+    }
+
+    /// Parameters and Adam moments `(params, m, v)` from the GPU.
+    pub fn download_state(&self) -> Result<ResidentState, GpuError> {
+        let p = self.params;
+        let (mut a, mut b, mut c) = (vec![0.0f32; p], vec![0.0f32; p], vec![0.0f32; p]);
+        self.download_state_into(&mut a, &mut b, &mut c)?;
+        Ok((a, b, c))
+    }
+
+    /// Parameters and Adam moments, each written straight into its slice,
+    /// one at a time: a 220 M model needs one staging buffer of 0.9 GB at a
+    /// time instead of 2.6 GB mapped plus 5.3 GB of copies (the C3 small run
+    /// ran out of host memory there at the end of a segment).
+    pub fn download_state_into(&self, params: &mut [f32], m: &mut [f32], v: &mut [f32]) -> Result<(), GpuError> {
+        self.download_range_into(&self.mem, 0, params)?;
+        let (buf, off) = self.at(self.adam_m);
+        self.download_range_into(buf, off, m)?;
+        let (buf, off) = self.at(self.adam_v);
+        self.download_range_into(buf, off, v)
+    }
+
+    fn download_range_into(&self, src: &wgpu::Buffer, offset: u64, out: &mut [f32]) -> Result<(), GpuError> {
+        if out.len() != self.params {
+            return Err(GpuError::Readback(format!("readback de {} floats en un destino de {}", self.params, out.len())));
+        }
         let n = self.params as u64 * 4;
         let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("auralis-params-readback"),
+            label: Some("auralis-state-readback"),
             size: n,
             usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_buffer_to_buffer(&self.mem, 0, &buf, 0, n);
+        enc.copy_buffer_to_buffer(src, offset, &buf, 0, n);
         self.queue.submit([enc.finish()]);
-        read_back(&self.device, &buf)
-    }
-
-    /// Parameters and Adam moments `(params, m, v)` from the GPU.
-    pub fn download_state(&self) -> Result<ResidentState, GpuError> {
-        let n = self.params as u64 * 4;
-        let buf = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("auralis-state-readback"),
-            size: 3 * n,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let mut enc = self.device.create_command_encoder(&Default::default());
-        enc.copy_buffer_to_buffer(&self.mem, 0, &buf, 0, n);
-        enc.copy_buffer_to_buffer(self.at(self.adam_m).0, self.at(self.adam_m).1, &buf, n, n);
-        enc.copy_buffer_to_buffer(self.at(self.adam_v).0, self.at(self.adam_v).1, &buf, 2 * n, n);
-        self.queue.submit([enc.finish()]);
-        let data = read_back(&self.device, &buf)?;
-        let p = self.params;
-        Ok((data[..p].to_vec(), data[p..2 * p].to_vec(), data[2 * p..].to_vec()))
+        read_back_into(&self.device, &buf, out)?;
+        buf.destroy();
+        Ok(())
     }
 }
 
@@ -2109,6 +2128,25 @@ impl GpuTrainer {
         per.sort_by(|a, b| b.1.total_cmp(&a.1));
         Ok((per, flops))
     }
+}
+
+/// Like [`read_back`], copying the mapped bytes straight into `out`.
+fn read_back_into(device: &wgpu::Device, buf: &wgpu::Buffer, out: &mut [f32]) -> Result<(), GpuError> {
+    let slice = buf.slice(..);
+    let (tx, rx) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |r| {
+        let _ = tx.send(r);
+    });
+    crate::gpu_wgpu::wait_gpu(device)?;
+    rx.recv()
+        .map_err(|e| GpuError::Readback(e.to_string()))?
+        .map_err(|e| GpuError::Readback(e.to_string()))?;
+    {
+        let view = slice.get_mapped_range().map_err(|e| GpuError::Readback(e.to_string()))?;
+        bytemuck::cast_slice_mut::<f32, u8>(out).copy_from_slice(&view);
+    }
+    buf.unmap();
+    Ok(())
 }
 
 fn read_back(device: &wgpu::Device, buf: &wgpu::Buffer) -> Result<Vec<f32>, GpuError> {
