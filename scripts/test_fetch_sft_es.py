@@ -36,7 +36,7 @@ class FetchSftTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
-        names = ("DATA", "OUT_DIR", "OUT", "SOURCES_TSV", "REPORT", "CACHE", "EVAL_ES", "resolve", "download")
+        names = ("DATA", "OUT_DIR", "OUT", "SOURCES_TSV", "REPORT", "CACHE", "EVAL_ES", "EVAL_C3A", "resolve", "download")
         self.saved = {k: getattr(fetch, k) for k in names}
         fetch.DATA = root / "data"
         fetch.OUT_DIR = fetch.DATA / "sft"
@@ -45,6 +45,8 @@ class FetchSftTest(unittest.TestCase):
         fetch.REPORT = fetch.OUT_DIR / "c3a-es.txt"
         fetch.CACHE = root / "cache"
         fetch.EVAL_ES = root / "eval.tsv"
+        fetch.EVAL_C3A = root / "c3a.jsonl"
+        fetch.EVAL_C3A.write_text(json.dumps({"id": "x", "prompt": "¿Qué es un volcán? Explícalo bien."}, ensure_ascii=False) + "\n", encoding="utf-8")
         fetch.EVAL_ES.write_text(
             "# eval\nconcordancia-000\tconcordancia\tLa mesa de mi barrio es muy antigua y\t a ||| b\t1\n", encoding="utf-8")
         oasst = [

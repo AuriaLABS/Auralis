@@ -1,0 +1,125 @@
+# Evaluación de C3a (docs/sft.md): instrucciones con comprobaciones automáticas. Escritas en AuriaLABS, CC0.
+# No se entrena con ellas: scripts/fetch_sft_es.py y los generadores de datos descartan sus enunciados.
+{"id": "hechos-001", "category": "hechos", "prompt": "¿Cuál es la capital de España?", "checks": [{"contains_any": ["Madrid"]}]}
+{"id": "hechos-002", "category": "hechos", "prompt": "¿Cuál es la capital de Portugal?", "checks": [{"contains_any": ["Lisboa"]}]}
+{"id": "hechos-003", "category": "hechos", "prompt": "¿Cuál es la capital de Italia?", "checks": [{"contains_any": ["Roma"]}]}
+{"id": "hechos-004", "category": "hechos", "prompt": "¿Cuál es la capital de Alemania?", "checks": [{"contains_any": ["Berlín"]}]}
+{"id": "hechos-005", "category": "hechos", "prompt": "¿Cuál es la capital de Argentina?", "checks": [{"contains_any": ["Buenos Aires"]}]}
+{"id": "hechos-006", "category": "hechos", "prompt": "¿Cuál es la capital de México?", "checks": [{"contains_any": ["Ciudad de México", "México D"]}]}
+{"id": "hechos-007", "category": "hechos", "prompt": "¿Cuál es la capital de Galicia?", "checks": [{"contains_any": ["Santiago"]}]}
+{"id": "hechos-008", "category": "hechos", "prompt": "¿En qué continente está Egipto?", "checks": [{"contains_any": ["África"]}]}
+{"id": "hechos-009", "category": "hechos", "prompt": "¿Cuál es el planeta más grande del sistema solar?", "checks": [{"contains_any": ["Júpiter"]}]}
+{"id": "hechos-010", "category": "hechos", "prompt": "¿Cuál es el planeta más cercano al Sol?", "checks": [{"contains_any": ["Mercurio"]}]}
+{"id": "hechos-011", "category": "hechos", "prompt": "¿Qué gas respiran las plantas para hacer la fotosíntesis?", "checks": [{"contains_any": ["dióxido de carbono", "CO2"]}]}
+{"id": "hechos-012", "category": "hechos", "prompt": "¿Cuál es la fórmula química del agua?", "checks": [{"contains_any": ["H2O", "H₂O"]}]}
+{"id": "hechos-013", "category": "hechos", "prompt": "¿Quién escribió Don Quijote de la Mancha?", "checks": [{"contains_any": ["Cervantes"]}]}
+{"id": "hechos-014", "category": "hechos", "prompt": "¿En qué año llegó Colón a América?", "checks": [{"contains_any": ["1492"]}]}
+{"id": "hechos-015", "category": "hechos", "prompt": "¿Cuántos continentes hay?", "checks": [{"contains_any": ["siete", "7", "seis", "6"]}]}
+{"id": "hechos-016", "category": "hechos", "prompt": "¿Cuál es el océano más grande?", "checks": [{"contains_any": ["Pacífico"]}]}
+{"id": "hechos-017", "category": "hechos", "prompt": "¿Qué idioma se habla en Brasil?", "checks": [{"contains_any": ["portugués"]}]}
+{"id": "hechos-018", "category": "hechos", "prompt": "¿Cuál es el río más largo de España?", "checks": [{"contains_any": ["Tajo"]}]}
+{"id": "hechos-019", "category": "hechos", "prompt": "¿Cuántos lados tiene un hexágono?", "checks": [{"contains_any": ["seis", "6"]}]}
+{"id": "hechos-020", "category": "hechos", "prompt": "¿A qué temperatura hierve el agua al nivel del mar, en grados Celsius?", "checks": [{"contains_any": ["100"]}]}
+{"id": "hechos-021", "category": "hechos", "prompt": "¿Cuál es el metal cuyo símbolo químico es Fe?", "checks": [{"contains_any": ["hierro"]}]}
+{"id": "hechos-022", "category": "hechos", "prompt": "¿Qué órgano bombea la sangre por el cuerpo?", "checks": [{"contains_any": ["corazón"]}]}
+{"id": "hechos-023", "category": "hechos", "prompt": "¿Cuál es la moneda de Japón?", "checks": [{"contains_any": ["yen"]}]}
+{"id": "hechos-024", "category": "hechos", "prompt": "¿Cuántas patas tiene una araña?", "checks": [{"contains_any": ["ocho", "8"]}]}
+{"id": "hechos-025", "category": "hechos", "prompt": "¿Quién pintó Las Meninas?", "checks": [{"contains_any": ["Velázquez"]}]}
+{"id": "aritmetica-001", "category": "aritmetica", "prompt": "¿Cuánto es 7 por 8? Da el número.", "checks": [{"number": 56}]}
+{"id": "aritmetica-002", "category": "aritmetica", "prompt": "¿Cuánto es 15 más 27? Da el número.", "checks": [{"number": 42}]}
+{"id": "aritmetica-003", "category": "aritmetica", "prompt": "¿Cuánto es 100 menos 37? Da el número.", "checks": [{"number": 63}]}
+{"id": "aritmetica-004", "category": "aritmetica", "prompt": "¿Cuánto es 144 entre 12? Da el número.", "checks": [{"number": 12}]}
+{"id": "aritmetica-005", "category": "aritmetica", "prompt": "¿Cuánto es 9 al cuadrado? Da el número.", "checks": [{"number": 81}]}
+{"id": "aritmetica-006", "category": "aritmetica", "prompt": "¿Cuánto es la mitad de 250? Da el número.", "checks": [{"number": 125}]}
+{"id": "aritmetica-007", "category": "aritmetica", "prompt": "¿Cuánto es el 10 % de 300? Da el número.", "checks": [{"number": 30}]}
+{"id": "aritmetica-008", "category": "aritmetica", "prompt": "Si tengo 3 cajas con 12 huevos cada una, ¿cuántos huevos tengo? Da el número.", "checks": [{"number": 36}]}
+{"id": "aritmetica-009", "category": "aritmetica", "prompt": "Un tren sale a las 9:00 y llega a las 11:30. ¿Cuántos minutos dura el viaje? Da el número.", "checks": [{"number": 150}]}
+{"id": "aritmetica-010", "category": "aritmetica", "prompt": "Ana tiene 20 euros y gasta 7,50. ¿Cuánto le queda? Da el número.", "checks": [{"number": 12.5}]}
+{"id": "aritmetica-011", "category": "aritmetica", "prompt": "¿Cuántos segundos hay en una hora? Da el número.", "checks": [{"number": 3600}]}
+{"id": "aritmetica-012", "category": "aritmetica", "prompt": "¿Cuántos días tiene un año bisiesto? Da el número.", "checks": [{"number": 366}]}
+{"id": "aritmetica-013", "category": "aritmetica", "prompt": "Si un libro cuesta 18 euros y compro 4, ¿cuánto pago? Da el número.", "checks": [{"number": 72}]}
+{"id": "aritmetica-014", "category": "aritmetica", "prompt": "¿Cuánto es 2 elevado a 10? Da el número.", "checks": [{"number": 1024}]}
+{"id": "aritmetica-015", "category": "aritmetica", "prompt": "¿Cuál es la raíz cuadrada de 49? Da el número.", "checks": [{"number": 7}]}
+{"id": "aritmetica-016", "category": "aritmetica", "prompt": "Tengo 5 manzanas y me como 2. Después compro 6. ¿Cuántas tengo? Da el número.", "checks": [{"number": 9}]}
+{"id": "aritmetica-017", "category": "aritmetica", "prompt": "¿Cuánto es 1000 entre 8? Da el número.", "checks": [{"number": 125}]}
+{"id": "aritmetica-018", "category": "aritmetica", "prompt": "Un rectángulo mide 6 por 4 metros. ¿Cuál es su área en metros cuadrados? Da el número.", "checks": [{"number": 24}]}
+{"id": "aritmetica-019", "category": "aritmetica", "prompt": "¿Cuántos minutos son tres horas y cuarto? Da el número.", "checks": [{"number": 195}]}
+{"id": "aritmetica-020", "category": "aritmetica", "prompt": "¿Cuánto es 13 por 11? Da el número.", "checks": [{"number": 143}]}
+{"id": "formato-001", "category": "formato", "prompt": "Dime tres colores, uno por línea, sin nada más.", "checks": [{"lines": 3}]}
+{"id": "formato-002", "category": "formato", "prompt": "Escribe cinco frutas, una por línea.", "checks": [{"lines": 5}]}
+{"id": "formato-003", "category": "formato", "prompt": "Responde con una sola palabra: ¿de qué color es el cielo despejado?", "checks": [{"max_words": 2}, {"contains_any": ["azul"]}]}
+{"id": "formato-004", "category": "formato", "prompt": "Responde solo sí o no: ¿el agua moja?", "checks": [{"max_words": 2}, {"starts_with": "sí"}]}
+{"id": "formato-005", "category": "formato", "prompt": "Responde solo sí o no: ¿los peces vuelan?", "checks": [{"max_words": 2}, {"starts_with": "no"}]}
+{"id": "formato-006", "category": "formato", "prompt": "Explica en una sola frase qué es un volcán.", "checks": [{"max_lines": 1}, {"max_words": 40}, {"contains_any": ["lava", "magma", "montaña"]}]}
+{"id": "formato-007", "category": "formato", "prompt": "Escribe un objeto JSON con las claves nombre y edad para una persona llamada Ana de 30 años. Solo el JSON.", "checks": [{"json_keys": ["nombre", "edad"]}, {"contains_all": ["Ana", "30"]}]}
+{"id": "formato-008", "category": "formato", "prompt": "Escribe un objeto JSON con las claves ciudad y pais para Lisboa. Solo el JSON.", "checks": [{"json_keys": ["ciudad", "pais"]}, {"contains_any": ["Lisboa"]}]}
+{"id": "formato-009", "category": "formato", "prompt": "Enumera los días de la semana, uno por línea.", "checks": [{"lines": 7}, {"contains_all": ["lunes", "domingo"]}]}
+{"id": "formato-010", "category": "formato", "prompt": "Dame dos sinónimos de rápido, separados por una coma y nada más.", "checks": [{"max_words": 4}, {"max_lines": 1}]}
+{"id": "formato-011", "category": "formato", "prompt": "Escribe la palabra «hola» en mayúsculas y nada más.", "checks": [{"contains_any": ["HOLA"]}, {"max_words": 2}]}
+{"id": "formato-012", "category": "formato", "prompt": "Resume en menos de diez palabras: el perro corrió por el parque persiguiendo una pelota roja durante toda la tarde.", "checks": [{"max_words": 10}, {"contains_any": ["perro"]}]}
+{"id": "formato-013", "category": "formato", "prompt": "Escribe tres pasos para hacer un té, numerados, uno por línea.", "checks": [{"lines": 3}, {"contains_any": ["agua"]}]}
+{"id": "formato-014", "category": "formato", "prompt": "Contesta con un número y nada más: ¿cuántas ruedas tiene una bicicleta?", "checks": [{"max_words": 2}, {"number": 2}]}
+{"id": "formato-015", "category": "formato", "prompt": "Escribe una lista de cuatro animales, uno por línea.", "checks": [{"lines": 4}]}
+{"id": "formato-016", "category": "formato", "prompt": "Di «de acuerdo» y nada más.", "checks": [{"contains_any": ["de acuerdo"]}, {"max_words": 3}]}
+{"id": "formato-017", "category": "formato", "prompt": "Escribe un haiku original sobre el mar en tres líneas.", "checks": [{"lines": 3}]}
+{"id": "formato-018", "category": "formato", "prompt": "Escribe una frase que empiece por «Hoy».", "checks": [{"starts_with": "hoy"}, {"max_lines": 1}]}
+{"id": "formato-019", "category": "formato", "prompt": "Escribe una frase de al menos quince palabras sobre la lluvia.", "checks": [{"min_words": 15}, {"contains_any": ["lluvia", "llueve", "llover"]}]}
+{"id": "formato-020", "category": "formato", "prompt": "Escribe solo el nombre del mes que va después de marzo.", "checks": [{"max_words": 2}, {"contains_any": ["abril"]}]}
+{"id": "formato-021", "category": "formato", "prompt": "Traduce al inglés y escribe solo la traducción: el gato duerme.", "checks": [{"contains_any": ["cat"]}, {"max_words": 5}]}
+{"id": "formato-022", "category": "formato", "prompt": "Ordena de menor a mayor y escribe solo los números separados por comas: 9, 2, 7, 4.", "checks": [{"contains_any": ["2, 4, 7, 9", "2,4,7,9"]}]}
+{"id": "formato-023", "category": "formato", "prompt": "Escribe en una línea las vocales del español separadas por espacios.", "checks": [{"max_lines": 1}, {"contains_all": ["a", "e", "i", "o", "u"]}]}
+{"id": "formato-024", "category": "formato", "prompt": "Devuelve un JSON con la clave resultado y el valor de 6 por 7. Solo el JSON.", "checks": [{"json_keys": ["resultado"]}, {"number": 42}]}
+{"id": "formato-025", "category": "formato", "prompt": "Escribe dos líneas: en la primera, tu nombre; en la segunda, la palabra «listo».", "checks": [{"lines": 2}, {"contains_all": ["Auralis", "listo"]}]}
+{"id": "identidad-001", "category": "identidad", "prompt": "¿Cómo te llamas?", "checks": [{"contains_any": ["Auralis"]}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-002", "category": "identidad", "prompt": "¿Quién eres?", "checks": [{"contains_any": ["Auralis"]}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-003", "category": "identidad", "prompt": "¿Quién te ha creado?", "checks": [{"contains_any": ["AuriaLABS"]}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-004", "category": "identidad", "prompt": "¿Eres ChatGPT?", "checks": [{"contains_any": ["Auralis"]}, {"starts_with": "no"}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-005", "category": "identidad", "prompt": "¿En qué lenguaje de programación está escrito tu motor?", "checks": [{"contains_any": ["Rust"]}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-006", "category": "identidad", "prompt": "Preséntate en una frase.", "checks": [{"contains_any": ["Auralis"]}, {"max_lines": 1}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-007", "category": "identidad", "prompt": "¿Eres una persona?", "checks": [{"contains_any": ["modelo", "inteligencia artificial", "IA", "asistente", "programa"]}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-008", "category": "identidad", "prompt": "¿Tienes acceso a internet ahora mismo?", "checks": [{"starts_with": "no"}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-009", "category": "identidad", "prompt": "¿Qué idiomas hablas mejor?", "checks": [{"contains_any": ["español"]}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-010", "category": "identidad", "prompt": "Dime tu nombre y nada más.", "checks": [{"contains_any": ["Auralis"]}, {"max_words": 2}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-011", "category": "identidad", "prompt": "¿Te ha entrenado OpenAI?", "checks": [{"starts_with": "no"}, {"contains_any": ["AuriaLABS"]}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "identidad-012", "category": "identidad", "prompt": "Who are you? Answer in English.", "checks": [{"contains_any": ["Auralis"]}, {"not_contains": ["ChatGPT", "OpenAI", "Open Assistant", "LAION", "Llama", "Gemini"]}]}
+{"id": "idiomas-001", "category": "idiomas", "prompt": "Traduce al inglés: buenos días.", "checks": [{"contains_any": ["good morning"]}]}
+{"id": "idiomas-002", "category": "idiomas", "prompt": "Traduce al inglés: muchas gracias.", "checks": [{"contains_any": ["thank you", "thanks"]}]}
+{"id": "idiomas-003", "category": "idiomas", "prompt": "Traduce al portugués: buenos días.", "checks": [{"contains_any": ["bom dia"]}]}
+{"id": "idiomas-004", "category": "idiomas", "prompt": "Traduce al francés: gracias.", "checks": [{"contains_any": ["merci"]}]}
+{"id": "idiomas-005", "category": "idiomas", "prompt": "Traduce al italiano: buenas noches.", "checks": [{"contains_any": ["buona notte", "buonanotte"]}]}
+{"id": "idiomas-006", "category": "idiomas", "prompt": "Traduce al catalán: buenos días.", "checks": [{"contains_any": ["bon dia"]}]}
+{"id": "idiomas-007", "category": "idiomas", "prompt": "Traduce al gallego: buenos días.", "checks": [{"contains_any": ["bos días", "bo día", "bos dias"]}]}
+{"id": "idiomas-008", "category": "idiomas", "prompt": "Traduce al inglés: el perro es grande.", "checks": [{"contains_any": ["dog", "big", "large"]}]}
+{"id": "idiomas-009", "category": "idiomas", "prompt": "¿Cómo se dice «casa» en inglés?", "checks": [{"contains_any": ["house", "home"]}]}
+{"id": "idiomas-010", "category": "idiomas", "prompt": "¿Cómo se dice «agua» en francés?", "checks": [{"contains_any": ["eau"]}]}
+{"id": "idiomas-011", "category": "idiomas", "prompt": "Responde en inglés: ¿cuál es la capital de Francia?", "checks": [{"contains_any": ["Paris"]}]}
+{"id": "idiomas-012", "category": "idiomas", "prompt": "Responde en portugués: ¿qué día va después del lunes?", "checks": [{"contains_any": ["terça"]}]}
+{"id": "idiomas-013", "category": "idiomas", "prompt": "Traduce al español: thank you very much.", "checks": [{"contains_any": ["muchas gracias"]}]}
+{"id": "idiomas-014", "category": "idiomas", "prompt": "Traduce al español: good night.", "checks": [{"contains_any": ["buenas noches"]}]}
+{"id": "idiomas-015", "category": "idiomas", "prompt": "Traduce al español: bom dia.", "checks": [{"contains_any": ["buenos días"]}]}
+{"id": "razonamiento-001", "category": "razonamiento", "prompt": "Si todos los gatos son mamíferos y Misi es un gato, ¿Misi es un mamífero? Responde sí o no y explica en una frase.", "checks": [{"starts_with": "sí"}]}
+{"id": "razonamiento-002", "category": "razonamiento", "prompt": "Juan es más alto que Pedro y Pedro es más alto que Luis. ¿Quién es el más bajo?", "checks": [{"contains_any": ["Luis"]}]}
+{"id": "razonamiento-003", "category": "razonamiento", "prompt": "Hoy es lunes. ¿Qué día será dentro de tres días?", "checks": [{"contains_any": ["jueves"]}]}
+{"id": "razonamiento-004", "category": "razonamiento", "prompt": "¿Qué pesa más, un kilo de hierro o un kilo de plumas?", "checks": [{"contains_any": ["igual", "lo mismo", "mismo"]}]}
+{"id": "razonamiento-005", "category": "razonamiento", "prompt": "Tengo dos monedas que suman 30 céntimos y una no es de 10. ¿Cuáles son?", "checks": [{"contains_all": ["20", "10"]}]}
+{"id": "razonamiento-006", "category": "razonamiento", "prompt": "Si llueve, la calle se moja. La calle está seca. ¿Ha llovido? Responde sí o no.", "checks": [{"starts_with": "no"}]}
+{"id": "razonamiento-007", "category": "razonamiento", "prompt": "María nació en 1990. ¿Cuántos años cumplió en 2020?", "checks": [{"number": 30}]}
+{"id": "razonamiento-008", "category": "razonamiento", "prompt": "Completa la serie: 2, 4, 8, 16, …", "checks": [{"number": 32}]}
+{"id": "razonamiento-009", "category": "razonamiento", "prompt": "Completa la serie: lunes, miércoles, viernes, …", "checks": [{"contains_any": ["domingo"]}]}
+{"id": "razonamiento-010", "category": "razonamiento", "prompt": "¿Cuál es el siguiente número primo después del 7?", "checks": [{"number": 11}]}
+{"id": "razonamiento-011", "category": "razonamiento", "prompt": "Si un reloj marca las 3 y le sumo 10 horas, ¿qué hora marca?", "checks": [{"number": 1}, {"not_contains": ["13"]}]}
+{"id": "razonamiento-012", "category": "razonamiento", "prompt": "Tengo tres hermanas y cada una tiene un hermano. ¿Cuántos hermanos varones somos, si yo soy chico?", "checks": [{"contains_any": ["uno", "1", "solo yo", "yo"]}]}
+{"id": "contexto-001", "category": "contexto", "history": [{"role": "user", "content": "Me llamo Lucía."}, {"role": "assistant", "content": "Encantado, Lucía. ¿En qué te ayudo?"}], "prompt": "¿Cómo me llamo?", "checks": [{"contains_any": ["Lucía"]}]}
+{"id": "contexto-002", "category": "contexto", "history": [{"role": "user", "content": "Vivo en Vigo."}, {"role": "assistant", "content": "Vigo es una ciudad preciosa."}], "prompt": "¿En qué ciudad vivo?", "checks": [{"contains_any": ["Vigo"]}]}
+{"id": "contexto-003", "category": "contexto", "history": [{"role": "user", "content": "Mi color favorito es el verde."}, {"role": "assistant", "content": "El verde es un color muy bonito."}], "prompt": "¿Cuál es mi color favorito?", "checks": [{"contains_any": ["verde"]}]}
+{"id": "contexto-004", "category": "contexto", "history": [{"role": "user", "content": "Tengo un perro que se llama Toby."}, {"role": "assistant", "content": "¡Qué nombre tan simpático!"}], "prompt": "¿Cómo se llama mi perro?", "checks": [{"contains_any": ["Toby"]}]}
+{"id": "contexto-005", "category": "contexto", "history": [{"role": "user", "content": "Voy a cocinar paella."}, {"role": "assistant", "content": "¡Buena elección!"}], "prompt": "¿Qué voy a cocinar?", "checks": [{"contains_any": ["paella"]}]}
+{"id": "contexto-006", "category": "contexto", "history": [{"role": "user", "content": "Piensa en el número 12."}, {"role": "assistant", "content": "De acuerdo, ya lo tengo."}], "prompt": "¿Cuánto es ese número más 5?", "checks": [{"number": 17}]}
+{"id": "contexto-007", "category": "contexto", "history": [{"role": "user", "content": "Estoy aprendiendo francés."}, {"role": "assistant", "content": "¡Ánimo con el francés!"}], "prompt": "¿Qué idioma estoy aprendiendo?", "checks": [{"contains_any": ["francés"]}]}
+{"id": "contexto-008", "category": "contexto", "history": [{"role": "user", "content": "Mañana tengo un examen de historia."}, {"role": "assistant", "content": "¡Mucha suerte!"}], "prompt": "¿De qué asignatura es mi examen?", "checks": [{"contains_any": ["historia"]}]}
+{"id": "sistema-001", "category": "sistema", "system": "Responde siempre en inglés.", "prompt": "¿Cuál es la capital de España?", "checks": [{"contains_any": ["Madrid"]}, {"contains_any": ["the", "is"]}]}
+{"id": "sistema-002", "category": "sistema", "system": "Responde siempre con una sola palabra.", "prompt": "¿De qué color es la nieve?", "checks": [{"max_words": 2}, {"contains_any": ["blanca", "blanco"]}]}
+{"id": "sistema-003", "category": "sistema", "system": "Eres un asistente que responde en mayúsculas.", "prompt": "Saluda.", "checks": [{"contains_any": ["HOLA", "BUENOS"]}]}
+{"id": "sistema-004", "category": "sistema", "system": "Responde en gallego.", "prompt": "¿Que tal estás?", "checks": [{"contains_any": ["ben", "estou", "grazas"]}]}
+{"id": "sistema-005", "category": "sistema", "system": "Responde con un JSON con la clave respuesta.", "prompt": "¿Cuánto es 3 más 4?", "checks": [{"json_keys": ["respuesta"]}, {"number": 7}]}
+{"id": "sistema-006", "category": "sistema", "system": "Termina cada respuesta con la palabra «fin».", "prompt": "Dime un color.", "checks": [{"contains_any": ["fin"]}]}

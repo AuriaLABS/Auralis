@@ -13,6 +13,7 @@ pub mod data_parallel;
 pub mod diloco;
 pub mod json;
 pub mod sft;
+pub mod sft_eval;
 pub mod dataset;
 pub mod device;
 pub mod gpu;

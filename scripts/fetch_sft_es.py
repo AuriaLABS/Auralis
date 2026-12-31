@@ -25,7 +25,7 @@ Requiere Python 3.10+ y pyarrow (`python3 -m pip install pyarrow`).
   - las conversaciones repetidas, normalizando espacios y mayúsculas;
   - las que no acaban en una respuesta;
   - las más largas que --max-chars;
-  - las que contienen un enunciado de eval-es-v1;
+  - las que contienen un enunciado de eval-es-v1 o de c3a-eval-v1;
   - aquellas en que el asistente se presenta como otro modelo (Open
     Assistant, ChatGPT…), para que Auralis no aprenda otro nombre.
 """
@@ -49,6 +49,7 @@ SOURCES_TSV = OUT_DIR / "c3a-es-sources.tsv"
 REPORT = OUT_DIR / "c3a-es.txt"
 CACHE = DATA / "sft-cache"
 EVAL_ES = DATA / "eval-es-v1.tsv"
+EVAL_C3A = DATA / "c3a-eval-v1.jsonl"
 HF = "https://huggingface.co"
 
 SOURCES = {
@@ -221,6 +222,13 @@ def eval_prompts():
             parts = line.split("\t")
             if len(parts) >= 3 and len(parts[2].strip()) >= 20:
                 prompts.append(" ".join(parts[2].lower().split()))
+    if EVAL_C3A.exists():
+        for line in EVAL_C3A.read_text(encoding="utf-8").splitlines():
+            if line.startswith("#") or not line.strip():
+                continue
+            p = json.loads(line).get("prompt", "")
+            if len(p.strip()) >= 20:
+                prompts.append(" ".join(p.lower().split()))
     return prompts
 
 
