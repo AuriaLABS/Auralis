@@ -72,6 +72,39 @@ El `test` de MentorES se deja fuera para evaluar.
 - **Requisitos:** pyarrow. Se ejecuta en una máquina con acceso a Hugging
   Face.
 
+### Conversaciones sintéticas: `scripts/make_sft_synthetic.py`
+
+`data/sft/c3a-sinteticas.jsonl` tiene 2 585 conversaciones generadas por un
+script determinista (CC0), en cuatro familias:
+
+- **identidad:** quién es Auralis, quién lo hizo (AuriaLABS), en qué está
+  escrito, qué sabe hacer y qué no (no tiene internet, puede equivocarse).
+  Las preguntas se hacen de muchas formas, también en mitad de una
+  conversación y en otras seis lenguas.
+- **formato:**
+  - listas de N elementos, una por línea, numeradas o separadas por comas;
+  - sí o no;
+  - una sola palabra;
+  - JSON;
+  - mayúsculas;
+  - frases que empiezan de cierta manera.
+- **aritmética:** 1 500 cuentas y unos 750 problemas cortos con el resultado
+  exacto. Las cuentas que salen en la evaluación se dejan fuera.
+- **sistema:** obedecer el mensaje de sistema, como responder en inglés,
+  portugués, gallego o catalán, en mayúsculas, con una palabra, de forma
+  breve o en JSON.
+
+Las respuestas salen de tablas de datos del propio script, así que son
+correctas por construcción. El script falla si algún enunciado coincide con
+uno de `c3a-eval-v1`, y la CI comprueba que el fichero publicado es el que
+genera.
+
+Se mezclan con las reales separando los ficheros por comas:
+
+```
+auralis sft c3.bin data/sft/c3a-es.jsonl,data/sft/c3a-sinteticas.jsonl --out c3a.bin --device gpu
+```
+
 ## Uso
 
 ```
