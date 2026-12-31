@@ -34,6 +34,8 @@ impl Agent {
         rng: &mut ThreadRng,
         n_tokens: usize,
     ) -> String {
+        // The format auralis sft trains on (docs/sft.md): "Usuario: …",
+        // "Auralis: …<|fin|>", one turn after another.
         self.remember(&format!("Usuario: {user}"));
         let prompt = format!("{}Auralis: ", self.memory);
         let mut ids = tok.encode(&prompt);
@@ -43,15 +45,8 @@ impl Agent {
         let start = ids.len();
         gpt.generate(&mut ids, n_tokens, 0.85, rng);
         let raw = tok.decode(&ids[start..]);
-        let cut = raw
-            .split('\n')
-            .next()
-            .unwrap_or(&raw)
-            .trim()
-            .chars()
-            .take(160)
-            .collect::<String>();
-        self.remember(&format!("Auralis: {cut}"));
+        let cut: String = crate::sft::cut_reply(&raw).chars().take(4000).collect();
+        self.remember(&format!("Auralis: {cut}{}", crate::sft::END));
         cut
     }
 }

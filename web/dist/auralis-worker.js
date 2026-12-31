@@ -352,7 +352,7 @@ function sample(logits, temperature) {
   return best;
 }
 
-function generate(model, {prompt, temperature = 0.7, maxTokens = 32}) {
+function generate(model, {prompt, temperature = 0.7, maxTokens = 32, stop = []}) {
   const {B} = model.cfg;
   if (typeof prompt !== 'string' || !prompt.length || prompt.length > 8192)
     fail('El texto debe tener entre 1 y 8192 caracteres.');
@@ -373,6 +373,8 @@ function generate(model, {prompt, temperature = 0.7, maxTokens = 32}) {
     ids.push(id);
     text += utf8 ? utf8.decode(model.vocab[id], {stream: true}) : model.tokens[id];
     self.postMessage({type: 'progress', text});
+    // The chat stops at the end of the reply (<|fin|> or the next turn).
+    if (Array.isArray(stop) && stop.some(s => typeof s === 'string' && s && text.includes(s))) break;
   }
   if (utf8) text += utf8.decode();
   self.postMessage({type: 'done', text});

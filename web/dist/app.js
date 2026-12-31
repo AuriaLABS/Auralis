@@ -305,6 +305,8 @@ async function loadWeights(files){
   toast(name+' · '+nf(info.parameters/1e6,1)+' M parámetros cargados en tu navegador.');
  }catch(e){if(box.open)dialog('No se pudo cargar el checkpoint','<p>'+esc(e.message)+'</p><p>Selecciona el .bin junto con su .architecture (puedes elegir los dos a la vez). El navegador admite atención densa, posiciones aprendidas, LayerNorm o RMSNorm, y embeddings compartidos o no. Para el resto usa el servidor local.</p>'+button('load','Elegir otros archivos'))}
 }
+const STOPS=['<|fin|>','\nUsuario:','\nSistema:','\nAuralis:'];
+function cutReply(t){let e=t.length;for(const s of STOPS){const i=t.indexOf(s);if(i>=0&&i<e)e=i}return t.slice(0,e).trim()}
 function workerText(request,onUpdate,signal){
  return new Promise((resolve,reject)=>{
   const done=()=>signal.removeEventListener('abort',cancel);
@@ -370,8 +372,10 @@ async function respond(){
      if(ctrl.signal.aborted){w.terminate();return}
      worker=w;
     }
-    const prompt=complete?full(m):history(label).map(v=>(v.role==='user'?'Usuario: ':'Auralis: ')+v.content).join('\n')+'\nAuralis: ';
-    answer=await workerText({type:'generate',prompt:prompt.slice(-8192),maxTokens:prefs.tokens,temperature:prefs.temp},update,ctrl.signal);
+    // El formato de auralis sft (docs/sft.md): cada respuesta acaba en <|fin|>.
+    const prompt=complete?full(m):history(label).map(v=>v.role==='user'?'Usuario: '+v.content:'Auralis: '+v.content+'<|fin|>').join('\n')+'\nAuralis: ';
+    answer=await workerText({type:'generate',prompt:prompt.slice(-8192),maxTokens:prefs.tokens,temperature:prefs.temp,stop:complete?[]:STOPS},t=>update(complete?t:cutReply(t)),ctrl.signal);
+    if(!complete)answer=cutReply(answer);
    }
    if(ctrl.signal.aborted)return;
    if(!answer?.trim())throw new Error(label+': el modelo devolvió texto vacío. Prueba con otra frase.');

@@ -20,22 +20,30 @@ Los datos van en JSONL, una conversación por línea:
 - Las líneas vacías o que empiezan por `#` se saltan.
 - Una línea mal formada da un error con su número.
 
-Cada conversación se escribe en el formato del chat, un turno por línea:
+Cada conversación se escribe en el formato del chat. Cada turno empieza por
+su etiqueta, y cada respuesta del asistente acaba en `<|fin|>`:
 
 ```text
 Sistema: Responde en una frase.
 Usuario: ¿Cuál es la capital de Italia?
-Auralis: La capital de Italia es Roma.
+Auralis: La capital de Italia es Roma.<|fin|>
 ```
 
-Los saltos de línea dentro de un turno pasan a espacios, porque el chat corta
-la respuesta en el primer `\n`.
-
-La pérdida cuenta **solo los tokens del asistente**: su respuesta y el `\n`
-que la cierra, para que el modelo aprenda dónde acabar. El prefijo de cada
-turno (`Usuario: …\nAuralis: `) se tokeniza aparte, igual que el chat
-tokeniza su prompt. Así los tokens con los que se entrena son los mismos que
-el modelo genera en el chat.
+- **Varias líneas:** las respuestas, y también los mensajes del usuario,
+  pueden tener varias líneas, como listas, pasos o código. El turno no acaba
+  en el salto de línea, sino en `<|fin|>`. Si un texto trae la marca, se
+  quita.
+- **Qué cuenta la pérdida:** solo los tokens del asistente, es decir, su
+  respuesta, la marca `<|fin|>` y el salto que la sigue. Así el modelo
+  aprende dónde acaba una respuesta.
+- **Cómo se tokeniza:** el prefijo de cada turno (`Usuario: …\nAuralis: `) se
+  tokeniza aparte, igual que lo hace el chat con su prompt. Así los tokens
+  con los que se entrena son los mismos que el modelo genera en el chat.
+- **Dónde paran los chats:** los tres (`auralis chat`, el servidor local y el
+  navegador) escriben el historial con este formato y cortan la respuesta
+  en `<|fin|>` (`sft::cut_reply`). El navegador deja de generar en cuanto
+  aparece la marca. Con un modelo sin afinar cortan en la siguiente
+  etiqueta (`\nUsuario:`…).
 
 `data/sft/ejemplo.jsonl` tiene 25 conversaciones cortas escritas aquí (CC0)
 para probar el comando, no para afinar un modelo de verdad.
