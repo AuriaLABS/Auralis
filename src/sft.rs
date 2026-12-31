@@ -231,6 +231,11 @@ pub struct SftConfig {
     pub seed: u64,
     pub batch_size: usize,
     pub grad_clip_norm: f32,
+    /// Fill every row up to the context with whole conversations, one after
+    /// another (the GPU needs rows of one length, and short conversations
+    /// would otherwise leave most of the context empty). Off: one
+    /// conversation per row, as long as it is.
+    pub pack: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -239,6 +244,75 @@ pub struct SftStep {
     pub grad_norm: f32,
     /// Assistant tokens in the batch.
     pub tokens: usize,
+}
+
+/// One batch: `inputs[i]`, `targets[i]` and the weight of each target.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Rows {
+    pub inputs: Vec<Vec<usize>>,
+    pub targets: Vec<Vec<usize>>,
+    pub weights: Vec<Vec<f32>>,
+}
+
+impl Rows {
+    pub fn assistant_tokens(&self) -> usize {
+        self.weights.iter().flatten().filter(|w| **w > 0.0).count()
+    }
+}
+
+/// The batch of `step`: conversations chosen by `(seed, step)`. Packed rows
+/// are exactly `block` long; the first conversation of a row always has an
+/// assistant token in it ([`load`] keeps only those), later ones are cut
+/// where the row ends.
+pub fn batch_rows(
+    samples: &[Sample],
+    cfg: SftConfig,
+    step: u64,
+    block: usize,
+) -> Result<Rows, String> {
+    if samples.is_empty() {
+        return Err("sft: no hay conversaciones".into());
+    }
+    if cfg.batch_size == 0 {
+        return Err("sft: batch tiene que ser positivo".into());
+    }
+    let mut rows = Rows::default();
+    for i in 0..cfg.batch_size {
+        let (mut toks, mut ws) = (Vec::with_capacity(block + 1), Vec::with_capacity(block + 1));
+        let mut k = 0u64;
+        loop {
+            let idx = deterministic_index(cfg.seed, step, (i as u64) << 20 | k, samples.len());
+            k += 1;
+            let s = &samples[idx];
+            let take = s.tokens.len().min(block + 1 - toks.len());
+            toks.extend_from_slice(&s.tokens[..take]);
+            ws.extend_from_slice(&s.weights[..take]);
+            if !cfg.pack || toks.len() == block + 1 {
+                break;
+            }
+        }
+        rows.inputs.push(toks[..toks.len() - 1].to_vec());
+        rows.targets.push(toks[1..].to_vec());
+        rows.weights.push(ws[1..].to_vec());
+    }
+    Ok(rows)
+}
+
+/// Pads a row to `t` targets with token 0 and weight 0: causal attention
+/// keeps the padding from changing the earlier positions.
+pub fn pad_row(
+    x: &[usize],
+    y: &[usize],
+    w: &[f32],
+    t: usize,
+) -> (Vec<usize>, Vec<usize>, Vec<f32>) {
+    let mut x = x[..x.len().min(t)].to_vec();
+    let mut y = y[..y.len().min(t)].to_vec();
+    let mut w = w[..w.len().min(t)].to_vec();
+    x.resize(t, 0);
+    y.resize(t, 0);
+    w.resize(t, 0.0);
+    (x, y, w)
 }
 
 /// Reusable buffers for [`step`].
@@ -262,45 +336,26 @@ impl SftWorkspace {
     }
 }
 
-/// One optimizer step on `batch_size` conversations chosen by
-/// `(seed, step)`. Each conversation's loss is its mean over assistant
-/// tokens, and the batch averages conversations, so short and long replies
-/// weigh the same. The result is the same bits with any number of workers:
-/// each sample gets its own zeroed gradient, summed in sample order.
-pub fn step(
-    gpt: &mut Gpt,
-    adam: &mut Adam,
-    samples: &[Sample],
-    cfg: SftConfig,
-    ws: &mut SftWorkspace,
-) -> Result<SftStep, String> {
-    if samples.is_empty() {
-        return Err("sft: no hay conversaciones".into());
-    }
-    if cfg.batch_size == 0 {
-        return Err("sft: batch tiene que ser positivo".into());
-    }
-    let block = gpt.cfg.block;
-    let global_step = crate::optim::Optimizer::global_step(adam);
-    let picks: Vec<usize> = (0..cfg.batch_size)
-        .map(|i| deterministic_index(cfg.seed, global_step, i as u64, samples.len()))
-        .collect();
+/// Loss and mean gradient of a batch on the CPU: each row's mean over its
+/// weighted targets, averaged over rows (the definition the GPU follows).
+/// The same bits with any number of workers: each row gets its own zeroed
+/// gradient, summed in row order.
+pub fn loss_and_grads(gpt: &Gpt, rows: &Rows, ws: &mut SftWorkspace) -> f32 {
     ws.grads.fill(0.0);
-    let (mut loss, mut tokens) = (0.0f32, 0usize);
+    let n_rows = rows.inputs.len();
+    let mut loss = 0.0f32;
     let workers = ws.per_worker.len();
-    for chunk in picks.chunks(workers) {
-        let model: &Gpt = gpt;
+    let order: Vec<usize> = (0..n_rows).collect();
+    for chunk in order.chunks(workers) {
         let results: Vec<f32> = std::thread::scope(|scope| {
             let handles: Vec<_> = chunk
                 .iter()
                 .zip(ws.per_worker.iter_mut())
-                .map(|(&idx, (g, bw))| {
-                    let s = &samples[idx];
+                .map(|(&r, (g, bw))| {
+                    let (x, y, w) = (&rows.inputs[r], &rows.targets[r], &rows.weights[r]);
                     scope.spawn(move || {
-                        let (x, y, w) =
-                            window(s, block).expect("samples were filtered by window()");
                         g.fill(0.0);
-                        model.backward_into_reuse_weighted(x, y, Some(w), g, bw)
+                        gpt.backward_into_reuse_weighted(x, y, Some(w), g, bw)
                     })
                 })
                 .collect();
@@ -309,19 +364,36 @@ pub fn step(
                 .map(|h| h.join().expect("sft worker panicked"))
                 .collect()
         });
-        for (k, (&idx, l)) in chunk.iter().zip(results).enumerate() {
+        for (k, l) in results.into_iter().enumerate() {
             loss += l;
-            tokens += window(&samples[idx], block)
-                .map_or(0, |(_, _, w)| w.iter().filter(|v| **v > 0.0).count());
             for (dst, src) in ws.grads.iter_mut().zip(&ws.per_worker[k].0) {
                 *dst += *src;
             }
         }
     }
-    let inv = 1.0 / cfg.batch_size as f32;
+    let inv = 1.0 / n_rows as f32;
     for g in &mut ws.grads {
         *g *= inv;
     }
+    loss * inv
+}
+
+/// The gradient of the last [`loss_and_grads`].
+pub fn last_grads(ws: &SftWorkspace) -> &[f32] {
+    &ws.grads
+}
+
+/// One optimizer step on the CPU with the batch of `adam`'s next step.
+pub fn step(
+    gpt: &mut Gpt,
+    adam: &mut Adam,
+    samples: &[Sample],
+    cfg: SftConfig,
+    ws: &mut SftWorkspace,
+) -> Result<SftStep, String> {
+    let global_step = crate::optim::Optimizer::global_step(adam);
+    let rows = batch_rows(samples, cfg, global_step, gpt.cfg.block)?;
+    let loss = loss_and_grads(gpt, &rows, ws);
     let norm = crate::training::global_l2_norm(&ws.grads);
     if !norm.is_finite() {
         return Err(format!("sft: gradiente no finito en el paso {global_step}"));
@@ -340,10 +412,130 @@ pub fn step(
     }
     gpt.write_params(&ws.params);
     Ok(SftStep {
-        loss: loss * inv,
+        loss,
         grad_norm: norm,
-        tokens,
+        tokens: rows.assistant_tokens(),
     })
+}
+
+/// Fine-tuning with parameters and Adam resident on the GPU: packed rows
+/// of the full context, the same loss as [`step`] with `pack` on.
+#[cfg(feature = "gpu")]
+pub struct SftGpu {
+    trainer: crate::gpu_train::GpuTrainer,
+    batch: usize,
+    t: usize,
+}
+
+#[cfg(feature = "gpu")]
+impl SftGpu {
+    pub fn new(
+        gpt: &Gpt,
+        adam: &Adam,
+        batch: usize,
+    ) -> Result<(Self, crate::gpu_wgpu::GpuInfo), String> {
+        let ctx = crate::gpu_wgpu::GpuContext::new().map_err(|e| e.to_string())?;
+        let info = ctx.info().clone();
+        let t = gpt.cfg.block;
+        let trainer =
+            crate::gpu_train::GpuTrainer::with_options(&ctx, gpt, batch, t, Default::default())
+                .map_err(|e| e.to_string())?;
+        let (_, _, m, v) = adam.export();
+        trainer
+            .upload_params(&gpt.collect_params())
+            .map_err(|e| e.to_string())?;
+        trainer.upload_optimizer(m, v).map_err(|e| e.to_string())?;
+        Ok((Self { trainer, batch, t }, info))
+    }
+
+    pub fn step(
+        &self,
+        adam: &mut Adam,
+        samples: &[Sample],
+        cfg: SftConfig,
+    ) -> Result<SftStep, String> {
+        if !cfg.pack || cfg.batch_size != self.batch {
+            return Err(
+                "sft: en la GPU las filas van empaquetadas y con el batch del entrenador".into(),
+            );
+        }
+        let global_step = crate::optim::Optimizer::global_step(adam);
+        let rows = batch_rows(samples, cfg, global_step, self.t)?;
+        let config = adam.config();
+        let (bias1, bias2) = adam.begin_external_step()?;
+        let step = crate::gpu_train::GpuAdamStep {
+            learning_rate: crate::optim::Optimizer::learning_rate(adam),
+            beta1: config.beta1,
+            beta2: config.beta2,
+            eps: config.eps,
+            bias1,
+            bias2,
+            clip: cfg.grad_clip_norm,
+            prefix_len: 0,
+            prefix_lr_scale: 1.0,
+        };
+        let (loss, norm) = self
+            .trainer
+            .train_step_resident_weighted(&rows.inputs, &rows.targets, Some(&rows.weights), step)
+            .map_err(|e| format!("sft: paso {global_step} en la GPU: {e}"))?;
+        if !loss.is_finite() || !norm.is_finite() {
+            return Err(format!(
+                "sft: pérdida o gradiente no finitos en el paso {global_step}"
+            ));
+        }
+        Ok(SftStep {
+            loss,
+            grad_norm: norm,
+            tokens: rows.assistant_tokens(),
+        })
+    }
+
+    /// Assistant-token cross-entropy of `samples` on the GPU (as
+    /// [`eval_loss`]): each window padded to the context, `batch` at a time.
+    pub fn eval_loss(&self, samples: &[Sample]) -> Result<f32, String> {
+        let windows: Vec<_> = samples.iter().filter_map(|s| window(s, self.t)).collect();
+        let (mut sum, mut count) = (0.0f64, 0.0f64);
+        for chunk in windows.chunks(self.batch) {
+            let (mut xs, mut ys, mut ws) = (Vec::new(), Vec::new(), Vec::new());
+            for i in 0..self.batch {
+                let (x, y, w) = chunk.get(i).copied().unwrap_or(chunk[0]);
+                let (x, y, mut w) = pad_row(x, y, w, self.t);
+                if i >= chunk.len() {
+                    w.fill(0.0);
+                }
+                xs.push(x);
+                ys.push(y);
+                ws.push(w);
+            }
+            let ce = self
+                .trainer
+                .row_losses(&xs, &ys)
+                .map_err(|e| e.to_string())?;
+            for (r, w) in ws.iter().flatten().enumerate() {
+                sum += *w as f64 * ce[r] as f64;
+                count += *w as f64;
+            }
+        }
+        Ok(if count == 0.0 {
+            f32::NAN
+        } else {
+            (sum / count) as f32
+        })
+    }
+
+    /// Parameters and moments back into `gpt` and `adam`, in place.
+    pub fn sync(&self, gpt: &mut Gpt, adam: &mut Adam) -> Result<(), String> {
+        let mut params = vec![0.0f32; gpt.collect_params().len()];
+        let (m, v) = adam.moments_mut();
+        self.trainer
+            .download_state_into(&mut params, m, v)
+            .map_err(|e| e.to_string())?;
+        if params.iter().any(|x| !x.is_finite()) {
+            return Err("sft: parámetros no finitos en la GPU".into());
+        }
+        gpt.write_params(&params);
+        Ok(())
+    }
 }
 
 #[cfg(test)]
@@ -480,6 +672,7 @@ mod tests {
             seed: 3,
             batch_size: 4,
             grad_clip_norm: 1.0,
+            pack: false,
         };
         let run = |workers: usize| {
             let mut gpt = base.clone();
@@ -513,5 +706,42 @@ mod tests {
         assert!(load("{\"messages\": 3}\n", &t, 16)
             .unwrap_err()
             .starts_with("línea 1:"));
+    }
+
+    #[test]
+    fn packed_rows_fill_the_context_and_are_deterministic() {
+        let t = tok();
+        let mut text = String::new();
+        for (q, a) in [
+            ("hola", "hola."),
+            ("adiós", "hasta luego."),
+            ("gracias", "de nada."),
+            ("sí", "bien."),
+            ("no", "vale."),
+        ] {
+            text.push_str(&format!("{{\"messages\": [{{\"role\": \"user\", \"content\": \"{q}\"}}, {{\"role\": \"assistant\", \"content\": \"{a}\"}}]}}\n"));
+        }
+        let data = load(&text, &t, 64).unwrap();
+        assert!(data.samples.iter().all(|s| s.tokens.len() < 40));
+        let cfg = SftConfig {
+            seed: 7,
+            batch_size: 3,
+            grad_clip_norm: 1.0,
+            pack: true,
+        };
+        let a = batch_rows(&data.samples, cfg, 4, 64).unwrap();
+        assert!(a.inputs.iter().chain(&a.targets).all(|r| r.len() == 64));
+        assert!(a
+            .weights
+            .iter()
+            .all(|w| w.len() == 64 && w.iter().any(|x| *x > 0.0)));
+        assert_eq!(a, batch_rows(&data.samples, cfg, 4, 64).unwrap());
+        assert_ne!(a, batch_rows(&data.samples, cfg, 5, 64).unwrap());
+        // Unpacked: one conversation per row, as long as it is.
+        let b = batch_rows(&data.samples, SftConfig { pack: false, ..cfg }, 4, 64).unwrap();
+        assert!(b.inputs.iter().all(|r| r.len() < 64));
+        let (x, y, w) = pad_row(&b.inputs[0], &b.targets[0], &b.weights[0], 64);
+        assert_eq!((x.len(), y.len(), w.len()), (64, 64, 64));
+        assert!(w[b.weights[0].len()..].iter().all(|v| *v == 0.0));
     }
 }

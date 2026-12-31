@@ -870,7 +870,9 @@ fn elementwise(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgro
     if (u.a.y == 0u) { st(u.b.z + k, x + y); } else { st(u.b.z + k, x * y); }
 }
 
-// ---- softmax cross-entropy, one thread per row: a = (rows, vocab, y_ints) b = (logits -> dlogits, loss) d.x = scale bits
+// ---- softmax cross-entropy, one thread per row: a = (rows, vocab, y_ints, row_scale) b = (logits -> dlogits, loss)
+// The gradient of row r is scaled by row_scale[r] (1/rows for the plain mean;
+// w_r / (Σw of its sequence · batch) for weighted losses).
 @compute @workgroup_size(64)
 fn xent(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
     let r = flat(g, n);
@@ -886,7 +888,7 @@ fn xent(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n:
     let y = ints[u.a.z + r];
     st(u.b.y + r, -log(max(ld(o + y), 1e-20)));
     st(o + y, ld(o + y) - 1.0);
-    let s = bitcast<f32>(u.d.x);
+    let s = ld(u.a.w + r);
     for (var j = 0u; j < v; j = j + 1u) { st(o + j, ld(o + j) * s); }
 }
 
@@ -1195,6 +1197,8 @@ pub struct GpuTrainer {
     batch: usize,
     t: usize,
     loss_off: u32,
+    /// Gradient scale of each row of the loss (see the `xent` kernel).
+    row_scale: u32,
     /// `ops[..forward_ops]` is the forward pass up to the per-row losses.
     forward_ops: usize,
     opt_ops: Vec<Op>,
@@ -1348,6 +1352,7 @@ impl GpuTrainer {
         let norm_parts = a.take(NORM_PARTS as usize)?;
         let norm2 = a.take(1)?;
         let loss_off = a.take(rows)?;
+        let row_scale = a.take(rows)?;
 
         // Activations. With recomputation, each layer keeps only its input
         // and one set of buffers serves every layer's other activations.
@@ -1519,8 +1524,7 @@ impl GpuTrainer {
         } else {
             mm(&mut ops, r, d32, v32, ab, (h_f, w_out, logits), b_out, NONE, false);
         }
-        let inv_rows = (1.0 / rows as f32).to_bits();
-        one(&mut ops, Kernel::Xent, rows, uni([r, v32, y_i, 0], [logits, loss_off, 0, 0], [0; 4], [inv_rows, 0, 0, 0]));
+        one(&mut ops, Kernel::Xent, rows, uni([r, v32, y_i, row_scale], [logits, loss_off, 0, 0], [0; 4], [0; 4]));
         let forward_ops = ops.len();
 
         // ---------------- backward ----------------
@@ -1745,6 +1749,7 @@ impl GpuTrainer {
             batch,
             t,
             loss_off,
+            row_scale,
             forward_ops,
             opt_ops,
             opt_bind_groups,
@@ -1788,6 +1793,39 @@ impl GpuTrainer {
     }
 
     fn upload_batch(&self, inputs: &[Vec<usize>], targets: &[Vec<usize>]) -> Result<(), GpuError> {
+        self.upload_batch_weighted(inputs, targets, None)
+    }
+
+    /// Row scales of the loss: the plain mean (`1/rows`, the same bits as
+    /// before weights existed), or each sequence's weighted mean, averaged
+    /// over the batch.
+    fn row_scales(&self, weights: Option<&[Vec<f32>]>) -> Result<Vec<f32>, GpuError> {
+        let rows = self.batch * self.t;
+        let Some(w) = weights else { return Ok(vec![1.0 / rows as f32; rows]) };
+        if w.len() != self.batch || w.iter().any(|s| s.len() != self.t || s.iter().any(|x| !x.is_finite() || *x < 0.0)) {
+            return Err(GpuError::Shape);
+        }
+        let mut out = Vec::with_capacity(rows);
+        for s in w {
+            let total: f32 = s.iter().sum();
+            if total <= 0.0 {
+                return Err(GpuError::Shape);
+            }
+            let k = 1.0 / (total * self.batch as f32);
+            out.extend(s.iter().map(|x| x * k));
+        }
+        Ok(out)
+    }
+
+    fn upload_batch_weighted(
+        &self,
+        inputs: &[Vec<usize>],
+        targets: &[Vec<usize>],
+        weights: Option<&[Vec<f32>]>,
+    ) -> Result<(), GpuError> {
+        let scales = self.row_scales(weights)?;
+        let (sb, so) = self.at(self.row_scale);
+        self.queue.write_buffer(sb, so, bytemuck::cast_slice(&scales));
         if inputs.len() != self.batch
             || targets.len() != self.batch
             || inputs.iter().chain(targets).any(|s| s.len() != self.t)
@@ -1875,7 +1913,19 @@ impl GpuTrainer {
         inputs: &[Vec<usize>],
         targets: &[Vec<usize>],
     ) -> Result<(f32, Vec<f32>), GpuError> {
-        self.upload_batch(inputs, targets)?;
+        self.loss_and_grads_weighted(inputs, targets, None)
+    }
+
+    /// Like [`Self::loss_and_grads`], with a weight per target: each
+    /// sequence's loss is `Σ w·CE / Σ w` (supervised fine-tuning trains only
+    /// on the assistant's tokens). `None` is the plain mean, bit for bit.
+    pub fn loss_and_grads_weighted(
+        &self,
+        inputs: &[Vec<usize>],
+        targets: &[Vec<usize>],
+        weights: Option<&[Vec<f32>]>,
+    ) -> Result<(f32, Vec<f32>), GpuError> {
+        self.upload_batch_weighted(inputs, targets, weights)?;
         let rows = self.batch * self.t;
         let (gb, go) = self.at(self.grads);
         let (lb, lo) = self.at(self.loss_off);
@@ -1886,12 +1936,25 @@ impl GpuTrainer {
         let data = read_back(&self.device, &self.readback)?;
         let grads = data[..self.params].to_vec();
         // Per-sequence means, then the batch mean: the CPU definition.
+        let loss = self.batch_loss(&data[self.params..self.params + rows], weights);
+        Ok((loss, grads))
+    }
+
+    /// The minibatch loss from the per-row cross-entropies: each sequence's
+    /// (weighted) mean, averaged over the batch.
+    fn batch_loss(&self, ce: &[f32], weights: Option<&[Vec<f32>]>) -> f32 {
         let mut loss = 0.0f32;
         for s in 0..self.batch {
-            let seq: f32 = data[self.params + s * self.t..self.params + (s + 1) * self.t].iter().sum();
-            loss += seq / self.t as f32;
+            let row = &ce[s * self.t..(s + 1) * self.t];
+            loss += match weights {
+                None => row.iter().sum::<f32>() / self.t as f32,
+                Some(w) => {
+                    let w = &w[s];
+                    row.iter().zip(w).map(|(c, x)| c * x).sum::<f32>() / w.iter().sum::<f32>()
+                }
+            };
         }
-        Ok((loss / self.batch as f32, grads))
+        loss / self.batch as f32
     }
 
     /// Batch size and sequence length the trainer was laid out for.
@@ -1913,6 +1976,19 @@ impl GpuTrainer {
         Ok((0..self.batch)
             .map(|s| data[s * self.t..(s + 1) * self.t].iter().sum::<f32>() / self.t as f32)
             .collect())
+    }
+
+    /// Forward pass only: the cross-entropy of every target (`batch × t`
+    /// rows, sequence after sequence), with the parameters on the GPU.
+    pub fn row_losses(&self, inputs: &[Vec<usize>], targets: &[Vec<usize>]) -> Result<Vec<f32>, GpuError> {
+        self.upload_batch(inputs, targets)?;
+        let rows = self.batch * self.t;
+        let (lb, lo) = self.at(self.loss_off);
+        self.submit_ops(0..self.forward_ops, |_| {}, |enc| {
+            enc.copy_buffer_to_buffer(lb, lo, &self.small_readback, 0, (rows * 4) as u64);
+        });
+        let data = read_back(&self.device, &self.small_readback)?;
+        Ok(data[..rows].to_vec())
     }
 
     /// Runs `steps` training steps' worth of forward+backward without reading
@@ -1985,7 +2061,19 @@ impl GpuTrainer {
         targets: &[Vec<usize>],
         step: GpuAdamStep,
     ) -> Result<(f32, f32), GpuError> {
-        self.upload_batch(inputs, targets)?;
+        self.train_step_resident_weighted(inputs, targets, None, step)
+    }
+
+    /// [`Self::train_step_resident`] with a weight per target (as
+    /// [`Self::loss_and_grads_weighted`]).
+    pub fn train_step_resident_weighted(
+        &self,
+        inputs: &[Vec<usize>],
+        targets: &[Vec<usize>],
+        weights: Option<&[Vec<f32>]>,
+        step: GpuAdamStep,
+    ) -> Result<(f32, f32), GpuError> {
+        self.upload_batch_weighted(inputs, targets, weights)?;
         let mut u = self.opt_ops[2].uniform;
         u[8..12].copy_from_slice(&[step.learning_rate, step.beta1, step.beta2, step.eps].map(f32::to_bits));
         u[12..15].copy_from_slice(&[step.bias1, step.bias2, step.clip].map(f32::to_bits));
@@ -2008,12 +2096,7 @@ impl GpuTrainer {
             enc.copy_buffer_to_buffer(nb, no, &self.small_readback, (rows * 4) as u64, 4);
         });
         let data = read_back(&self.device, &self.small_readback)?;
-        let mut loss = 0.0f32;
-        for s in 0..self.batch {
-            let seq: f32 = data[s * self.t..(s + 1) * self.t].iter().sum();
-            loss += seq / self.t as f32;
-        }
-        Ok((loss / self.batch as f32, data[rows].sqrt()))
+        Ok((self.batch_loss(&data[..rows], weights), data[rows].sqrt()))
     }
 
     /// Parameters only, from the GPU.
