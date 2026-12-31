@@ -2,10 +2,10 @@ name: sft
 
 on:
   pull_request:
-    paths: ["src/sft.rs", "src/json.rs", "src/model.rs", "scripts/fetch_sft_es.py", "scripts/test_fetch_sft_es.py", "data/sft/**", ".github/workflows/sft.yml"]
+    paths: ["src/sft.rs", "src/json.rs", "src/model.rs", "scripts/fetch_sft_es.py", "scripts/test_fetch_sft_es.py", "scripts/make_sft_synthetic.py", "data/sft/**", ".github/workflows/sft.yml"]
   push:
     branches: [main]
-    paths: ["src/sft.rs", "src/json.rs", "src/model.rs", "scripts/fetch_sft_es.py", "scripts/test_fetch_sft_es.py", "data/sft/**", ".github/workflows/sft.yml"]
+    paths: ["src/sft.rs", "src/json.rs", "src/model.rs", "scripts/fetch_sft_es.py", "scripts/test_fetch_sft_es.py", "scripts/make_sft_synthetic.py", "data/sft/**", ".github/workflows/sft.yml"]
 
 jobs:
   sft:
@@ -25,3 +25,10 @@ jobs:
         run: |
           python3 -m pip install --quiet pyarrow
           python3 -m unittest scripts/test_fetch_sft_es.py
+      - name: Conversaciones sintéticas (deterministas, sin enunciados de la evaluación)
+        run: |
+          python3 scripts/make_sft_synthetic.py
+          git diff --exit-code data/sft/c3a-sinteticas.jsonl
+          T=$(mktemp -d)
+          (cd "$T" && "$GITHUB_WORKSPACE/target/release/auralis" train-fresh 5 base.bin > /dev/null \
+            && "$GITHUB_WORKSPACE/target/release/auralis" sft base.bin "$GITHUB_WORKSPACE/data/sft/c3a-sinteticas.jsonl,$GITHUB_WORKSPACE/data/sft/ejemplo.jsonl" --out a.bin --steps 2 --eval-fraction 0)
