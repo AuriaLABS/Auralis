@@ -549,6 +549,11 @@ impl Adam {
 
     /// Replaces the moments with ones updated elsewhere (see
     /// [`Adam::begin_external_step`]).
+    /// The moments, for filling them in place (from the GPU).
+    pub fn moments_mut(&mut self) -> (&mut [f32], &mut [f32]) {
+        (&mut self.m, &mut self.v)
+    }
+
     pub fn load_moments(&mut self, m: &[f32], v: &[f32]) -> Result<(), &'static str> {
         if m.len() != self.m.len() || v.len() != self.v.len() {
             return Err("optimizer parameter/gradient/state length mismatch");

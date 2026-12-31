@@ -268,16 +268,20 @@ impl TrainWorkspace {
             return Ok(());
         }
         let (_, trainer) = gpu.trainer.as_ref().ok_or("resident gpu state without trainer")?;
-        let (params, m, v) = trainer.download_state().map_err(|e| {
+        // In place: no host copies of the state (a 220 M model would need
+        // several GB more at the end of every segment).
+        let (m, v) = adam.moments_mut();
+        if m.len() != self.params.len() || v.len() != self.params.len() {
+            return Err("optimizer parameter/gradient/state length mismatch");
+        }
+        trainer.download_state_into(&mut self.params, m, v).map_err(|e| {
             eprintln!("gpu | {e}");
             "gpu state download failed"
         })?;
-        if params.iter().any(|x| !x.is_finite()) {
+        if self.params.iter().any(|x| !x.is_finite()) {
             return Err("optimizer produced non-finite parameters");
         }
-        adam.load_moments(&m, &v)?;
-        gpt.write_params(&params);
-        self.params.copy_from_slice(&params);
+        gpt.write_params(&self.params);
         Ok(())
     }
 
@@ -320,15 +324,14 @@ impl TrainWorkspace {
             return Ok(());
         }
         let (_, trainer) = gpu.trainer.as_ref().ok_or("resident gpu state without trainer")?;
-        let params = trainer.download_params().map_err(|e| {
+        trainer.download_params_into(&mut self.params).map_err(|e| {
             eprintln!("gpu | {e}");
             "gpu parameter download failed"
         })?;
-        if params.iter().any(|x| !x.is_finite()) {
+        if self.params.iter().any(|x| !x.is_finite()) {
             return Err("optimizer produced non-finite parameters");
         }
-        gpt.write_params(&params);
-        self.params.copy_from_slice(&params);
+        gpt.write_params(&self.params);
         Ok(())
     }
 
