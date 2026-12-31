@@ -67,6 +67,20 @@ def completion_input(data, memory_chars=MAX_MESSAGE):
     return clean_text(data.get("prompt"))[-memory_chars:], tokens, temperature
 
 
+END = "<|fin|>"
+
+
+def cut_reply(text):
+    """La respuesta en el texto generado: hasta END o, en modelos sin
+    afinar, hasta la etiqueta del turno siguiente (sft::cut_reply)."""
+    end = len(text)
+    for stop in (END, "\nUsuario:", "\nSistema:", "\nAuralis:"):
+        i = text.find(stop)
+        if i >= 0:
+            end = min(end, i)
+    return text[:end].strip()
+
+
 def chat_input(data, memory_chars=400):
     if not isinstance(data, dict):
         raise Problem(400, "Se esperaba un objeto JSON.")
@@ -75,15 +89,18 @@ def chat_input(data, memory_chars=400):
         raise Problem(400, f"Envía entre 1 y {MAX_TURNS} mensajes.")
     tokens, temperature = generation_params(data)
 
-    # El formato de Agent::reply en src/agent.rs. La memoria crece con el
+    # El formato de Agent::reply en src/agent.rs y de auralis sft
+    # (docs/sft.md): cada respuesta acaba en END. La memoria crece con el
     # contexto del modelo: 400 caracteres en C1 y más en modelos mayores.
     memory = ""
     for item in messages:
         if not isinstance(item, dict) or item.get("role") not in ("user", "assistant"):
             raise Problem(400, "Se admite user o assistant en cada mensaje.")
         text = clean_text(item.get("content")).strip()
-        label = "Usuario" if item["role"] == "user" else "Auralis"
-        memory = (memory + f"{label}: {text}\n")[-memory_chars:]
+        if item["role"] == "user":
+            memory = (memory + f"Usuario: {text}\n")[-memory_chars:]
+        else:
+            memory = (memory + f"Auralis: {text}{END}\n")[-memory_chars:]
     if messages[-1]["role"] != "user":
         raise Problem(400, "El último mensaje debe ser del usuario.")
     return memory + "Auralis: ", tokens, temperature
@@ -314,6 +331,8 @@ class Model:
             else:
                 params = chat_input(data, self.memory_chars())
             text = self._generate(*params, strip=not complete)
+            if not complete:
+                text = cut_reply(text)
             if not text.strip():
                 raise Problem(502, "El modelo devolvió texto vacío. Prueba otra vez.")
             return text

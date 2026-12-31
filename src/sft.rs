@@ -22,6 +22,21 @@ use crate::tokenizer::AnyTok;
 pub const USER: &str = "Usuario: ";
 pub const ASSISTANT: &str = "Auralis: ";
 pub const SYSTEM: &str = "Sistema: ";
+/// Ends every reply of the assistant (and is trained on): replies may span
+/// several lines, and the chats stop generating here.
+pub const END: &str = "<|fin|>";
+
+/// The reply in a generated text: up to [`END`], or, for models trained
+/// before it existed, up to the next turn's label.
+pub fn cut_reply(text: &str) -> &str {
+    let mut end = text.len();
+    for stop in [END, "\nUsuario:", "\nSistema:", "\nAuralis:"] {
+        if let Some(i) = text.find(stop) {
+            end = end.min(i);
+        }
+    }
+    text[..end].trim()
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Role {
@@ -58,8 +73,8 @@ pub fn parse_conversation(line: &str) -> Result<Vec<Message>, String> {
             .get("content")
             .and_then(Json::as_str)
             .ok_or(format!("mensaje {i}: falta \"content\""))?;
-        // A line break inside a turn would start what looks like a new turn.
-        let content = content.trim().replace("\r\n", "\n").replace('\n', " ");
+        // Line breaks stay (lists, code); a turn ends at END, not at "\n".
+        let content = content.replace("\r\n", "\n").replace('\r', "\n").replace(END, "").trim().to_string();
         if content.is_empty() {
             return Err(format!("mensaje {i}: vacío"));
         }
@@ -112,7 +127,7 @@ pub fn encode(conv: &[Message], tok: &AnyTok) -> Sample {
                 weights.extend(std::iter::repeat_n(0.0, p.len()));
                 tokens.extend(p);
                 prefix.clear();
-                let r = tok.encode(&format!("{}\n", m.content));
+                let r = tok.encode(&format!("{}{END}\n", m.content));
                 weights.extend(std::iter::repeat_n(1.0, r.len()));
                 tokens.extend(r);
             }
@@ -547,7 +562,7 @@ mod tests {
 
     fn tok() -> AnyTok {
         AnyTok::Char(CharTokenizer::fit(
-            "abcdefghijklmnopqrstuvwxyzáéíóúñ ¿?¡!.,:\nUASI",
+            "abcdefghijklmnopqrstuvwxyzáéíóúñ ¿?¡!.,:\nUASI<|>",
         ))
     }
 
@@ -558,7 +573,7 @@ mod tests {
         let t = tok();
         let conv = parse_conversation(LINE).unwrap();
         let s = encode(&conv, &t);
-        assert_eq!(t.decode(&s.tokens), "Sistema: sé breve\nUsuario: hola\nAuralis: hola, ¿qué tal?\nUsuario: bien\nAuralis: me alegro.\n");
+        assert_eq!(t.decode(&s.tokens), "Sistema: sé breve\nUsuario: hola\nAuralis: hola, ¿qué tal?<|fin|>\nUsuario: bien\nAuralis: me alegro.<|fin|>\n");
         let trained: String = s
             .tokens
             .iter()
@@ -566,7 +581,7 @@ mod tests {
             .filter(|(_, w)| **w > 0.0)
             .map(|(t2, _)| t.decode(&[*t2]))
             .collect();
-        assert_eq!(trained, "hola, ¿qué tal?\nme alegro.\n");
+        assert_eq!(trained, "hola, ¿qué tal?<|fin|>\nme alegro.<|fin|>\n");
     }
 
     #[test]
@@ -583,8 +598,11 @@ mod tests {
             assert!(parse_conversation(bad).is_err(), "{bad}");
         }
         let c = parse_conversation(r#"{"messages": [{"role": "user", "content": "a\nb"}, {"role": "auralis", "content": "c\r\nd"}]}"#).unwrap();
-        assert_eq!(c[0].content, "a b");
-        assert_eq!(c[1].content, "c d");
+        assert_eq!(c[0].content, "a\nb");
+        assert_eq!(c[1].content, "c\nd");
+        // The marker cannot be smuggled into a reply.
+        let c = parse_conversation(r#"{"messages": [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b<|fin|>c"}]}"#).unwrap();
+        assert_eq!(c[1].content, "bc");
     }
 
     #[test]
@@ -722,7 +740,7 @@ mod tests {
             text.push_str(&format!("{{\"messages\": [{{\"role\": \"user\", \"content\": \"{q}\"}}, {{\"role\": \"assistant\", \"content\": \"{a}\"}}]}}\n"));
         }
         let data = load(&text, &t, 64).unwrap();
-        assert!(data.samples.iter().all(|s| s.tokens.len() < 40));
+        assert!(data.samples.iter().all(|s| s.tokens.len() < 48));
         let cfg = SftConfig {
             seed: 7,
             batch_size: 3,
@@ -743,5 +761,13 @@ mod tests {
         let (x, y, w) = pad_row(&b.inputs[0], &b.targets[0], &b.weights[0], 64);
         assert_eq!((x.len(), y.len(), w.len()), (64, 64, 64));
         assert!(w[b.weights[0].len()..].iter().all(|v| *v == 0.0));
+    }
+
+    #[test]
+    fn cut_reply_stops_at_the_marker_or_the_next_turn() {
+        assert_eq!(cut_reply(" Hola.\nQué tal.<|fin|>\nUsuario: x"), "Hola.\nQué tal.");
+        assert_eq!(cut_reply("Hola\nUsuario: otra"), "Hola");
+        assert_eq!(cut_reply("una línea\ny otra."), "una línea\ny otra.");
+        assert_eq!(cut_reply("<|fin|>"), "");
     }
 }

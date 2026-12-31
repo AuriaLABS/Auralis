@@ -138,7 +138,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(sent["--tokens"], "22")
         self.assertEqual(float(sent["--temperature"]), 1e-6)
         self.assertEqual(sent["--prompt"],
-                         'Auralis: Antes\nUsuario: Hola ☀\n¿qué? --seed "9" ; echo TEST\nAuralis: ')
+                         'Auralis: Antes<|fin|>\nUsuario: Hola ☀\n¿qué? --seed "9" ; echo TEST\nAuralis: ')
 
     def test_errors_do_not_echo_the_prompt(self):
         for text in ["ERROR", "INVALID"]:
