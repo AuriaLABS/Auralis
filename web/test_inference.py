@@ -10,7 +10,7 @@ from http.client import HTTPConnection
 from pathlib import Path
 from unittest.mock import patch
 
-from server import LocalServer, Model
+from server import LocalServer, Model, chat_input, cut_reply, read_alphabet
 
 
 @unittest.skipUnless(os.environ.get("AURALIS_TEST_BIN"), "run cargo test --test web_chat")
@@ -29,16 +29,29 @@ class NativeInference(unittest.TestCase):
                 "--corpus", str(corpus), "--eval-windows", "2", "--skip-test",
             ], cwd=tmp, stdout=subprocess.DEVNULL, check=True, timeout=60)
 
-            # The emoji is absent from the corpus. The BPE decoder echoes an
-            # unknown token instead. Only the continuation belongs in the reply.
-            prompt = "Usuario: Hola\nAuralis: Bien\nUsuario: ¿Qué tal? 🌌\nAuralis: "
-            sample = subprocess.check_output([
-                binary, "sample", str(checkpoint), "--seed", "31", "--tokens", "12",
-                "--temperature", "0.7", "--prompt", prompt,
-            ], cwd=tmp, encoding="utf-8", timeout=30).split("\n", 2)[2]
-            prefix = prompt.replace("🌌", "<|unk|>")
-            self.assertTrue(sample.startswith(prefix))
-            expected = sample[len(prefix):].strip()
+            # The emoji (and the end marker's characters) are absent from the
+            # corpus: the BPE decoder echoes an unknown token instead. Only
+            # the continuation belongs in the reply, cut where the reply ends.
+            data = {"messages": [
+                {"role": "user", "content": "Hola"},
+                {"role": "assistant", "content": "Bien"},
+                {"role": "user", "content": "¿Qué tal? 🌌"},
+            ], "max_tokens": 12, "temperature": 0.7}
+            prompt = chat_input(data, 400)[0]
+            self.assertEqual(prompt, "Usuario: Hola\nAuralis: Bien<|fin|>\nUsuario: ¿Qué tal? 🌌\nAuralis: ")
+            alphabet, unknown = read_alphabet(checkpoint)
+            prefix = "".join(c if c in alphabet else unknown for c in prompt)
+            # The first seed whose reply is not cut to nothing (a tiny model
+            # often starts a new turn at once).
+            for seed in range(31, 131):
+                sample = subprocess.check_output([
+                    binary, "sample", str(checkpoint), "--seed", str(seed), "--tokens", "12",
+                    "--temperature", "0.7", "--prompt", prompt,
+                ], cwd=tmp, encoding="utf-8", timeout=30).split("\n", 2)[2]
+                self.assertTrue(sample.startswith(prefix))
+                expected = cut_reply(sample[len(prefix):])
+                if expected:
+                    break
             self.assertTrue(expected)
 
             with LocalServer(0, Model(binary, checkpoint, timeout=30)) as app:
@@ -52,15 +65,10 @@ class NativeInference(unittest.TestCase):
                     self.assertIn(b"auralis", page.read().lower())
                     client.request("GET", "/api/status")
                     self.assertTrue(json.load(client.getresponse())["ready"])
-                    data = {"messages": [
-                        {"role": "user", "content": "Hola"},
-                        {"role": "assistant", "content": "Bien"},
-                        {"role": "user", "content": "¿Qué tal? 🌌"},
-                    ], "max_tokens": 12, "temperature": 0.7}
                     headers = {"Content-Type": "application/json",
                                "Origin": f"http://127.0.0.1:{app.server_port}"}
                     # Fix only the sampling seed. Both requests use the real binary.
-                    with patch("server.secrets.randbits", return_value=31):
+                    with patch("server.secrets.randbits", return_value=seed):
                         client.request("POST", "/api/chat", json.dumps(data), headers)
                         reply = client.getresponse()
                         self.assertEqual(reply.status, 200)
