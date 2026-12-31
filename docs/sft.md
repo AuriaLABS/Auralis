@@ -50,12 +50,14 @@ para probar el comando, no para afinar un modelo de verdad.
 
 ### Conversaciones reales: `scripts/fetch_sft_es.py`
 
-Escribe `data/sft/c3a-es.jsonl` con dos conjuntos escritos por personas:
+Escribe `data/sft/c3a-es.jsonl` (español) y `data/sft/c3a-multi.jsonl` (las
+otras lenguas de C3) con conjuntos escritos por personas:
 
 | Fuente | Qué es | Licencia |
 | --- | --- | --- |
 | `bertin-project/oasst2_es_instruct_hf` | Conversaciones de OpenAssistant oasst2 en español, de varios turnos | Apache 2.0 |
 | `projecte-aina/MentorES` | Unas 10 000 instrucciones con su respuesta, train y validation | CC BY 4.0 |
+| `OpenAssistant/oasst2` | El original. Solo portugués, catalán, gallego, francés, italiano e inglés (este, como mucho 4 000 conversaciones): una por árbol, siguiendo la respuesta mejor valorada | Apache 2.0 |
 
 El `test` de MentorES se deja fuera para evaluar.
 

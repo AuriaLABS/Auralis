@@ -36,11 +36,12 @@ class FetchSftTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)
-        names = ("DATA", "OUT_DIR", "OUT", "SOURCES_TSV", "REPORT", "CACHE", "EVAL_ES", "EVAL_C3A", "resolve", "download")
+        names = ("DATA", "OUT_DIR", "OUT", "OUT_MULTI", "SOURCES_TSV", "REPORT", "CACHE", "EVAL_ES", "EVAL_C3A", "resolve", "download")
         self.saved = {k: getattr(fetch, k) for k in names}
         fetch.DATA = root / "data"
         fetch.OUT_DIR = fetch.DATA / "sft"
         fetch.OUT = fetch.OUT_DIR / "c3a-es.jsonl"
+        fetch.OUT_MULTI = fetch.OUT_DIR / "c3a-multi.jsonl"
         fetch.SOURCES_TSV = fetch.OUT_DIR / "c3a-es-sources.tsv"
         fetch.REPORT = fetch.OUT_DIR / "c3a-es.txt"
         fetch.CACHE = root / "cache"
@@ -67,9 +68,25 @@ class FetchSftTest(unittest.TestCase):
             + json.dumps({"category": "summarization", "instruction": "Resume el texto.", "context": "El gato duerme.\nLuego come.", "response": "El gato duerme y come."}, ensure_ascii=False) + "\n"
             + json.dumps({"category": "open_qa", "instruction": "", "context": "", "response": "Nada"}) + "\n",
             encoding="utf-8")
-        files = {"oasst2": [("bertin-project/oasst2_es_instruct_hf", "r1", "data/train-00000-of-00001.parquet", 1, "")],
+        import gzip
+        tree = [
+            {"message_id": "r1", "parent_id": None, "role": "prompter", "lang": "gl", "text": "Ola, que tal?"},
+            {"message_id": "a1", "parent_id": "r1", "role": "assistant", "lang": "gl", "text": "Ben, grazas.", "rank": 1},
+            {"message_id": "a2", "parent_id": "r1", "role": "assistant", "lang": "gl", "text": "Moi ben, e ti?", "rank": 0},
+            {"message_id": "p2", "parent_id": "a2", "role": "prompter", "lang": "gl", "text": "Tamén ben."},
+            {"message_id": "r2", "parent_id": None, "role": "prompter", "lang": "ru", "text": "Привет"},
+            {"message_id": "a3", "parent_id": "r2", "role": "assistant", "lang": "ru", "text": "Привет!", "rank": 0},
+            {"message_id": "r3", "parent_id": None, "role": "prompter", "lang": "pt-BR", "text": "Bom dia"},
+            {"message_id": "a4", "parent_id": "r3", "role": "assistant", "lang": "pt-BR", "text": "Bom dia!", "rank": 0, "deleted": True},
+        ]
+        self.gz = root / "oasst2.jsonl.gz"
+        with gzip.open(self.gz, "wt", encoding="utf-8") as f:
+            for row in tree:
+                f.write(json.dumps(row, ensure_ascii=False) + "\n")
+        files = {"oasst2-multi": [("OpenAssistant/oasst2", "r3", "2023-11-05_oasst2_ready.messages.jsonl.gz", 1, "")],
+                 "oasst2": [("bertin-project/oasst2_es_instruct_hf", "r1", "data/train-00000-of-00001.parquet", 1, "")],
                  "mentor": [("projecte-aina/MentorES", "r2", "train.jsonl", 1, ""), ("projecte-aina/MentorES", "r2", "validation.jsonl", 1, "")]}
-        local = {"data/train-00000-of-00001.parquet": self.parquet, "train.jsonl": self.mentor, "validation.jsonl": root / "empty.jsonl"}
+        local = {"2023-11-05_oasst2_ready.messages.jsonl.gz": self.gz, "data/train-00000-of-00001.parquet": self.parquet, "train.jsonl": self.mentor, "validation.jsonl": root / "empty.jsonl"}
         (root / "empty.jsonl").write_text("", encoding="utf-8")
         fetch.resolve = lambda source, pins, refresh: files[source]
         fetch.download = lambda repo, revision, path, size, sha: local[path]
@@ -90,7 +107,12 @@ class FetchSftTest(unittest.TestCase):
         self.assertEqual(convs[1][-1]["content"], "París.\nEs grande.")
         self.assertEqual(convs[3][0]["content"], "Resume el texto.\n\nContexto: El gato duerme.\nLuego come.")
         self.assertIn("c3a-es.jsonl\tconversations=4", fetch.REPORT.read_text(encoding="utf-8"))
-        self.assertEqual(len(fetch.SOURCES_TSV.read_text(encoding="utf-8").splitlines()), 4)
+        self.assertEqual(len(fetch.SOURCES_TSV.read_text(encoding="utf-8").splitlines()), 5)
+        # oasst2 trees: Galician, best ranked reply, ends on the assistant;
+        # Russian is not a language of C3 and the Portuguese reply was deleted.
+        multi = [json.loads(l)["messages"] for l in fetch.OUT_MULTI.read_text(encoding="utf-8").splitlines()]
+        self.assertEqual(multi, [[m("user", "Ola, que tal?"), m("assistant", "Moi ben, e ti?")]])
+        self.assertEqual(stats["oasst2-multi"]["kept"], 1)
 
     def test_is_deterministic(self):
         self.run_build()

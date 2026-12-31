@@ -1,15 +1,20 @@
 #!/usr/bin/env python3
 """Conversaciones en español para C3a (auralis sft, docs/sft.md).
 
-Descarga dos conjuntos escritos por personas y publicados con licencia libre,
-en una revisión fijada, y escribe data/sft/c3a-es.jsonl en el formato de
-`auralis sft`:
+Descarga conjuntos escritos por personas y publicados con licencia libre,
+en una revisión fijada, y escribe en el formato de `auralis sft`
+data/sft/c3a-es.jsonl (español) y data/sft/c3a-multi.jsonl (las otras
+lenguas de C3):
 
 - OpenAssistant oasst2, subconjunto en español
   (bertin-project/oasst2_es_instruct_hf): Apache 2.0.
 - MentorES (projecte-aina/MentorES), instrucciones y respuestas escritas a
   mano: CC BY 4.0. Se usan train y validation; test se deja fuera para
   evaluar.
+- OpenAssistant oasst2 original (OpenAssistant/oasst2), solo portugués,
+  catalán, gallego, francés, italiano e inglés (este, como mucho 4 000): una
+  conversación por árbol, con la respuesta mejor valorada en cada turno.
+  Apache 2.0.
 
 Uso:
     python3 scripts/fetch_sft_es.py [--refresh] [--max-chars N]
@@ -45,6 +50,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DATA = ROOT / "data"
 OUT_DIR = DATA / "sft"
 OUT = OUT_DIR / "c3a-es.jsonl"
+OUT_MULTI = OUT_DIR / "c3a-multi.jsonl"
 SOURCES_TSV = OUT_DIR / "c3a-es-sources.tsv"
 REPORT = OUT_DIR / "c3a-es.txt"
 CACHE = DATA / "sft-cache"
@@ -63,7 +69,19 @@ SOURCES = {
         "files": ["train.jsonl", "validation.jsonl"],
         "license": "CC BY 4.0 (MentorES, Projecte AINA)",
     },
+    # The other languages of C3, from the original release (the Spanish part
+    # comes from bertin-project above): one best path per conversation tree.
+    "oasst2-multi": {
+        "repo": "OpenAssistant/oasst2",
+        "files": ["2023-11-05_oasst2_ready.messages.jsonl.gz"],
+        "license": "Apache 2.0 (OpenAssistant oasst2: pt, ca, gl, fr, it y en)",
+        "output": "multi",
+    },
 }
+# Languages of C3 besides Spanish, as oasst2 tags them; English is capped so
+# that it does not outweigh the rest.
+MULTI_LANGS = {"pt-BR": "pt", "pt": "pt", "ca": "ca", "gl": "gl", "fr": "fr", "it": "it", "en": "en"}
+MULTI_CAP = {"en": 4000}
 
 OTHER_MODEL = re.compile(
     r"open ?assistant|laion|chat ?gpt|openai|gpt-?[34]|\bllama\b|\bbard\b|modelo de lenguaje entrenado por",
@@ -192,7 +210,44 @@ def mentor_rows(path):
             yield [{"role": "user", "content": user}, {"role": "assistant", "content": response}]
 
 
-READERS = {"oasst2": oasst_rows, "mentor": mentor_rows}
+def oasst_tree_rows(path):
+    """One conversation per message tree of oasst2: from the root, the best
+    ranked reply of the assistant and the first follow-up of the user,
+    until the tree ends; ends on an assistant reply. Yields (lang, msgs)
+    in a fixed order (by tree id hash), capped per language."""
+    import gzip
+
+    nodes, children = {}, {}
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        for line in f:
+            m = json.loads(line)
+            if m.get("deleted") or m.get("review_result") is False:
+                continue
+            nodes[m["message_id"]] = m
+            children.setdefault(m.get("parent_id"), []).append(m)
+    order = lambda m: (m.get("rank") if m.get("rank") is not None else 1e9, m.get("created_date") or "", m["message_id"])
+    roots = [m for m in children.get(None, []) if m.get("role") == "prompter" and m.get("lang") in MULTI_LANGS]
+    roots.sort(key=lambda m: hashlib.sha256(m["message_id"].encode()).hexdigest())
+    taken = {}
+    for root in roots:
+        lang = MULTI_LANGS[root["lang"]]
+        if taken.get(lang, 0) >= MULTI_CAP.get(lang, 10 ** 9):
+            continue
+        msgs, node = [], root
+        while node is not None:
+            role = "user" if node["role"] == "prompter" else "assistant"
+            msgs.append({"role": role, "content": clean(node.get("text"))})
+            kids = sorted(children.get(node["message_id"], []), key=order)
+            node = kids[0] if kids else None
+        while msgs and msgs[-1]["role"] != "assistant":
+            msgs.pop()
+        if msgs:
+            taken[lang] = taken.get(lang, 0) + 1
+            yield lang, msgs
+
+
+READERS = {"oasst2": oasst_rows, "mentor": mentor_rows,
+           "oasst2-multi": lambda p: (m for _, m in oasst_tree_rows(p))}
 
 
 def valid(msgs):
@@ -235,9 +290,12 @@ def eval_prompts():
 def build(args):
     pins = read_pins()
     prompts = eval_prompts()
-    seen = set()
-    rows, used, stats = [], [], {}
+    seen = {"es": set(), "multi": set()}
+    outputs = {"es": [], "multi": []}
+    used, stats = [], {}
     for source in SOURCES:
+        group = SOURCES[source].get("output", "es")
+        rows = outputs[group]
         files = resolve(source, pins, args.refresh)
         s = stats.setdefault(source, {"read": 0, "kept": 0, "invalid": 0, "long": 0, "dup": 0, "eval": 0, "identity": 0})
         for repo, revision, path, size, sha in files:
@@ -259,25 +317,29 @@ def build(args):
                 if any(p in k for p in prompts):
                     s["eval"] += 1
                     continue
-                if k in seen:
+                if k in seen[group]:
                     s["dup"] += 1
                     continue
-                seen.add(k)
+                seen[group].add(k)
                 s["kept"] += 1
                 rows.append(json.dumps({"messages": msgs}, ensure_ascii=False, sort_keys=True))
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    OUT.write_text("".join(r + "\n" for r in rows), encoding="utf-8")
+    files = {"es": OUT, "multi": OUT_MULTI}
+    for group, path in files.items():
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(r + "\n" for r in outputs[group]))
     with open(SOURCES_TSV, "w", encoding="utf-8") as f:
         f.write("# source\trepo\trevision\tpath\tbytes\tsha256\n")
         for u in used:
             f.write("\t".join(str(x) for x in u) + "\n")
-    lines = [f"c3a-es.jsonl\tconversations={len(rows)}\tbytes={OUT.stat().st_size}\tsha256={sha256_file(OUT)}"]
+    lines = [f"{path.name}\tconversations={len(outputs[g])}\tbytes={path.stat().st_size}\tsha256={sha256_file(path)}"
+             for g, path in files.items()]
     for source, s in stats.items():
         lines.append(f"{source}\t" + "\t".join(f"{k}={v}" for k, v in s.items()) + f"\tlicense={SOURCES[source]['license']}")
     REPORT.write_text("\n".join(lines) + "\n", encoding="utf-8")
     for line in lines:
         log(line.replace("\t", " "))
-    return rows, stats
+    return outputs["es"] + outputs["multi"], stats
 
 
 def main():
