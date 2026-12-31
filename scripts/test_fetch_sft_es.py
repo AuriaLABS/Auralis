@@ -83,10 +83,21 @@ class FetchSftTest(unittest.TestCase):
         with gzip.open(self.gz, "wt", encoding="utf-8") as f:
             for row in tree:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
-        files = {"oasst2-multi": [("OpenAssistant/oasst2", "r3", "2023-11-05_oasst2_ready.messages.jsonl.gz", 1, "")],
+        self.aya = root / "aya.parquet"
+        pq.write_table(pa.table({"inputs": ["¿Qué es la lluvia?", "O que é a chuva?", "What is rain?", "Что такое дождь?"],
+                                 "targets": ["Agua que cae de las nubes.", "Água que cai das nuvens.", "Water falling from clouds.", "Вода."],
+                                 "language_code": ["spa", "por", "eng", "rus"]}), self.aya)
+        self.dolly = root / "dolly.parquet"
+        pq.write_table(pa.table({"instruction": ["Resume el texto.", ""], "context": ["El sol calienta.", ""], "response": ["Calor del sol.", "x"]}), self.dolly)
+        files = {"aya": [("CohereForAI/aya_dataset", "r4", "data/train-00000-of-00001.parquet#aya", 1, "")],
+                 "aya-multi": [("CohereForAI/aya_dataset", "r4", "data/train-00000-of-00001.parquet#aya", 1, "")],
+                 "dolly-es": [("argilla/dolly", "r5", "dolly-es", 1, "")],
+                 "dolly-fr": [("argilla/dolly", "r5", "dolly-fr", 1, "")],
+                 "oasst2-multi": [("OpenAssistant/oasst2", "r3", "2023-11-05_oasst2_ready.messages.jsonl.gz", 1, "")],
                  "oasst2": [("bertin-project/oasst2_es_instruct_hf", "r1", "data/train-00000-of-00001.parquet", 1, "")],
                  "mentor": [("projecte-aina/MentorES", "r2", "train.jsonl", 1, ""), ("projecte-aina/MentorES", "r2", "validation.jsonl", 1, "")]}
-        local = {"2023-11-05_oasst2_ready.messages.jsonl.gz": self.gz, "data/train-00000-of-00001.parquet": self.parquet, "train.jsonl": self.mentor, "validation.jsonl": root / "empty.jsonl"}
+        local = {"data/train-00000-of-00001.parquet#aya": self.aya, "dolly-es": self.dolly, "dolly-fr": self.dolly,
+                 "2023-11-05_oasst2_ready.messages.jsonl.gz": self.gz, "data/train-00000-of-00001.parquet": self.parquet, "train.jsonl": self.mentor, "validation.jsonl": root / "empty.jsonl"}
         (root / "empty.jsonl").write_text("", encoding="utf-8")
         fetch.resolve = lambda source, pins, refresh: files[source]
         fetch.download = lambda repo, revision, path, size, sha: local[path]
@@ -106,12 +117,17 @@ class FetchSftTest(unittest.TestCase):
         convs = [json.loads(r)["messages"] for r in rows]
         self.assertEqual(convs[1][-1]["content"], "París.\nEs grande.")
         self.assertEqual(convs[3][0]["content"], "Resume el texto.\n\nContexto: El gato duerme.\nLuego come.")
-        self.assertIn("c3a-es.jsonl\tconversations=4", fetch.REPORT.read_text(encoding="utf-8"))
-        self.assertEqual(len(fetch.SOURCES_TSV.read_text(encoding="utf-8").splitlines()), 5)
+        self.assertEqual(stats["aya"]["kept"], 1)
+        self.assertEqual(stats["aya-multi"]["kept"], 2)
+        self.assertEqual(stats["dolly-es"]["kept"], 1)
+        self.assertIn("c3a-es.jsonl\tconversations=6", fetch.REPORT.read_text(encoding="utf-8"))
+        self.assertEqual(len(fetch.SOURCES_TSV.read_text(encoding="utf-8").splitlines()), 9)
         # oasst2 trees: Galician, best ranked reply, ends on the assistant;
         # Russian is not a language of C3 and the Portuguese reply was deleted.
         multi = [json.loads(l)["messages"] for l in fetch.OUT_MULTI.read_text(encoding="utf-8").splitlines()]
-        self.assertEqual(multi, [[m("user", "Ola, que tal?"), m("assistant", "Moi ben, e ti?")]])
+        self.assertIn([m("user", "Ola, que tal?"), m("assistant", "Moi ben, e ti?")], multi)
+        self.assertIn([m("user", "O que é a chuva?"), m("assistant", "Água que cai das nuvens.")], multi)
+        self.assertEqual(len(multi), 4)  # aya pt + en, dolly fr, oasst gl
         self.assertEqual(stats["oasst2-multi"]["kept"], 1)
 
     def test_is_deterministic(self):
@@ -130,7 +146,7 @@ class FetchSftTest(unittest.TestCase):
         out = subprocess.run([str(bin_path), "sft", "base.bin", str(fetch.OUT), "--out", "a.bin", "--steps", "2", "--eval-fraction", "0"],
                              cwd=work, env=env, capture_output=True, text=True)
         self.assertEqual(out.returncode, 0, out.stderr)
-        self.assertIn("conversations=4", out.stdout)
+        self.assertIn("conversations=6", out.stdout)
 
 
 if __name__ == "__main__":

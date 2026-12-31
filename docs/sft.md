@@ -57,6 +57,8 @@ otras lenguas de C3) con conjuntos escritos por personas:
 | --- | --- | --- |
 | `bertin-project/oasst2_es_instruct_hf` | Conversaciones de OpenAssistant oasst2 en español, de varios turnos | Apache 2.0 |
 | `projecte-aina/MentorES` | Unas 10 000 instrucciones con su respuesta, train y validation | CC BY 4.0 |
+| `CohereForAI/aya_dataset` | Instrucciones y respuestas escritas por personas: español, portugués, catalán, gallego, francés, italiano e inglés (este, como mucho 4 000) | Apache 2.0 |
+| `argilla/databricks-dolly-15k-curated-multilingual` | Dolly 15k (escrito por personas en inglés) traducido al español y al francés | CC BY-SA 3.0 |
 | `OpenAssistant/oasst2` | El original. Solo portugués, catalán, gallego, francés, italiano e inglés (este, como mucho 4 000 conversaciones): una por árbol, siguiendo la respuesta mejor valorada | Apache 2.0 |
 
 El `test` de MentorES se deja fuera para evaluar.
@@ -73,6 +75,25 @@ El `test` de MentorES se deja fuera para evaluar.
     ChatGPT…).
 - **Requisitos:** pyarrow. Se ejecuta en una máquina con acceso a Hugging
   Face.
+
+### Tareas sobre textos del corpus: `scripts/make_sft_from_corpus.py`
+
+Escribe `data/sft/c3a-corpus.jsonl` a partir de los textos de C2
+(`data/c2`: Wikipedia en español y FineWeb-2), sin red. Con los 60 primeros
+shards salen unas 80 000 conversaciones. Cada una pide una tarea sobre un
+texto que va en el propio mensaje, y la respuesta sale del texto:
+
+- los títulos de sus apartados;
+- los años que menciona, en dos turnos: primero cuáles y después cuántos;
+- copiar la frase que menciona un año;
+- la primera frase;
+- de qué trata (solo con definiciones del tipo «X es…»);
+- cuántos párrafos tiene;
+- escribir el párrafo siguiente.
+
+Así C3a aprende a trabajar con un texto largo que le dan, no solo a
+responder de memoria. Los shards del final (la validación y el test de C2)
+no se usan, y las tareas más fáciles tienen un tope para que no dominen.
 
 ### Conversaciones sintéticas: `scripts/make_sft_synthetic.py`
 
@@ -104,7 +125,7 @@ genera.
 Se mezclan con las reales separando los ficheros por comas:
 
 ```
-auralis sft c3.bin data/sft/c3a-es.jsonl,data/sft/c3a-sinteticas.jsonl --out c3a.bin --device gpu
+auralis sft c3.bin data/sft/c3a-es.jsonl,data/sft/c3a-multi.jsonl,data/sft/c3a-corpus.jsonl,data/sft/c3a-sinteticas.jsonl --out c3a.bin --device gpu
 ```
 
 ## Uso

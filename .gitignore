@@ -16,3 +16,5 @@ __pycache__/
 *.pyc
 data/sft-cache/
 data/sft/c3a-es.jsonl
+data/sft/c3a-multi.jsonl
+data/sft/c3a-corpus.jsonl
