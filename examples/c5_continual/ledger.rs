@@ -13,6 +13,7 @@ pub struct Entry {
     pub name: String,
     pub answer: String,
     pub round: usize,
+    pub corrected: bool,
 }
 
 pub struct Ledger {
@@ -50,7 +51,7 @@ impl Ledger {
             }
             body.push_str(&format!("{name}\t{}\t{answer}\n", previous.unwrap_or("-")));
             entries.insert(name.into(), Entry {
-                name: name.into(), answer: answer.into(), round: self.next,
+                name: name.into(), answer: answer.into(), round: self.next, corrected: previous.is_some(),
             });
         }
         // FNV-1a detects accidental corruption, including valid-looking edits.
@@ -130,6 +131,8 @@ mod tests {
         let saved = Ledger::load(&l.dir).unwrap();
         let rows: Vec<_> = saved.active().map(|e| (e.name.as_str(), e.answer.as_str(), e.round)).collect();
         assert_eq!(rows, [("Luma", "Y", 1), ("Naro", "G", 0)]);
+        assert_eq!(saved.active().filter(|e| e.corrected).count(), 1);
+        assert!(saved.active().find(|e| e.name == "Luma").unwrap().corrected);
         assert_eq!(fs::read(l.dir.join("0.tsv")).unwrap(), first);
         fs::remove_dir_all(l.dir).unwrap();
     }

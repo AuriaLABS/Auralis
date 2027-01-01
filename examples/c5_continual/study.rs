@@ -2,6 +2,8 @@
 //! Only a fresh directory, a locally built executable and synthetic data.
 use super::ledger::{Entry, Ledger};
 use super::metrics::{compare, Score};
+use super::recall::Recall;
+use super::selection::{self, Policy};
 use auralis::byte_bpe::ByteBpe;
 use auralis::checkpoint;
 use auralis::model::{Config, Gpt};
@@ -90,10 +92,10 @@ fn train(
     Ok(())
 }
 
-fn probe(gpt: &Gpt, tok: &AnyTok, name: &str, answer: &str) -> Result<(Score, String)> {
-    // Card 5 is held out. The association is known to the corresponding
-    // lesson: this measures recall under a small prompt change, not reasoning.
-    let prompt = format!("{}{}\n{}", sft::USER, question(name, 5), sft::ASSISTANT);
+fn prompt_loss(
+    gpt: &Gpt, tok: &AnyTok, name: &str, answer: &str, card: u8,
+) -> Result<(String, f64)> {
+    let prompt = format!("{}{}\n{}", sft::USER, question(name, card), sft::ASSISTANT);
     let mut tokens = tok.encode(&prompt);
     let label = tok.encode(answer);
     if tokens.len() + 12 > gpt.cfg.block
@@ -110,8 +112,30 @@ fn probe(gpt: &Gpt, tok: &AnyTok, name: &str, answer: &str) -> Result<(Score, St
     tokens.push(label[0]);
     weights.push(1.0);
     let nll = sft::eval_loss(gpt, &[Sample { tokens, weights }]) as f64;
+    Ok((prompt, nll))
+}
+
+fn probe(gpt: &Gpt, tok: &AnyTok, name: &str, answer: &str) -> Result<(Score, String)> {
+    // Only the evaluator sees card 5, never the rehearsal selector.
+    let (prompt, nll) = prompt_loss(gpt, tok, name, answer, 5)?;
     let reply = greedy_reply(gpt, tok, &prompt, 12)?;
     Ok((Score { id: name.into(), correct: reply == answer, nll }, reply))
+}
+
+/// Read only the final index. This command never loads a model.
+pub fn lookup(dir: &Path, name: &str) -> Result<String> {
+    if name.is_empty() || name.len() > 64 || !name.bytes().all(|b| b.is_ascii_alphabetic()) {
+        return Err("expected a short ASCII lesson name".into());
+    }
+    let snapshot = ROUNDS.len() - 1;
+    let index = Recall::open(dir, snapshot)?;
+    Ok(match index.lookup(name)? {
+        Some(hit) => format!(
+            "source=memory name={name} answer={} snapshot={snapshot} round={} id={}",
+            hit.answer, hit.round, hit.id
+        ),
+        None => format!("source=none name={name} snapshot={snapshot}"),
+    })
 }
 
 struct Evaluation {
@@ -166,6 +190,34 @@ impl Evaluation {
     fn hit(&self, name: &str) -> Result<bool> {
         Ok(self.all().find(|s| s.id == name).ok_or("missing probe")?.correct)
     }
+
+    // Query every key independently of the model's success. Compare with
+    // the original fixtures, including the round that supplied the value.
+    fn check_recall(&self, dir: &Path, round: usize) -> Result<(usize, usize)> {
+        let index = Recall::open(dir, round)?;
+        for unknown in ["Lum", "luma", "LumaX"] {
+            if index.lookup(unknown)?.is_some() {
+                return Err("unexpected memory hit".into());
+            }
+        }
+        let mut hits = 0;
+        let mut rescued = 0;
+        for item in self.all() {
+            let (origin, value) = ROUNDS[..=round].iter().enumerate().rev()
+                .find_map(|(i, facts)| facts.iter().find(|f| f.0 == item.id.as_str())
+                    .map(|f| (i, f.2)))
+                .ok_or("unrecognized probe")?;
+            if let Some(hit) = index.lookup(&item.id)? {
+                if hit.round == origin && hit.answer == value {
+                    hits += 1;
+                    if !item.correct {
+                        rescued += 1;
+                    }
+                }
+            }
+        }
+        Ok((hits, rescued))
+    }
 }
 
 struct Arm {
@@ -191,9 +243,32 @@ impl Arm {
         let mode = self.name;
         let file = format!("{mode}-{round}.bin");
         let delta = format!("update-{round}.jsonl");
+        let mut picked = String::from("-");
         let dataset = match mode {
             "new_only" => delta,
             "replay" => format!("{delta},retained-{round}.jsonl"),
+            "selective" | "uniform" => {
+                // Choose from the active, unchanged lessons *before* probing
+                // either model. Use a separate RNG for the uniform control.
+                let policy = if mode == "selective" {
+                    Policy::Selective
+                } else {
+                    Policy::Uniform(seed.wrapping_add(round as u64 * 7001))
+                };
+                let (gpt, tok) = checkpoint::load(dir.join(&self.parent))?;
+                let prior = ledger.active().filter(|e| e.round < round);
+                let chosen = selection::choose(prior, policy, |entry| {
+                    let mut sum = 0.0;
+                    for card in 1..=4 {
+                        sum += prompt_loss(&gpt, &tok, &entry.name, &entry.answer, card)?.1;
+                    }
+                    Ok(sum / 4.0)
+                })?;
+                picked = chosen.iter().map(|e| e.name.as_str()).collect::<Vec<_>>().join(",");
+                let part = format!("{mode}-{round}.jsonl");
+                fs::write(dir.join(&part), lessons(chosen.into_iter()))?;
+                format!("{delta},{part}")
+            }
             "withheld" if round == 4 => format!("{delta},without-luma.jsonl"),
             _ => return Err("unsupported experiment arm".into()),
         };
@@ -208,13 +283,14 @@ impl Arm {
         let luma = after.hit("Luma")?;
         let total = after.all().count();
         let hits = after.all().filter(|s| s.correct).count();
+        let (memory, rescued) = after.check_recall(dir, round)?;
         let correction_ok = round != 3 || (old_r && !still_r && luma);
         // Keep trajectories for analysis even after a failure. A later
         // recovery cannot turn a broken chain into a clean one.
         self.clean &= d.eligible && correction_ok && hits == total
             && correct(&before.old) == before.old.len();
         let line = format!(
-            "c5 | seed={seed} mode={mode} round={round} parent={} old={}->{} update={}->{} total={hits}/{total} lost={} gained={} update_nll={:.5}->{:.5} luma_r={old_r}->{still_r} luma_current={luma} review={}\n",
+            "c5 | seed={seed} mode={mode} round={round} parent={} old={}->{} update={}->{} total={hits}/{total} lost={} gained={} update_nll={:.5}->{:.5} luma_r={old_r}->{still_r} luma_current={luma} picked={picked} memory={memory}/{total} rescued={rescued} review={}\n",
             self.parent, correct(&before.old), correct(&after.old), correct(&before.new),
             correct(&after.new), d.lost, d.gained, mean_loss(&before.new),
             mean_loss(&after.new), self.clean
@@ -234,7 +310,9 @@ fn experiment(binary: &Path, dir: &Path, seed: u64) -> Result<String> {
     checkpoint::save(dir.join("init.bin"), &initial, &tok)?;
     let memory = dir.join("memory");
     let mut ledger = Ledger::create(&memory)?;
-    let mut arms = [Arm::new("new_only"), Arm::new("replay")];
+    let mut arms = [
+        Arm::new("new_only"), Arm::new("replay"), Arm::new("selective"), Arm::new("uniform"),
+    ];
     let mut details = String::from("round\tmodel\tgroup\tid\ttarget\tcorrect\tanswer_nll\n");
     let mut summary = String::new();
     for (round, updates) in ROUNDS.iter().enumerate() {
@@ -243,6 +321,7 @@ fn experiment(binary: &Path, dir: &Path, seed: u64) -> Result<String> {
         if ledger.active().filter(|e| e.round == round).count() != updates.len() {
             return Err("missing or incomplete memory round".into());
         }
+        Recall::save(dir, round, &ledger)?;
         let delta = format!("update-{round}.jsonl");
         fs::write(dir.join(&delta), lessons(ledger.active().filter(|e| e.round == round)))?;
         if round == 0 {
