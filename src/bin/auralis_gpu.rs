@@ -30,14 +30,16 @@ fn main() -> ExitCode {
         i.driver,
         i.max_storage_buffer_bytes >> 20
     );
+    println!("gpu | {}", i.extras);
     match cmd.as_str() {
         "info" => ExitCode::SUCCESS,
         "bench" => bench(&ctx),
         "train-bench" => train_bench(&ctx),
         "c2-bench" => c2_bench(&ctx),
+        "matmul-ab" => matmul_ab(&ctx),
         "check-train" => check_train(),
         other => {
-            eprintln!("uso: auralis-gpu info | bench | train-bench [batch] | c2-bench [batch...] | check-train VOCAB [tied] [pasos]  (recibido {other:?})");
+            eprintln!("uso: auralis-gpu info | bench | train-bench [batch] | c2-bench [batch...] | matmul-ab [batch] | check-train VOCAB [tied] [pasos]  (recibido {other:?})");
             ExitCode::from(2)
         }
     }
@@ -550,4 +552,109 @@ fn check_train() -> ExitCode {
     let ok = worst <= 1e-3 && diff <= 1e-3 * scale;
     println!("check | peor pérdida relativa {worst:.1e}; peor peso {diff:.2e} (escala {scale:.3}); coincide={ok}");
     if ok { ExitCode::SUCCESS } else { ExitCode::from(1) }
+}
+
+/// `matmul-ab [batch]`: `matmul_big`, `matmul_big_pf` and `matmul_big_direct`
+/// on one step of the model in `AURALIS_C2_SHAPE` (C3 by default:
+/// 32000,1024,16,24,1024,4096, batch 8). One trainer at a time, so a model
+/// that fills the GPU fits: the same bits as `matmul_big`, then the time of
+/// the 128×128 products and of the step, best of three alternating rounds.
+fn matmul_ab(ctx: &GpuContext) -> ExitCode {
+    use auralis::gpu_train::GpuTrainerOptions;
+    let mut cfg = Config { vocab: 32_000, n_embd: 1024, n_head: 16, n_layer: 24, block: 1024, n_ff: 4096 };
+    if let Ok(shape) = std::env::var("AURALIS_C2_SHAPE") {
+        let v: Vec<usize> = shape.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if v.len() != 6 {
+            eprintln!("AURALIS_C2_SHAPE: se esperaban 6 números");
+            return ExitCode::from(2);
+        }
+        cfg = Config { vocab: v[0], n_embd: v[1], n_head: v[2], n_layer: v[3], block: v[4], n_ff: v[5] };
+    }
+    let batch: usize = std::env::args().nth(2).and_then(|b| b.parse().ok()).unwrap_or(8);
+    let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(42));
+    let params = gpt.collect_params().len();
+    println!(
+        "ab | modelo {}x{} ctx{} vocab{} ({:.1} M parámetros), batch {batch}",
+        cfg.n_layer, cfg.n_embd, cfg.block, cfg.vocab, params as f64 / 1e6
+    );
+    let tokens: Vec<usize> = (0..(cfg.block + 1) * batch).map(|i| (i * 7919 + i / 13) % cfg.vocab).collect();
+    let inputs: Vec<Vec<usize>> = (0..batch).map(|b| tokens[b * (cfg.block + 1)..b * (cfg.block + 1) + cfg.block].to_vec()).collect();
+    let targets: Vec<Vec<usize>> = (0..batch).map(|b| tokens[b * (cfg.block + 1) + 1..(b + 1) * (cfg.block + 1)].to_vec()).collect();
+    let names = ["matmul_big", "matmul_big_pf", "matmul_big_direct"];
+    let trainer = |k: usize| {
+        let options = GpuTrainerOptions { matmul_prefetch: k == 1, matmul_direct: k == 2, ..Default::default() };
+        let t = GpuTrainer::with_options(ctx, &gpt, batch, cfg.block, options);
+        if let Err(e) = &t {
+            println!("ab | {}: {e}", names[k]);
+        }
+        t.ok()
+    };
+    let release = || {
+        let _ = ctx.device().poll(wgpu::PollType::wait_indefinitely());
+    };
+    // Bits: every variant against matmul_big, one trainer alive at a time.
+    let mut reference: Option<(f32, Vec<f32>)> = None;
+    for k in 0..names.len() {
+        let Some(t) = trainer(k) else { return ExitCode::from(3) };
+        match t.loss_and_grads(&inputs, &targets) {
+            Ok((loss, grads)) => match &reference {
+                None => {
+                    println!("ab | {}: pérdida {loss:.4}", names[k]);
+                    reference = Some((loss, grads));
+                }
+                Some((l0, g0)) => {
+                    let same = loss.to_bits() == l0.to_bits() && grads.iter().zip(g0).all(|(a, b)| a.to_bits() == b.to_bits());
+                    println!("ab | {}: mismos bits que matmul_big = {same}", names[k]);
+                }
+            },
+            Err(e) => {
+                println!("ab | {}: {e}", names[k]);
+                return ExitCode::from(3);
+            }
+        }
+        drop(t);
+        release();
+    }
+    drop(reference);
+    // Time: best of three alternating rounds.
+    let mut best = vec![[f64::INFINITY; 2]; names.len()];
+    for round in 0..3 {
+        for k in 0..names.len() {
+            let Some(t) = trainer(k) else { return ExitCode::from(3) };
+            match t.profile_kernels(&inputs, &targets, 2) {
+                Ok((per, _)) => {
+                    let big: f64 = per.iter().filter(|e| e.0.starts_with("matmul_big")).map(|e| e.1).sum();
+                    let total: f64 = per.iter().map(|e| e.1).sum();
+                    best[k][0] = best[k][0].min(big);
+                    best[k][1] = best[k][1].min(total);
+                    if round == 0 && k == 0 {
+                        for (name, secs, n, f) in per.iter().take(8) {
+                            let extra = if *f > 0.0 { format!(", {:.0} GFLOP/s", f / secs / 1e9) } else { String::new() };
+                            println!(
+                                "ab | perfil {name:<18} {:>8.1} ms {:>5.1} %  ({n} dispatches{extra})",
+                                secs * 1000.0,
+                                100.0 * secs / total
+                            );
+                        }
+                    }
+                }
+                Err(e) => {
+                    println!("ab | {}: {e}", names[k]);
+                    return ExitCode::from(3);
+                }
+            }
+            drop(t);
+            release();
+        }
+    }
+    for (k, name) in names.iter().enumerate() {
+        println!(
+            "ab | {name:<18} productos de 128×128 {:>8.1} ms, paso {:>8.1} ms ({:.0} tok/s, {:+.1} %)",
+            best[k][0] * 1000.0,
+            best[k][1] * 1000.0,
+            (batch * cfg.block) as f64 / best[k][1],
+            100.0 * (best[k][1] / best[0][1] - 1.0)
+        );
+    }
+    ExitCode::SUCCESS
 }

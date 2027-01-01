@@ -229,6 +229,28 @@ los bits y mide, en tres rondas alternas, el tiempo de los productos de
 128×128 y del paso con cada kernel. En lavapipe (CPU) solo sirve para ver
 que funciona; la medida que decide es la de la RTX 3060, con la GPU libre.
 
+### Lecturas directas en `matmul_big` (`matmul_big_direct`, por medir)
+
+Todas las lecturas de los kernels pasan por `ld`, que elige entre los siete
+buffers con un `switch` en cada elemento, y `matmul_big` además comprueba la
+disposición (normal o traspuesta) y los bordes en cada uno.
+`matmul_big_direct` lee como `matmul_big_pf` (el siguiente bloque mientras
+multiplica el actual), pero en los tiles enteros elige el buffer y la
+disposición una vez por tile y lee con pasos fijos directamente del buffer.
+La memoria compartida recibe los mismos valores en los mismos sitios y cada
+celda suma lo mismo en el mismo orden: **los mismos bits** que `matmul_big`
+(`direct_matmul_gives_the_same_bits`, también con los tensores repartidos
+en varios buffers). Se puede cambiar a mitad de un entrenamiento sin alterar
+nada.
+
+`AURALIS_GPU_MATMUL=direct` lo enciende (`pf` = lectura anticipada, `big` =
+el kernel de siempre). `auralis-gpu matmul-ab [batch]` compara los tres en un
+paso del modelo de `AURALIS_C2_SHAPE` (por defecto C3, batch 8), con un solo
+entrenador vivo cada vez para que quepa: comprueba los bits y da el tiempo de
+los productos de 128×128 y del paso. `auralis-gpu info` dice además si el
+adaptador tiene `shader_f16`, subgrupos y qué configuraciones de «cooperative
+matrix» (tensor cores) ofrece.
+
 ## Entrenar en GPU: `AURALIS_DEVICE=gpu`
 
 `train` y `train-fresh` calculan el gradiente de cada microbatch en la GPU si
