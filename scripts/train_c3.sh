@@ -10,15 +10,18 @@
 # Needs data/c2-multi-32k.dataset (the shards of c2-multi):
 #   python3 scripts/fetch_c2m_corpus.py --manifest-only --name c2-multi-32k \
 #       --tokenizer bytebpe --bpe-merges 32000
-# Measured on an RTX 3060 (docs/gpu.md): batch 2 at context 1 024 runs at
-# ~800 tok/s in 6.6 GB with recomputed activations: one pass over c2-multi
-# (~1 800 M tokens) takes about four weeks.
+# Batch 8 (16 384 tokens per step) and lr 1.5e-4. The first run (seed
+# 333111, batch 2, lr 3e-4) reached its best loss around step 13 000 and then
+# diverged: gradient norms up to 500, validation worse at 20 000 than at
+# 10 000. Parameters and Adam take 5.9 GB; with recomputed activations batch 8
+# fits in the 12 GB of an RTX 3060. One pass over c2-multi (~1 900 M tokens)
+# is ~117 000 steps, about four weeks.
 # Everything else is scripts/train_c2.sh (dry run, segments, resume).
 set -euo pipefail
 cd "$(dirname "$0")/.."
-SEED=${1:-333111}
+SEED=${1:-333112}
 OUT=${2:-runs/c3}
 arch=$(mktemp)
 printf 'auralis_architecture=5\nn_embd=1024\nn_head=16\nn_kv_head=16\nattention_window=0\nn_layer=24\nblock=1024\nn_ff=4096\nnormalization=layernorm\nposition=learned_absolute\n' > "$arch"
-DATASET=${DATASET:-data/c2-multi-32k.dataset} ARCH=$arch CTX=1024 BATCH=${BATCH:-2} LR=${LR:-0.0003} \
+DATASET=${DATASET:-data/c2-multi-32k.dataset} ARCH=$arch CTX=1024 BATCH=${BATCH:-8} LR=${LR:-0.00015} \
   exec scripts/train_c2.sh "$SEED" "$OUT"
