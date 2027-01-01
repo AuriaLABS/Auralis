@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Afinado con conversaciones (sft, json)
-        run: cargo test --release --lib -- sft:: json::
+        run: "cargo test --release --lib -- sft:: json::"
       - name: auralis sft con los ejemplos
         run: |
           cargo build --release
