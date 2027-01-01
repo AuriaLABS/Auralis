@@ -9,6 +9,8 @@ license = "AGPL-3.0-only"
 
 [features]
 default = []
+# ECA-0 experimental trusted-host contracts; disabled by default.
+eca = []
 alloc-profile = []
 gpu = ["dep:wgpu", "dep:pollster", "dep:bytemuck"]
 # D1: real TCP transport with Noise (ADR 0003, docs/net.md).

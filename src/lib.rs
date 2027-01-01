@@ -128,3 +128,6 @@ pub mod tool_protocol;
 pub mod tool_provider;
 pub mod tool_registry;
 pub mod training;
+
+#[cfg(feature = "eca")]
+pub mod eca;
