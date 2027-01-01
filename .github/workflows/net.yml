@@ -13,7 +13,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Collectives por TCP cifrado (localhost)
-        run: cargo test --release --features net --test net --lib net::
+        run: |
+          cargo test --release --features net --test net
+          cargo test --release --features net --lib net::
       - name: DiLoCo con dos nodos (localhost)
         run: |
           cargo build --release --features net
