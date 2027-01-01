@@ -28,7 +28,7 @@ jobs:
         run: cargo test --locked --lib --features eca
 
       - name: ECA contracts
-        run: cargo test --locked --features eca --test eca_contract --test eca_read_context --test eca_meta_contract
+        run: cargo test --locked --features eca --test eca_contract --test eca_read_context --test eca_meta_contract --test eca_selective_contract
 
       - name: Compile synthetic experiment examples (no training)
-        run: cargo check --locked --features eca --example eca1_toy --example eca2_toy
+        run: cargo check --locked --features eca --example eca1_toy --example eca2_toy --example eca21_toy
