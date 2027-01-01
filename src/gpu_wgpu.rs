@@ -78,6 +78,10 @@ pub struct GpuInfo {
     pub device_type: String,
     pub driver: String,
     pub max_storage_buffer_bytes: u64,
+    /// Shader features that faster kernels could use, as the adapter
+    /// reports them: `shader_f16`, `subgroup` and the cooperative matrix
+    /// (tensor core) configurations, `MxNxK ab->cr`. Only reported.
+    pub extras: String,
 }
 
 impl GpuInfo {
@@ -221,6 +225,23 @@ impl GpuContext {
             device_type: format!("{:?}", ai.device_type),
             driver: format!("{} {}", ai.driver, ai.driver_info).trim().to_string(),
             max_storage_buffer_bytes: adapter.limits().max_storage_buffer_binding_size as u64,
+            extras: {
+                let f = adapter.features();
+                let mut e = vec![
+                    format!("shader_f16={}", f.contains(wgpu::Features::SHADER_F16)),
+                    format!("subgroup={}", f.contains(wgpu::Features::SUBGROUP)),
+                ];
+                let coop: Vec<String> = adapter
+                    .cooperative_matrix_properties()
+                    .iter()
+                    .map(|p| format!("{}x{}x{} {:?}->{:?}", p.m_size, p.n_size, p.k_size, p.ab_type, p.cr_type))
+                    .collect();
+                e.push(format!(
+                    "cooperative_matrix={}",
+                    if coop.is_empty() { "ninguna".to_string() } else { coop.join(",") }
+                ));
+                e.join(" ")
+            },
         };
         let allow_software = std::env::var("AURALIS_GPU_ALLOW_SOFTWARE").as_deref() == Ok("1");
         if info.is_software() && !allow_software {

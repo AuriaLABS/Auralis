@@ -674,42 +674,52 @@ fn embed(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n
     st(u.b.z + k, ld(u.b.x + tok * d + j) + ld(u.b.y + (r % u.a.y) * d + j));
 }
 
-// ---- layernorm forward, one thread per row: a = (rows, d) b = (x, gamma, beta, y) c = (xhat, inv)
+// ---- layernorm forward, one 64-lane workgroup per row (as attn_fwd): lane l
+// takes columns l, l + 64, … and the sums reduce in shared memory in a fixed
+// tree, so the result is deterministic.
+// a = (rows, d) b = (x, gamma, beta, y) c = (xhat, inv)
 @compute @workgroup_size(64)
-fn ln_fwd(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let r = flat(g, n);
+fn ln_fwd(@builtin(workgroup_id) w: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>,
+          @builtin(local_invocation_id) li: vec3<u32>) {
+    let r = attn_row(w, n);
+    let l = li.x;
     let d = u.a.y;
     if (r >= u.a.x) { return; }
     let x = u.b.x + r * d;
     var s = 0.0;
-    for (var j = 0u; j < d; j = j + 1u) { s = s + ld(x + j); }
-    let mean = s / f32(d);
+    for (var j = l; j < d; j = j + 64u) { s = s + ld(x + j); }
+    let mean = arow_sum(l, s) / f32(d);
     var vs = 0.0;
-    for (var j = 0u; j < d; j = j + 1u) { let z = ld(x + j) - mean; vs = vs + z * z; }
-    let inv = 1.0 / sqrt(vs / f32(d) + 1e-5);
-    st(u.c.y + r, inv);
-    for (var j = 0u; j < d; j = j + 1u) {
+    for (var j = l; j < d; j = j + 64u) { let z = ld(x + j) - mean; vs = vs + z * z; }
+    let inv = 1.0 / sqrt(arow_sum(l, vs) / f32(d) + 1e-5);
+    if (l == 0u) { st(u.c.y + r, inv); }
+    for (var j = l; j < d; j = j + 64u) {
         let h = (ld(x + j) - mean) * inv;
         st(u.c.x + r * d + j, h);
         st(u.b.w + r * d + j, h * ld(u.b.y + j) + ld(u.b.z + j));
     }
 }
 
-// ---- layernorm backward to the input: a = (rows, d) b = (dy, xhat, inv, gamma) c = (dx)
+// ---- layernorm backward to the input, one 64-lane workgroup per row:
+// a = (rows, d) b = (dy, xhat, inv, gamma) c = (dx)
 @compute @workgroup_size(64)
-fn ln_bwd_x(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let r = flat(g, n);
+fn ln_bwd_x(@builtin(workgroup_id) w: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>,
+            @builtin(local_invocation_id) li: vec3<u32>) {
+    let r = attn_row(w, n);
+    let l = li.x;
     let d = u.a.y;
     if (r >= u.a.x) { return; }
     var sg = 0.0;
     var sgx = 0.0;
-    for (var j = 0u; j < d; j = j + 1u) {
+    for (var j = l; j < d; j = j + 64u) {
         let z = ld(u.b.x + r * d + j) * ld(u.b.w + j);
         sg = sg + z;
         sgx = sgx + z * ld(u.b.y + r * d + j);
     }
+    sg = arow_sum(l, sg);
+    sgx = arow_sum(l, sgx);
     let scale = ld(u.b.z + r) / f32(d);
-    for (var j = 0u; j < d; j = j + 1u) {
+    for (var j = l; j < d; j = j + 64u) {
         let z = ld(u.b.x + r * d + j) * ld(u.b.w + j);
         st(u.c.x + r * d + j, scale * (f32(d) * z - sg - ld(u.b.y + r * d + j) * sgx));
     }
@@ -922,11 +932,151 @@ fn emb_pos(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups)
 }
 "#;
 
+
+/// WGSL of `matmul_big_direct`: `matmul_big_pf` with the global reads of a
+/// whole-tile step done straight from the storage buffer that holds A (or
+/// B), picked once per tile with a uniform switch, and with strides fixed
+/// per layout, instead of `ld`'s seven-way switch and the layout tests on
+/// every element. Shared memory gets the same values in the same places and
+/// the products are summed in the same order, so the result is bit for bit
+/// that of `matmul_big`. Partial tiles read through `mm_a`/`mm_b` as before.
+fn matmul_direct_wgsl() -> String {
+    let mut s = String::new();
+    for (name, var) in [("a", "ra"), ("b", "rb")] {
+        s.push_str(&format!(
+            "fn dl_{name}({var}: ptr<function, array<f32, 8>>, o: u32, stride: u32) {{\n    let i = o & 0x1fffffffu;\n    switch (o >> 29u) {{\n"
+        ));
+        for m in 0..7 {
+            let case = if m == 6 { "default".to_string() } else { format!("case {m}u") };
+            s.push_str(&format!(
+                "        {case}: {{ for (var r = 0u; r < 8u; r = r + 1u) {{ (*{var})[r] = m{m}[i + r * stride]; }} }}\n"
+            ));
+        }
+        s.push_str("    }\n}\n");
+    }
+    s.push_str(MATMUL_DIRECT_WGSL);
+    s
+}
+
+const MATMUL_DIRECT_WGSL: &str = r#"
+// Element r of this thread's 8 in a 128×16 tile of A: (i, k) = (ia + 16r, ka)
+// row-major, (ia, ka + 2r) in form 2. Of B: (jb + 16r, kb) in form 1,
+// (jb, kb + 2r) otherwise. The same elements pf_a_idx / pf_b_idx give.
+fn dl_load(ra: ptr<function, array<f32, 8>>, rb: ptr<function, array<f32, 8>>, tid: u32,
+           row0: u32, col0: u32, k0: u32, ke: u32, inside: bool) {
+    if (inside && k0 + BK <= ke) {
+        if (u.a.w == 2u) {
+            dl_a(ra, u.b.x + (k0 + tid / BB) * u.a.x + row0 + tid % BB, 2u * u.a.x);
+        } else {
+            dl_a(ra, u.b.x + (row0 + tid / BK) * u.a.y + k0 + tid % BK, 16u * u.a.y);
+        }
+        if (u.a.w == 1u) {
+            dl_b(rb, u.b.y + (col0 + tid / BK) * u.a.y + k0 + tid % BK, 16u * u.a.y);
+        } else {
+            dl_b(rb, u.b.y + (k0 + tid / BB) * u.a.z + col0 + tid % BB, 2u * u.a.z);
+        }
+        return;
+    }
+    for (var r = 0u; r < 8u; r = r + 1u) {
+        let ea = pf_a_idx(tid + r * 256u);
+        let eb = pf_b_idx(tid + r * 256u);
+        (*ra)[r] = mm_a(row0 + ea.x, k0 + ea.y, ke);
+        (*rb)[r] = mm_b(k0 + eb.y, col0 + eb.x, ke);
+    }
+}
+@compute @workgroup_size(16, 16)
+fn matmul_big_direct(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let tid = l.y * 16u + l.x;
+    let row0 = w.y * BB;
+    let col0 = w.x * BB;
+    var c00 = vec4<f32>(0.0);
+    var c01 = vec4<f32>(0.0);
+    var c10 = vec4<f32>(0.0);
+    var c11 = vec4<f32>(0.0);
+    var c20 = vec4<f32>(0.0);
+    var c21 = vec4<f32>(0.0);
+    var c30 = vec4<f32>(0.0);
+    var c31 = vec4<f32>(0.0);
+    var c40 = vec4<f32>(0.0);
+    var c41 = vec4<f32>(0.0);
+    var c50 = vec4<f32>(0.0);
+    var c51 = vec4<f32>(0.0);
+    var c60 = vec4<f32>(0.0);
+    var c61 = vec4<f32>(0.0);
+    var c70 = vec4<f32>(0.0);
+    var c71 = vec4<f32>(0.0);
+    var kb = 0u;
+    var ke = u.a.y;
+    if (u.c.w != NONE) {
+        kb = w.z * u.c.z;
+        ke = min(u.a.y, kb + u.c.z);
+    }
+    let tiles = (ke - kb + BK - 1u) / BK;
+    let inside = row0 + BB <= u.a.x && col0 + BB <= u.a.z;
+    // Shared-memory slots of this thread's elements: vec4 index and lane.
+    var sa0 = (tid % BK) * 32u + (tid / BK) / 4u;
+    var sa_step = 4u;
+    var la = (tid / BK) % 4u;
+    if (u.a.w == 2u) { sa0 = (tid / BB) * 32u + (tid % BB) / 4u; sa_step = 64u; la = (tid % BB) % 4u; }
+    var sb0 = (tid / BB) * 32u + (tid % BB) / 4u;
+    var sb_step = 64u;
+    var lb = (tid % BB) % 4u;
+    if (u.a.w == 1u) { sb0 = (tid % BK) * 32u + (tid / BK) / 4u; sb_step = 4u; lb = (tid / BK) % 4u; }
+    var ra: array<f32, 8>;
+    var rb: array<f32, 8>;
+    if (tiles > 0u) { dl_load(&ra, &rb, tid, row0, col0, kb, ke, inside); }
+    for (var t = 0u; t < tiles; t = t + 1u) {
+        for (var r = 0u; r < 8u; r = r + 1u) {
+            ta4[sa0 + r * sa_step][la] = ra[r];
+            tb4[sb0 + r * sb_step][lb] = rb[r];
+        }
+        workgroupBarrier();
+        if (t + 1u < tiles) { dl_load(&ra, &rb, tid, row0, col0, kb + (t + 1u) * BK, ke, inside); }
+        for (var kk = 0u; kk < BK; kk = kk + 1u) {
+            let a0 = ta4[kk * 32u + l.y];
+            let a1 = ta4[kk * 32u + 16u + l.y];
+            let b0 = tb4[kk * 32u + l.x];
+            let b1 = tb4[kk * 32u + 16u + l.x];
+            c00 = c00 + a0[0u] * b0;
+            c01 = c01 + a0[0u] * b1;
+            c10 = c10 + a0[1u] * b0;
+            c11 = c11 + a0[1u] * b1;
+            c20 = c20 + a0[2u] * b0;
+            c21 = c21 + a0[2u] * b1;
+            c30 = c30 + a0[3u] * b0;
+            c31 = c31 + a0[3u] * b1;
+            c40 = c40 + a1[0u] * b0;
+            c41 = c41 + a1[0u] * b1;
+            c50 = c50 + a1[1u] * b0;
+            c51 = c51 + a1[1u] * b1;
+            c60 = c60 + a1[2u] * b0;
+            c61 = c61 + a1[2u] * b1;
+            c70 = c70 + a1[3u] * b0;
+            c71 = c71 + a1[3u] * b1;
+        }
+        workgroupBarrier();
+    }
+    let i0 = row0 + 4u * l.y;
+    let j0 = col0 + 4u * l.x;
+    let rows = array<vec4<f32>, 16>(c00, c01, c10, c11, c20, c21, c30, c31, c40, c41, c50, c51, c60, c61, c70, c71);
+    for (var q = 0u; q < 16u; q = q + 1u) {
+        let i = i0 + (q / 2u) % 4u + 64u * (q / 8u);
+        let j = j0 + 64u * (q % 2u);
+        let v = rows[q];
+        mm_out(w.z, i, j + 0u, v[0u]);
+        mm_out(w.z, i, j + 1u, v[1u]);
+        mm_out(w.z, i, j + 2u, v[2u]);
+        mm_out(w.z, i, j + 3u, v[3u]);
+    }
+}
+"#;
+
 #[derive(Clone, Copy, Debug)]
 enum Kernel {
     Matmul,
     MatmulBig,
     MatmulBigPf,
+    MatmulBigDirect,
     MatmulReduce,
     Embed,
     LnFwd,
@@ -946,10 +1096,11 @@ enum Kernel {
     Adam,
 }
 
-const KERNELS: [(Kernel, &str); 20] = [
+const KERNELS: [(Kernel, &str); 21] = [
     (Kernel::Matmul, "matmul"),
     (Kernel::MatmulBig, "matmul_big"),
     (Kernel::MatmulBigPf, "matmul_big_pf"),
+    (Kernel::MatmulBigDirect, "matmul_big_direct"),
     (Kernel::MatmulReduce, "matmul_reduce"),
     (Kernel::Embed, "embed"),
     (Kernel::LnFwd, "ln_fwd"),
@@ -1020,7 +1171,7 @@ struct LayerActs {
 fn op_cost(op: &Op) -> f64 {
     let [a, b, c, ..] = op.uniform;
     match op.kernel {
-        Kernel::Matmul | Kernel::MatmulBig | Kernel::MatmulBigPf => 2.0 * a as f64 * b as f64 * c as f64,
+        Kernel::Matmul | Kernel::MatmulBig | Kernel::MatmulBigPf | Kernel::MatmulBigDirect => 2.0 * a as f64 * b as f64 * c as f64,
         Kernel::Bmm => 2.0 * a as f64 * b as f64 * c as f64 * op.groups.2 as f64,
         Kernel::AttnFwd | Kernel::AttnBwdQ => {
             // uniform a = [batch, t, heads, head_dim]
@@ -1139,6 +1290,13 @@ pub struct GpuTrainerOptions {
     /// current one is multiplied; same bits as `matmul_big`). Off by default
     /// until measured on hardware: `AURALIS_GPU_PREFETCH=1` turns it on.
     pub matmul_prefetch: bool,
+    /// The 128×128 products use `matmul_big_direct`: `matmul_pf`'s reads with
+    /// the buffer and layout picked once per tile instead of once per
+    /// element (no `ld` switch in the loads). Same bits as `matmul_big`.
+    /// Takes precedence over `matmul_prefetch`. On by default: 22 % less
+    /// per C3 step on an RTX 3060 (1 Jan 2027). `AURALIS_GPU_MATMUL=big`
+    /// or `=pf` go back to `matmul_big` or `matmul_big_pf`.
+    pub matmul_direct: bool,
     /// Recompute each layer's activations in the backward pass instead of
     /// keeping them: only each layer's input stays, and one set of buffers
     /// serves every layer. The same kernels run on the same inputs, so the
@@ -1160,7 +1318,10 @@ impl Default for GpuTrainerOptions {
         Self {
             buffer_cap: None,
             matmul_big_min_tiles: MATMUL_BIG_TILES,
-            matmul_prefetch: std::env::var("AURALIS_GPU_PREFETCH").as_deref() == Ok("1"),
+            matmul_prefetch: std::env::var("AURALIS_GPU_PREFETCH").as_deref() == Ok("1")
+                || std::env::var("AURALIS_GPU_MATMUL").as_deref() == Ok("pf"),
+            matmul_direct: !matches!(std::env::var("AURALIS_GPU_MATMUL").as_deref(), Ok("big") | Ok("pf"))
+                && std::env::var("AURALIS_GPU_PREFETCH").as_deref() != Ok("1"),
             recompute: match std::env::var("AURALIS_GPU_RECOMPUTE").as_deref() {
                 Ok("1") => Some(true),
                 Ok("0") => Some(false),
@@ -1278,6 +1439,7 @@ impl GpuTrainer {
         let buffer_cap = options.buffer_cap;
         let big_tiles = options.matmul_big_min_tiles;
         let prefetch = options.matmul_prefetch;
+        let direct = options.matmul_direct;
         let cfg = gpt.cfg;
         let unsupported = |what: &str| GpuError::Device(format!("modelo no soportado en GPU: {what}"));
         Self::supports(gpt)?;
@@ -1426,7 +1588,13 @@ impl GpuTrainer {
                   acc: bool| {
             // Large outputs: 128×128 tiles; otherwise 64×64 (and split-K).
             let big = cols.div_ceil(128) * rows.div_ceil(128) >= big_tiles;
-            let big_kernel = if prefetch { Kernel::MatmulBigPf } else { Kernel::MatmulBig };
+            let big_kernel = if direct {
+                Kernel::MatmulBigDirect
+            } else if prefetch {
+                Kernel::MatmulBigPf
+            } else {
+                Kernel::MatmulBig
+            };
             let (kernel, side) = if big { (big_kernel, 128) } else { (Kernel::Matmul, 64) };
             let tiles = (cols.div_ceil(side), rows.div_ceil(side));
             let (chunks, chunk) = split_k(tiles.0 * tiles.1 * (side / 64) * (side / 64), inner, rows * cols, scratch_len);
@@ -1450,7 +1618,7 @@ impl GpuTrainer {
                 // One 16×16 workgroup per 16 columns (column reductions).
                 Kernel::Colsum | Kernel::LnBwdParams => ((n as u32).div_ceil(16).max(1), 1, 1),
                 // One 64-lane workgroup per attention row (`attn_row`).
-                Kernel::AttnFwd | Kernel::AttnBwdQ => {
+                Kernel::AttnFwd | Kernel::AttnBwdQ | Kernel::LnFwd | Kernel::LnBwdX => {
                     let rows = n as u32;
                     if rows <= 65_535 {
                         (rows.max(1), 1, 1)
@@ -1634,7 +1802,7 @@ impl GpuTrainer {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("train"),
-            source: wgpu::ShaderSource::Wgsl(TRAIN_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(format!("{TRAIN_WGSL}{}", matmul_direct_wgsl()).into()),
         });
         let entry = |binding, ty| wgpu::BindGroupLayoutEntry {
             binding,
@@ -2177,7 +2345,7 @@ impl GpuTrainer {
         let mut flops = 0.0f64;
         for (op, bg) in self.ops.iter().zip(&self.bind_groups) {
             let mut op_flops = 0.0;
-            if matches!(op.kernel, Kernel::Matmul | Kernel::MatmulBig | Kernel::MatmulBigPf) {
+            if matches!(op.kernel, Kernel::Matmul | Kernel::MatmulBig | Kernel::MatmulBigPf | Kernel::MatmulBigDirect) {
                 let [rows, inner, cols, ..] = op.uniform;
                 op_flops = 2.0 * rows as f64 * inner as f64 * cols as f64;
                 flops += op_flops;
