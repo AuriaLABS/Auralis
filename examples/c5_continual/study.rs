@@ -1,5 +1,6 @@
-//! Learn a second set of fictional associations, with and without rehearsal.
+//! Four consecutive updates, including a correction, with and without rehearsal.
 //! Only a fresh directory, a locally built executable and synthetic data.
+use super::ledger::{Entry, Ledger};
 use super::metrics::{compare, Score};
 use auralis::byte_bpe::ByteBpe;
 use auralis::checkpoint;
@@ -15,9 +16,15 @@ use std::path::Path;
 use std::process::Command;
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-type Fact = (&'static str, &'static str);
-const OLD: [Fact; 2] = [("Luma", "R"), ("Naro", "G")];
-const NEW: [Fact; 2] = [("Vela", "T"), ("Siro", "J")];
+type Update = (&'static str, Option<&'static str>, &'static str);
+// The old value must match before an explicit correction can replace it.
+const ROUNDS: [&[Update]; 5] = [
+    &[("Luma", None, "R"), ("Naro", None, "G")],
+    &[("Vela", None, "T"), ("Siro", None, "J")],
+    &[("Mira", None, "D"), ("Duna", None, "K")],
+    &[("Luma", Some("R"), "Z"), ("Eira", None, "P")],
+    &[("Runa", None, "B")],
+];
 const SEEDS: [u64; 3] = [7, 19, 41];
 const STEPS: &str = "140";
 const BLOCK: usize = 32;
@@ -26,9 +33,10 @@ fn question(name: &str, card: u8) -> String {
     format!("Sello {card} de {name}")
 }
 
-fn lessons(facts: &[Fact]) -> String {
+fn lessons<'a>(facts: impl Iterator<Item = &'a Entry>) -> String {
     let mut out = String::new();
-    for &(name, answer) in facts {
+    for entry in facts {
+        let (name, answer) = (&entry.name, &entry.answer);
         for card in 1..=4 {
             let prompt = question(name, card);
             out.push_str(&format!(
@@ -42,7 +50,7 @@ fn lessons(facts: &[Fact]) -> String {
 
 fn tokenizer() -> AnyTok {
     // Learn the alphabet and formatting, never the mapping or probe prompts.
-    let template = "Usuario: Sello 1 de Luma de Naro de Vela de Siro\nAuralis: <|fin|>\n";
+    let template = "Usuario: Sello 1 de Luma de Naro de Vela de Siro de Mira de Duna de Eira de Runa\nAuralis: <|fin|>\n";
     AnyTok::ByteBpe(ByteBpe::fit(&template.repeat(8), 64, 1))
 }
 
@@ -82,8 +90,7 @@ fn train(
     Ok(())
 }
 
-fn probe(gpt: &Gpt, tok: &AnyTok, fact: Fact) -> Result<Score> {
-    let (name, answer) = fact;
+fn probe(gpt: &Gpt, tok: &AnyTok, name: &str, answer: &str) -> Result<(Score, String)> {
     // Card 5 is held out. The association is known to the corresponding
     // lesson: this measures recall under a small prompt change, not reasoning.
     let prompt = format!("{}{}\n{}", sft::USER, question(name, 5), sft::ASSISTANT);
@@ -104,28 +111,43 @@ fn probe(gpt: &Gpt, tok: &AnyTok, fact: Fact) -> Result<Score> {
     weights.push(1.0);
     let nll = sft::eval_loss(gpt, &[Sample { tokens, weights }]) as f64;
     let reply = greedy_reply(gpt, tok, &prompt, 12)?;
-    Ok(Score { id: name.into(), correct: reply == answer, nll })
+    Ok((Score { id: name.into(), correct: reply == answer, nll }, reply))
 }
 
 struct Evaluation {
+    luma_r: bool,
     old: Vec<Score>,
     new: Vec<Score>,
 }
 
-fn evaluate(dir: &Path, file: &str, details: &mut String) -> Result<Evaluation> {
+fn evaluate(
+    dir: &Path,
+    file: &str,
+    ledger: &Ledger,
+    round: usize,
+    details: &mut String,
+) -> Result<Evaluation> {
     let (gpt, tok) = checkpoint::load(dir.join(file))?;
-    let mut group = |kind: &str, facts: &[Fact]| -> Result<Vec<Score>> {
-        let mut scores = Vec::new();
-        for &fact in facts {
-            let item = probe(&gpt, &tok, fact)?;
-            details.push_str(&format!(
-                "{file}\t{kind}\t{}\t{}\t{:.8}\n", item.id, item.correct, item.nll
-            ));
-            scores.push(item);
+    let mut scores = Evaluation { luma_r: false, old: Vec::new(), new: Vec::new() };
+    // Only the name enters the model prompt. The ledger supplies targets for
+    // scoring, never a lookup answer or a hint during generation.
+    for entry in ledger.active() {
+        let (item, reply) = probe(&gpt, &tok, &entry.name, &entry.answer)?;
+        if entry.name == "Luma" {
+            scores.luma_r = reply == "R";
         }
-        Ok(scores)
-    };
-    Ok(Evaluation { old: group("old", &OLD)?, new: group("new", &NEW)? })
+        let group = if entry.round == round { "update" } else { "old" };
+        details.push_str(&format!(
+            "{round}\t{file}\t{group}\t{}\t{}\t{}\t{:.8}\n",
+            item.id, entry.answer, item.correct, item.nll
+        ));
+        if entry.round == round {
+            scores.new.push(item);
+        } else {
+            scores.old.push(item);
+        }
+    }
+    Ok(scores)
 }
 
 fn correct(scores: &[Score]) -> usize {
@@ -136,6 +158,72 @@ fn mean_loss(scores: &[Score]) -> f64 {
     scores.iter().map(|s| s.nll).sum::<f64>() / scores.len() as f64
 }
 
+impl Evaluation {
+    fn all(&self) -> impl Iterator<Item = &Score> {
+        self.old.iter().chain(&self.new)
+    }
+
+    fn hit(&self, name: &str) -> Result<bool> {
+        Ok(self.all().find(|s| s.id == name).ok_or("missing probe")?.correct)
+    }
+}
+
+struct Arm {
+    name: &'static str,
+    parent: String,
+    clean: bool,
+}
+
+impl Arm {
+    fn new(name: &'static str) -> Self {
+        Self { name, parent: "base.bin".into(), clean: true }
+    }
+
+    fn update(
+        &mut self,
+        binary: &Path,
+        dir: &Path,
+        seed: u64,
+        ledger: &Ledger,
+        round: usize,
+        details: &mut String,
+    ) -> Result<String> {
+        let mode = self.name;
+        let file = format!("{mode}-{round}.bin");
+        let delta = format!("update-{round}.jsonl");
+        let dataset = match mode {
+            "new_only" => delta,
+            "replay" => format!("{delta},retained-{round}.jsonl"),
+            "withheld" if round == 4 => format!("{delta},without-luma.jsonl"),
+            _ => return Err("unsupported experiment arm".into()),
+        };
+        let before = evaluate(dir, &self.parent, ledger, round, details)?;
+        train(binary, dir, seed, &self.parent, &dataset, &file)?;
+        let after = evaluate(dir, &file, ledger, round, details)?;
+        let d = compare(&before.old, &after.old, &before.new, &after.new)?;
+
+        // Count superseded answers separately. A model that never knew the
+        // former answer cannot demonstrate successful replacement of it.
+        let (old_r, still_r) = (before.luma_r, after.luma_r);
+        let luma = after.hit("Luma")?;
+        let total = after.all().count();
+        let hits = after.all().filter(|s| s.correct).count();
+        let correction_ok = round != 3 || (old_r && !still_r && luma);
+        // Keep trajectories for analysis even after a failure. A later
+        // recovery cannot turn a broken chain into a clean one.
+        self.clean &= d.eligible && correction_ok && hits == total
+            && correct(&before.old) == before.old.len();
+        let line = format!(
+            "c5 | seed={seed} mode={mode} round={round} parent={} old={}->{} update={}->{} total={hits}/{total} lost={} gained={} update_nll={:.5}->{:.5} luma_r={old_r}->{still_r} luma_current={luma} review={}\n",
+            self.parent, correct(&before.old), correct(&after.old), correct(&before.new),
+            correct(&after.new), d.lost, d.gained, mean_loss(&before.new),
+            mean_loss(&after.new), self.clean
+        );
+        self.parent = file;
+        Ok(line)
+    }
+}
+
 fn experiment(binary: &Path, dir: &Path, seed: u64) -> Result<String> {
     fs::create_dir(dir)?;
     let tok = tokenizer();
@@ -144,26 +232,45 @@ fn experiment(binary: &Path, dir: &Path, seed: u64) -> Result<String> {
     };
     let initial = Gpt::new(cfg, &mut StdRng::seed_from_u64(seed));
     checkpoint::save(dir.join("init.bin"), &initial, &tok)?;
-    fs::write(dir.join("old.jsonl"), lessons(&OLD))?;
-    fs::write(dir.join("new.jsonl"), lessons(&NEW))?;
-    train(binary, dir, seed, "init.bin", "old.jsonl", "base.bin")?;
-    let mut details = String::from("model\tgroup\tid\tcorrect\tanswer_nll\n");
-    let base = evaluate(dir, "base.bin", &mut details)?;
+    let memory = dir.join("memory");
+    let mut ledger = Ledger::create(&memory)?;
+    let mut arms = [Arm::new("new_only"), Arm::new("replay")];
+    let mut details = String::from("round\tmodel\tgroup\tid\ttarget\tcorrect\tanswer_nll\n");
     let mut summary = String::new();
-    for (mode, dataset, file) in [
-        ("new_only", "new.jsonl", "new_only.bin"),
-        ("replay", "new.jsonl,old.jsonl", "replay.bin"),
-    ] {
-        // Both children start at exactly the same base. Each SFT call has
-        // a fresh Adam, identical seed, learning rate, batch and step budget.
-        train(binary, dir, seed, "base.bin", dataset, file)?;
-        let after = evaluate(dir, file, &mut details)?;
-        let d = compare(&base.old, &after.old, &base.new, &after.new)?;
-        summary.push_str(&format!(
-            "c5 | seed={seed} mode={mode} old={}->{} new={}->{} lost={} gained={} new_nll={:.5}->{:.5} review={}\n",
-            correct(&base.old), correct(&after.old), correct(&base.new), correct(&after.new),
-            d.lost, d.gained, mean_loss(&base.new), mean_loss(&after.new), d.eligible
-        ));
+    for (round, updates) in ROUNDS.iter().enumerate() {
+        ledger.record(round, updates)?;
+        ledger = Ledger::load(&memory)?;
+        if ledger.active().filter(|e| e.round == round).count() != updates.len() {
+            return Err("missing or incomplete memory round".into());
+        }
+        let delta = format!("update-{round}.jsonl");
+        fs::write(dir.join(&delta), lessons(ledger.active().filter(|e| e.round == round)))?;
+        if round == 0 {
+            train(binary, dir, seed, "init.bin", &delta, "base.bin")?;
+            continue;
+        }
+        // Exclude the obsolete version of any corrected association.
+        fs::write(
+            dir.join(format!("retained-{round}.jsonl")),
+            lessons(ledger.active().filter(|e| e.round < round)),
+        )?;
+        if round == 4 {
+            // Same round-3 replay parent, no further practice of the
+            // corrected fact. Keep it in the probes and in the ledger.
+            fs::write(
+                dir.join("without-luma.jsonl"),
+                lessons(ledger.active().filter(|e| e.round < round && e.name != "Luma")),
+            )?;
+            let mut withheld = Arm {
+                name: "withheld",
+                parent: arms[1].parent.clone(),
+                clean: arms[1].clean,
+            };
+            summary.push_str(&withheld.update(binary, dir, seed, &ledger, round, &mut details)?);
+        }
+        for arm in &mut arms {
+            summary.push_str(&arm.update(binary, dir, seed, &ledger, round, &mut details)?);
+        }
     }
     fs::write(dir.join("scores.tsv"), details)?;
     Ok(summary)

@@ -1,5 +1,6 @@
 //! CPU-only experiment. The integration test runs the same study against
 //! Cargo's real auralis binary and also exercises the decision rules.
+mod ledger;
 mod metrics;
 mod study;
 

@@ -1,4 +1,6 @@
 //! Exercise the real CPU SFT binary without reading a training run.
+#[path = "../examples/c5_continual/ledger.rs"]
+mod ledger;
 #[path = "../examples/c5_continual/metrics.rs"]
 mod metrics;
 #[path = "../examples/c5_continual/study.rs"]
@@ -9,30 +11,63 @@ use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[test]
-fn isolated_update_measures_both_branches_and_never_reuses_output() {
+fn sequential_updates_measure_both_trajectories_and_never_reuse_output() {
     let binary = Path::new(env!("CARGO_BIN_EXE_auralis"));
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let dir = std::env::temp_dir().join(format!("auralis-c5-{}-{stamp}", std::process::id()));
     study::run(binary, &dir).unwrap();
     let report = fs::read_to_string(dir.join("report.txt")).unwrap();
-    assert_eq!(report.lines().count(), 6);
+    assert_eq!(report.lines().count(), 3 * (2 * 4 + 1));
     for seed in [7, 19, 41] {
         let root = dir.join(format!("seed-{seed}"));
         let scores = fs::read_to_string(root.join("scores.tsv")).unwrap();
-        assert_eq!(scores.lines().count(), 1 + 3 * 4);
+        assert_eq!(scores.lines().count(), 1 + 2 * 2 * (4 + 6 + 7 + 8) + 2 * 8);
         for row in scores.lines().skip(1) {
             let nll: f64 = row.split('\t').last().unwrap().parse().unwrap();
             assert!(nll.is_finite() && nll >= 0.0);
         }
+        let memory = ledger::Ledger::load(&root.join("memory")).unwrap();
+        assert_eq!(memory.active().count(), 8);
+        let luma = memory.active().find(|e| e.name == "Luma").unwrap();
+        assert_eq!((&*luma.answer, luma.round), ("Z", 3));
+        let control = fs::read_to_string(root.join("without-luma.jsonl")).unwrap();
+        assert_eq!(control.lines().count(), 6 * 4);
+        assert!(!control.contains("Luma"));
+        assert!(!control.contains("Sello 5 de"));
+        assert!(report.contains(&format!(
+            "seed={seed} mode=withheld round=4 parent=replay-3.bin "
+        )));
+        assert!(scores.lines().any(|row| row.starts_with("4\twithheld-4.bin\told\tLuma\tZ\t")));
         for mode in ["new_only", "replay"] {
-            assert!(report.contains(&format!("seed={seed} mode={mode} ")));
+            let mut parent = "base.bin".to_owned();
+            let mut rejected = false;
+            for round in 1..=4 {
+                let key = format!("c5 | seed={seed} mode={mode} round={round} parent={parent} ");
+                let line = report.lines().find(|l| l.starts_with(&key)).unwrap();
+                if rejected {
+                    assert!(line.ends_with("review=false"));
+                }
+                rejected |= line.ends_with("review=false");
+                parent = format!("{mode}-{round}.bin");
+                assert!(root.join(&parent).is_file());
+            }
         }
-        assert_ne!(fs::read(root.join("new_only.bin")).unwrap(),
-                   fs::read(root.join("replay.bin")).unwrap());
-        for group in ["old", "new"] {
-            let data = fs::read_to_string(root.join(format!("{group}.jsonl"))).unwrap();
-            assert_eq!(data.lines().count(), 8);
-            assert!(!data.contains("Sello 5 de"));
+        for (round, updates, retained) in [(1, 2, 2), (2, 2, 4), (3, 2, 5), (4, 1, 7)] {
+            let delta = fs::read_to_string(root.join(format!("update-{round}.jsonl"))).unwrap();
+            let old = fs::read_to_string(root.join(format!("retained-{round}.jsonl"))).unwrap();
+            assert_eq!(delta.lines().count(), updates * 4);
+            assert_eq!(old.lines().count(), retained * 4);
+            let all = format!("{delta}{old}");
+            assert!(!all.contains("Sello 5 de"));
+            for line in all.lines() {
+                let messages = auralis::sft::parse_conversation(line).unwrap();
+                if messages[0].content.ends_with("de Luma") {
+                    assert_eq!(messages[1].content, if round < 3 { "R" } else { "Z" });
+                }
+            }
+            assert_eq!(all.matches("de Luma").count(), 4);
+            assert_ne!(fs::read(root.join(format!("new_only-{round}.bin"))).unwrap(),
+                       fs::read(root.join(format!("replay-{round}.bin"))).unwrap());
         }
     }
     // A negative experiment is valid evidence, not a workflow error.
