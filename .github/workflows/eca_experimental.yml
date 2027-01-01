@@ -1,0 +1,34 @@
+name: ECA experimental CPU contracts
+
+on:
+  pull_request:
+    paths:
+      - "src/eca/**"
+      - "src/lib.rs"
+      - "Cargo.toml"
+      - "tests/eca_*.rs"
+      - "examples/eca*_toy.rs"
+      - ".github/workflows/eca_experimental.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  eca-contracts:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Default feature-off build
+        run: cargo check --locked --lib --no-default-features
+
+      - name: Core CPU suite with ECA enabled
+        run: cargo test --locked --lib --features eca
+
+      - name: ECA contracts
+        run: cargo test --locked --features eca --test eca_contract --test eca_read_context --test eca_meta_contract --test eca_selective_contract
+
+      - name: Compile synthetic experiment examples (no training)
+        run: cargo check --locked --features eca --example eca1_toy --example eca2_toy --example eca21_toy
