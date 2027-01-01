@@ -674,42 +674,52 @@ fn embed(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n
     st(u.b.z + k, ld(u.b.x + tok * d + j) + ld(u.b.y + (r % u.a.y) * d + j));
 }
 
-// ---- layernorm forward, one thread per row: a = (rows, d) b = (x, gamma, beta, y) c = (xhat, inv)
+// ---- layernorm forward, one 64-lane workgroup per row (as attn_fwd): lane l
+// takes columns l, l + 64, … and the sums reduce in shared memory in a fixed
+// tree, so the result is deterministic.
+// a = (rows, d) b = (x, gamma, beta, y) c = (xhat, inv)
 @compute @workgroup_size(64)
-fn ln_fwd(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let r = flat(g, n);
+fn ln_fwd(@builtin(workgroup_id) w: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>,
+          @builtin(local_invocation_id) li: vec3<u32>) {
+    let r = attn_row(w, n);
+    let l = li.x;
     let d = u.a.y;
     if (r >= u.a.x) { return; }
     let x = u.b.x + r * d;
     var s = 0.0;
-    for (var j = 0u; j < d; j = j + 1u) { s = s + ld(x + j); }
-    let mean = s / f32(d);
+    for (var j = l; j < d; j = j + 64u) { s = s + ld(x + j); }
+    let mean = arow_sum(l, s) / f32(d);
     var vs = 0.0;
-    for (var j = 0u; j < d; j = j + 1u) { let z = ld(x + j) - mean; vs = vs + z * z; }
-    let inv = 1.0 / sqrt(vs / f32(d) + 1e-5);
-    st(u.c.y + r, inv);
-    for (var j = 0u; j < d; j = j + 1u) {
+    for (var j = l; j < d; j = j + 64u) { let z = ld(x + j) - mean; vs = vs + z * z; }
+    let inv = 1.0 / sqrt(arow_sum(l, vs) / f32(d) + 1e-5);
+    if (l == 0u) { st(u.c.y + r, inv); }
+    for (var j = l; j < d; j = j + 64u) {
         let h = (ld(x + j) - mean) * inv;
         st(u.c.x + r * d + j, h);
         st(u.b.w + r * d + j, h * ld(u.b.y + j) + ld(u.b.z + j));
     }
 }
 
-// ---- layernorm backward to the input: a = (rows, d) b = (dy, xhat, inv, gamma) c = (dx)
+// ---- layernorm backward to the input, one 64-lane workgroup per row:
+// a = (rows, d) b = (dy, xhat, inv, gamma) c = (dx)
 @compute @workgroup_size(64)
-fn ln_bwd_x(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>) {
-    let r = flat(g, n);
+fn ln_bwd_x(@builtin(workgroup_id) w: vec3<u32>, @builtin(num_workgroups) n: vec3<u32>,
+            @builtin(local_invocation_id) li: vec3<u32>) {
+    let r = attn_row(w, n);
+    let l = li.x;
     let d = u.a.y;
     if (r >= u.a.x) { return; }
     var sg = 0.0;
     var sgx = 0.0;
-    for (var j = 0u; j < d; j = j + 1u) {
+    for (var j = l; j < d; j = j + 64u) {
         let z = ld(u.b.x + r * d + j) * ld(u.b.w + j);
         sg = sg + z;
         sgx = sgx + z * ld(u.b.y + r * d + j);
     }
+    sg = arow_sum(l, sg);
+    sgx = arow_sum(l, sgx);
     let scale = ld(u.b.z + r) / f32(d);
-    for (var j = 0u; j < d; j = j + 1u) {
+    for (var j = l; j < d; j = j + 64u) {
         let z = ld(u.b.x + r * d + j) * ld(u.b.w + j);
         st(u.c.x + r * d + j, scale * (f32(d) * z - sg - ld(u.b.y + r * d + j) * sgx));
     }
@@ -1283,8 +1293,9 @@ pub struct GpuTrainerOptions {
     /// The 128×128 products use `matmul_big_direct`: `matmul_pf`'s reads with
     /// the buffer and layout picked once per tile instead of once per
     /// element (no `ld` switch in the loads). Same bits as `matmul_big`.
-    /// Takes precedence over `matmul_prefetch`. `AURALIS_GPU_MATMUL=direct`
-    /// turns it on (`pf` = prefetch, `big` = neither).
+    /// Takes precedence over `matmul_prefetch`. On by default: 22 % less
+    /// per C3 step on an RTX 3060 (1 Jan 2027). `AURALIS_GPU_MATMUL=big`
+    /// or `=pf` go back to `matmul_big` or `matmul_big_pf`.
     pub matmul_direct: bool,
     /// Recompute each layer's activations in the backward pass instead of
     /// keeping them: only each layer's input stays, and one set of buffers
@@ -1309,7 +1320,8 @@ impl Default for GpuTrainerOptions {
             matmul_big_min_tiles: MATMUL_BIG_TILES,
             matmul_prefetch: std::env::var("AURALIS_GPU_PREFETCH").as_deref() == Ok("1")
                 || std::env::var("AURALIS_GPU_MATMUL").as_deref() == Ok("pf"),
-            matmul_direct: std::env::var("AURALIS_GPU_MATMUL").as_deref() == Ok("direct"),
+            matmul_direct: !matches!(std::env::var("AURALIS_GPU_MATMUL").as_deref(), Ok("big") | Ok("pf"))
+                && std::env::var("AURALIS_GPU_PREFETCH").as_deref() != Ok("1"),
             recompute: match std::env::var("AURALIS_GPU_RECOMPUTE").as_deref() {
                 Ok("1") => Some(true),
                 Ok("0") => Some(false),
@@ -1606,7 +1618,7 @@ impl GpuTrainer {
                 // One 16×16 workgroup per 16 columns (column reductions).
                 Kernel::Colsum | Kernel::LnBwdParams => ((n as u32).div_ceil(16).max(1), 1, 1),
                 // One 64-lane workgroup per attention row (`attn_row`).
-                Kernel::AttnFwd | Kernel::AttnBwdQ => {
+                Kernel::AttnFwd | Kernel::AttnBwdQ | Kernel::LnFwd | Kernel::LnBwdX => {
                     let rows = n as u32;
                     if rows <= 65_535 {
                         (rows.max(1), 1, 1)

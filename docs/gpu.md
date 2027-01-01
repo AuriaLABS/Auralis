@@ -229,7 +229,7 @@ los bits y mide, en tres rondas alternas, el tiempo de los productos de
 128×128 y del paso con cada kernel. En lavapipe (CPU) solo sirve para ver
 que funciona; la medida que decide es la de la RTX 3060, con la GPU libre.
 
-### Lecturas directas en `matmul_big` (`matmul_big_direct`, por medir)
+### Lecturas directas en `matmul_big` (`matmul_big_direct`, por defecto)
 
 Todas las lecturas de los kernels pasan por `ld`, que elige entre los siete
 buffers con un `switch` en cada elemento, y `matmul_big` además comprueba la
@@ -243,8 +243,27 @@ celda suma lo mismo en el mismo orden: **los mismos bits** que `matmul_big`
 en varios buffers). Se puede cambiar a mitad de un entrenamiento sin alterar
 nada.
 
-`AURALIS_GPU_MATMUL=direct` lo enciende (`pf` = lectura anticipada, `big` =
-el kernel de siempre). `auralis-gpu matmul-ab [batch]` compara los tres en un
+Medido en la RTX 3060 con un paso de C3 (batch 8, 1 de enero de 2027,
+`runs/medir-matmul.txt`):
+
+| kernel | productos de 128×128 | paso | tok/s |
+|---|---:|---:|---:|
+| `matmul_big` | 6 416 ms | 9 434 ms | 868 |
+| `matmul_big_pf` | 11 597 ms | 14 617 ms | 560 |
+| `matmul_big_direct` | 4 362 ms | 7 381 ms | 1 110 |
+
+Es el kernel por defecto. `matmul_big_pf` sale mucho más lento (se descarta).
+`AURALIS_GPU_MATMUL=big` o `=pf` vuelven a los otros.
+
+El mismo perfil (con `matmul_big`) daba la matmul en el 67 % del paso a
+3,1 TFLOP/s, los productos de atención (`bmm`) en el 20 % y `ln_fwd` en el
+5,7 %: un hilo por fila recorría las 1 024 columnas en serie. `ln_fwd` y
+`ln_bwd_x` usan ahora un grupo de 64 hilos por fila, como el softmax de
+atención, con las sumas en un árbol de orden fijo (cambia el orden de la
+suma, dentro de la tolerancia frente a la CPU).
+
+El adaptador de la 3060 (driver 621.47) ofrece tensor cores por Vulkan:
+`cooperative_matrix=16x16x16 F16->F32` (y 16×8×16, 16×8×8). `auralis-gpu matmul-ab [batch]` compara los tres en un
 paso del modelo de `AURALIS_C2_SHAPE` (por defecto C3, batch 8), con un solo
 entrenador vivo cada vez para que quepa: comprueba los bits y da el tiempo de
 los productos de 128×128 y del paso. `auralis-gpu info` dice además si el
