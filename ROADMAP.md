@@ -245,6 +245,34 @@ seguridad (frente 7).
 | **C9 — Escala abierta** | Un modelo grande entrenado en la red de confianza ampliada, con datos, pasos y procedencia publicados | Comparable a los mejores modelos abiertos de su tamaño en evaluaciones públicas, y el primero en español | Presupuesto de cómputo alquilado grande; D2–D5 maduros |
 | **C10 — Investiga y se mejora, con control** | El ciclo científico de C5 a escala: propone, entrena y evalúa sus propios sucesores, con aprobación humana en cada salto y auditoría completa | Un sucesor propuesto por el sistema supera al anterior en sus listones sin empeorar ninguna evaluación de seguridad | C5–C9; frente 7 maduro |
 
+## Equipo por fase (estimación, enero de 2027)
+
+Cálculo con 6 × parámetros × tokens de FLOPs de entrenamiento (más un tercio
+por recompute), y con lo medido en la RTX 3060: C3 (369 M) a ~1 070 tok/s,
+unos 2,4 TFLOP/s útiles. Para GPU alquiladas se supone el motor con tensor
+cores (aún por hacer): ~25 TFLOP/s útiles en una L4, ~125 en una A100 y
+~400 en una H100. Los precios son orientativos y cambian: se revisan antes de
+alquilar. Cada fila se recalcula cuando el hito anterior está medido.
+
+| Fase | Modelo y datos | Equipo | Tiempo | Coste de alquiler |
+|---|---|---|---|---|
+| **C3** | 369 M, 1,9 B tokens | RTX 3060 (12 GB), 16 GB de RAM, ~10 GB de disco para tokens | ~21 días | 0 |
+| **C3a** | ajuste de C3 con ~137 000 conversaciones | RTX 3060 | 1–2 días | 0 |
+| **C3b** | 369 M, ~6 B tokens | RTX 3060 (~2 meses; ~1 con tensor cores) o 1 L4 alquilada | ~8 días en 1 L4 | ~150 € |
+| **C4** imagen | ViT de ~90 M + C3, millones de pares imagen–texto | 1–2 GPU de 24 GB alquiladas (L4 o A10), 1–3 TB de disco para imágenes | 2–4 semanas | ~500–1 500 € |
+| **C4** voz | codificador de ~100 M, miles de horas de audio | igual que imagen, ~1 TB de audio | 2–4 semanas | ~500–1 500 € |
+| **C4** vídeo y generación | sobre lo anterior | 4–8 A100 en la red DiLoCo | semanas | miles de € |
+| **C5** | ajustes continuos del modelo vigente y memoria externa | RTX 3060 para los ajustes; un servidor siempre encendido (CPU, 32 GB de RAM, 1 TB) para la memoria y la evaluación | continuo | ~20–50 €/mes de servidor |
+| **C6** | ~3 B (mínimo para un agente útil), ~60 B tokens | 8 A100 de 80 GB con parámetros repartidos entre GPU (sharding) | ~2 semanas | ~5 000–8 000 € |
+| **C7** | C6 más ajuste con respuestas verificables | 8 A100; mucha inferencia para generar y comprobar soluciones | 2–3 semanas | ~5 000–10 000 € |
+| **C8** | voz y visión en tiempo real, cuantizado | entrenar: 8 A100; usar: una GPU de consumo como la 3060 (int8/int4) | ~3 semanas | ~5 000–10 000 € |
+| **C9** | 7–13 B, ~1 billón de tokens | 64 H100 en la red de confianza ampliada | ~1 mes | ~150 000–250 000 € |
+| **C10** | varios sucesores candidatos de C9 | lo de C9 varias veces, más el ciclo de evaluación | meses | múltiplos de C9 |
+
+Lo que más cambia estas cifras: el motor con tensor cores (multiplica por 2–5
+lo que da cada GPU), la eficiencia real de DiLoCo en máquinas alquiladas, y
+cuántos datos buenos haya para cada fase.
+
 ## Eva 1.0 — Después de C10 (provisional)
 
 **Eva 1.0** es el nombre del primer modelo de Auralis pensado para usarse,
