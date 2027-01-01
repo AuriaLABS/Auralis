@@ -115,10 +115,13 @@ los baselines n-grama que imprime `train`, con al menos 3 semillas.
   - Se puede rastrear la web por cuenta propia (decisión de diciembre de
     2026), solo con el rastreador de Auralis-Crawl y sus reglas, que no se
     pueden desactivar: robots.txt (RFC 9309) y `Crawl-delay`, reservas de
-    minería de datos (TDMRep, `noai`), nada detrás de registro, muro de pago
-    o CAPTCHA, user-agent identificable con contacto para pedir exclusiones,
-    y como mínimo 1 s entre peticiones a un mismo sitio. Lo rastreado pasa por
-    el mismo pipeline y las mismas condiciones que Common Crawl.
+    minería de datos (TDMRep, `noai`) y también las escritas en la página
+    (art. 67.3 TRLPI o art. 4 de la Directiva 2019/790 en el aviso legal o
+    el pie: el sitio entero queda fuera), nada detrás de registro, muro de
+    pago o CAPTCHA, user-agent identificable con contacto para pedir
+    exclusiones, y como mínimo 1 s entre peticiones a un mismo sitio. Lo
+    rastreado pasa por el mismo pipeline y las mismas condiciones que Common
+    Crawl.
   - Se pueden usar modelos preentrenados de terceros (decisión de diciembre
     de 2026), como herramienta para preparar datos (pies de imagen,
     transcripción de voz, filtros de calidad o de idioma) y como punto de
