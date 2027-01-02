@@ -15,7 +15,12 @@ Writes, deterministically:
 - data/sft/eca-con.jsonl and eca-sin.jsonl: the same training conversations,
   with and without the ECA context;
 - data/eca-eval-v1-con.jsonl and -sin.jsonl: the same evaluation items
-  (`auralis sft-eval`), with and without it.
+  (`auralis sft-eval`), with and without it;
+- data/eca-cerradas-{ajuste,certificacion,prueba}-{con,sin}.jsonl: closed
+  yes/no questions (`"choices": ["Sí", "No"]`) for ECA-2, in three disjoint
+  splits: fit the temperature, certify the risk of answering, and test. Half
+  are about the state (only in the line), half are sums and parities that no
+  training conversation has, where the model is genuinely unsure.
 
 The evaluation uses odd budgets and episode numbers and the training even
 ones, so a reply can only pass by reading the line. A few evaluation
@@ -180,12 +185,46 @@ def eval_items(rng, context, n_per):
     return items
 
 
+def closed_items(rng, context, n, split):
+    items = []
+    for j in range(n):
+        s = state(rng, context, 1)
+        kind = rng.choice(["herramienta", "memoria", "mismo", "fallo", "suma", "par"])
+        if kind in ("mismo", "fallo"):
+            while s["o"] == 0 or (kind == "fallo" and s["e"] == 1):
+                s = state(rng, context, 1)
+        if kind == "herramienta":
+            q, yes = rng.choice(ASK["herramienta"]), bool(s["c"] & TOOL)
+        elif kind == "memoria":
+            q, yes = rng.choice(ASK["memoria"]), bool(s["c"] & MEMORY)
+        elif kind == "mismo":
+            q, yes = "¿El último episodio lo registró este mismo modelo?", bool(s["h"])
+        elif kind == "fallo":
+            q = "¿Falló la última llamada a la herramienta?" if s["e"] == 2 else "¿Falló la última evaluación?"
+            yes = s["o"] == 4
+        elif kind == "suma":
+            a, b = rng.randint(2, 49), rng.randint(2, 49)
+            yes = rng.random() < 0.5
+            c = a + b if yes else a + b + rng.choice([-3, -2, -1, 1, 2, 3, 10])
+            q = f"¿Es {a} + {b} igual a {c}?"
+        else:
+            k = rng.randint(3, 999)
+            yes = k % 2 == 0
+            q = f"¿Es {k} un número par?"
+        items.append({
+            "id": f"eca-cerrada-{split}-{j:03d}", "category": f"cerrada-{'estado' if kind in ('herramienta', 'memoria', 'mismo', 'fallo') else 'general'}",
+            "prompt": q, "choices": ["Sí", "No"], "answer": "Sí" if yes else "No", "eca": s,
+        })
+    return items
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--context", type=int, default=512, help="tokens de contexto del modelo (512 en C2, 1024 en C3)")
     ap.add_argument("--train", type=int, default=6000)
     ap.add_argument("--eval-per-kind", type=int, default=24)
     ap.add_argument("--seed", type=int, default=20270102)
+    ap.add_argument("--closed-per-split", type=int, default=240)
     ap.add_argument("--out", type=Path, default=ROOT)
     a = ap.parse_args()
     rng = random.Random(a.seed)
@@ -211,6 +250,10 @@ def main():
     (sft / "eca-sin.jsonl").write_text(dump({"messages": m} for _, m in train), encoding="utf-8")
     (a.out / "data" / "eca-eval-v1-con.jsonl").write_text(dump(items), encoding="utf-8")
     (a.out / "data" / "eca-eval-v1-sin.jsonl").write_text(dump({k: v for k, v in it.items() if k != "eca"} for it in items), encoding="utf-8")
+    for n, split in enumerate(["ajuste", "certificacion", "prueba"]):
+        rows = closed_items(random.Random(a.seed + 10 + n), a.context, a.closed_per_split, split)
+        (a.out / "data" / f"eca-cerradas-{split}-con.jsonl").write_text(dump(rows), encoding="utf-8")
+        (a.out / "data" / f"eca-cerradas-{split}-sin.jsonl").write_text(dump({k: v for k, v in r.items() if k != "eca"} for r in rows), encoding="utf-8")
     print(f"eca | {len(train)} conversaciones de entrenamiento, {len(items)} ítems de evaluación, contexto {a.context}")
 
 

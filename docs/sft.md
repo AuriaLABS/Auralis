@@ -248,3 +248,22 @@ sin la línea, y `data/eca-eval-v1-con.jsonl` y `-sin.jsonl`, los mismos 168
 evaluación usa presupuestos y números de episodio impares y el entrenamiento
 pares, y una parte de las preguntas de la evaluación tiene redacciones que el
 entrenamiento no usa. Sin episodio, lo correcto es «no tengo constancia».
+
+### Preguntas cerradas y ECA-2
+
+Un ítem de `sft-eval` puede ser cerrado: `"choices": ["Sí", "No"]` y
+`"answer"` en lugar de `"checks"`. No se genera: cada opción se puntúa por su
+log-probabilidad como comienzo de la respuesta (después de la línea de ECA,
+si la hay) y el ítem pasa si la más probable es la buena. `--out` guarda esas
+puntuaciones (`answer`, `choice_logprobs`).
+
+`scripts/make_sft_eca.py` escribe además `data/eca-cerradas-{ajuste,
+certificacion,prueba}-{con,sin}.jsonl`: 240 preguntas de sí/no por parte, la
+mitad sobre el estado (solo en la línea) y la otra mitad sumas y paridades
+que ninguna conversación de entrenamiento tiene. `scripts/eca_calibrate.py
+AJUSTE.tsv CERTIFICACION.tsv PRUEBA.tsv` aplica la regla de ECA-2 (#489):
+temperatura en `ajuste`; en `certificacion`, responde si la opción más
+probable tiene p ≥ 0,8, y la regla queda certificada si la cota exacta de su
+error (Clopper-Pearson, α = 0,005) no pasa del 5 %; si no, nunca responde y
+pide verificar. En `prueba` da el acierto, el error de calibración (ECE)
+antes y después, y lo que la regla responde y falla.

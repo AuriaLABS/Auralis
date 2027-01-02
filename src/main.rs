@@ -2957,11 +2957,18 @@ fn run_sft_eval(args: &[String]) -> Result<(), String> {
     );
     let t0 = Instant::now();
     let mut outcomes = Vec::with_capacity(items.len());
+    let mut scores: Vec<Vec<f64>> = Vec::with_capacity(items.len());
     for item in &items {
-        let reply = sft_eval::item_reply(&gpt, &tok, item, tokens)?;
-        let o = sft_eval::score(item, &reply);
+        let (o, lp) = if item.answer.is_some() {
+            let lp = sft_eval::choice_logprobs(&gpt, &tok, item)?;
+            (sft_eval::score_choices(item, &lp), lp)
+        } else {
+            let reply = sft_eval::item_reply(&gpt, &tok, item, tokens)?;
+            (sft_eval::score(item, &reply), Vec::new())
+        };
         println!("sft_eval_item | id={} passed={} reply={:?}", o.id, o.passed, o.reply.chars().take(120).collect::<String>());
         outcomes.push(o);
+        scores.push(lp);
     }
     let (cats, passed, total) = sft_eval::summary(&outcomes);
     for (c, p, t) in &cats {
@@ -2973,10 +2980,23 @@ fn run_sft_eval(args: &[String]) -> Result<(), String> {
         t0.elapsed().as_secs_f64()
     );
     if let Some(path) = out {
-        let mut tsv = String::from("id\tcategory\tpassed\tfailed_checks\treply\n");
-        for o in &outcomes {
+        // choice_logprobs: for closed items, the log-probability of each
+        // choice in order (answer = index of the right one), for ECA-2.
+        let mut tsv = String::from("id\tcategory\tpassed\tfailed_checks\treply\tanswer\tchoice_logprobs\n");
+        for ((o, lp), item) in outcomes.iter().zip(&scores).zip(&items) {
             let failed: Vec<String> = o.failed.iter().map(|i| i.to_string()).collect();
-            tsv.push_str(&format!("{}\t{}\t{}\t{}\t{}\n", o.id, o.category, o.passed, failed.join(","), o.reply.replace(['\t', '\n'], " ")));
+            let lps: Vec<String> = lp.iter().map(|x| format!("{x:.6}")).collect();
+            let answer = item.answer.map(|a| a.to_string()).unwrap_or_default();
+            tsv.push_str(&format!(
+                "{}\t{}\t{}\t{}\t{}\t{}\t{}\n",
+                o.id,
+                o.category,
+                o.passed,
+                failed.join(","),
+                o.reply.replace(['\t', '\n'], " "),
+                answer,
+                lps.join(",")
+            ));
         }
         fs::write(&path, tsv).map_err(|e| format!("{}: {e}", path.display()))?;
         println!("sft_eval | report {}", path.display());
