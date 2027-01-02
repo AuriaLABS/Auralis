@@ -267,3 +267,36 @@ probable tiene p ≥ 0,8, y la regla queda certificada si la cota exacta de su
 error (Clopper-Pearson, α = 0,005) no pasa del 5 %; si no, nunca responde y
 pide verificar. En `prueba` da el acierto, el error de calibración (ECE)
 antes y después, y lo que la regla responde y falla.
+
+### Primer A/B de ECA, con C2 (2 de enero de 2027)
+
+Base: C2 afinado con las conversaciones de C3a (`runs/c3a-c2/c2-chat.bin`,
+44 M parámetros, contexto 512). Dos afinados iguales en la CPU (300 pasos,
+batch 8, lr 1e-4, semilla 7, `eca-{con,sin}.jsonl` más las conversaciones
+sintéticas), uno con la línea de ECA y otro sin ella
+(`probar_eca_c2.bat`, `runs/eca-c2`).
+
+| `eca-eval-v1` (168) | base | sin ECA | sin ECA, con la línea delante | con ECA |
+|---|---:|---:|---:|---:|
+| contexto | 0/24 | 16/24 | 24/24 | **24/24** |
+| presupuesto | 0/24 | 0/24 | 0/24 | **16/24** |
+| herramienta | 3/24 | 16/24 | 16/24 | **17/24** |
+| memoria | 0/24 | 9/24 | 13/24 | **23/24** |
+| episodio | 0/24 | 6/24 | 6/24 | **13/24** |
+| mismo modelo | 0/24 | 10/24 | 16/24 | 12/24 |
+| número de episodio | 0/24 | 3/24 | 3/24 | **22/24** |
+| **total** | 3 (1,8 %) | 60 (35,7 %) | 78 (46,4 %) | **127 (75,6 %)** |
+
+- Con ECA el modelo lee la línea: con las redacciones del entrenamiento
+  acierta 16/16 en contexto y en presupuesto, 15/16 en memoria, 12/16 en el
+  último episodio y 22/24 en el número de episodio, que sin la línea es
+  imposible (3/24).
+- No generaliza a redacciones nuevas en presupuesto (0/8: responde con el
+  contexto) ni en el episodio (1/8). Con 44 M parámetros y 6 000
+  conversaciones de plantilla aprende las preguntas más que el concepto.
+  Para C3: más variedad de redacciones y medirlo aparte.
+- «Mismo modelo» queda al nivel del azar en las dos versiones (12/24).
+- Sin ECA, lo que acierta es lo constante (el contexto siempre es 512) o el
+  azar en las preguntas de sí/no.
+- `c3a-eval-v1` no empeora: 12/123 la base y la versión con ECA, 8/123 la de
+  sin ECA (diferencias de pocos ítems).
