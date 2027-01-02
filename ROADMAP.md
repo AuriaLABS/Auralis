@@ -179,6 +179,25 @@ seguir instrucciones en el chat.
 - **Después:** preferencias (por ejemplo, DPO sobre pares buena/mala
   respuesta), cuando el afinado supervisado esté medido.
 
+**ECA sobre C3 (decisión del 2 de enero de 2027):** dos versiones del
+asistente a partir de la misma base C3, una **sin ECA** (C3a) y otra **con
+ECA** (C3a-ECA: identidad, memoria episódica y metacognición, PR #489). No
+hace falta entrenar C3 dos veces: ECA actúa en la inferencia (el contexto de
+estado y episodios va delante del prompt) y en el ajuste. Las dos versiones
+se ajustan con las mismas conversaciones, con la misma semilla y los mismos
+pasos, y la de ECA añade su contexto y sus ejemplos. Después se comparan:
+
+- `c3a-eval-v1` completa, para ver que ECA no empeora nada de lo que ya se
+  mide;
+- las pruebas propias de ECA: usar bien el estado y los episodios, y la
+  calibración (cuándo responde, cuándo verifica y cuándo se abstiene), con
+  sus umbrales fijados antes de ajustar;
+- la versión sin ECA con el contexto de ECA delante del prompt, para separar
+  lo que aporta el ajuste de lo que aporta el contexto.
+
+Se queda la versión con ECA solo si mejora sus pruebas sin perder nada
+medible en `c3a-eval-v1`.
+
 ## C3b — C3 con más tokens
 
 C3 sigue entrenando desde su checkpoint, con la misma arquitectura y el mismo
