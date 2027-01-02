@@ -225,6 +225,7 @@ fn variant_pair(gpt: &Gpt, n: usize, t: usize, variant: &str, cap: Option<u64>) 
             matmul_big_min_tiles: 1,
             matmul_prefetch: variant == "pf",
             matmul_direct: variant == "direct",
+            bmm_direct: Some(variant == "bmm"),
             buffer_cap: cap,
             ..Default::default()
         };
@@ -260,6 +261,7 @@ fn same_bits_as_matmul_big(variant: &str) {
         matmul_big_min_tiles: 1,
         matmul_prefetch: variant == "pf",
         matmul_direct: variant == "direct",
+        bmm_direct: Some(variant == "bmm"),
         ..Default::default()
     };
     compare_with(cfg, 2, 150, options);
@@ -273,6 +275,29 @@ fn prefetching_matmul_gives_the_same_bits() {
 #[test]
 fn direct_matmul_gives_the_same_bits() {
     same_bits_as_matmul_big("direct");
+}
+
+#[test]
+fn direct_attention_products_give_the_same_bits() {
+    same_bits_as_matmul_big("bmm");
+}
+
+#[test]
+fn autotuning_the_attention_products_keeps_the_bits() {
+    let Some(ctx) = context() else { return };
+    let cfg = Config { vocab: 300, n_embd: 128, n_head: 4, n_layer: 1, block: 150, n_ff: 384 };
+    let gpt = Gpt::new(cfg, &mut StdRng::seed_from_u64(5));
+    let b = batch(cfg, 2, 150, 11);
+    let options = || GpuTrainerOptions { bmm_direct: None, ..Default::default() };
+    let reference = GpuTrainer::with_options(&ctx, &gpt, 2, 150, options()).unwrap();
+    let (l0, g0) = reference.loss_and_grads(&b.inputs, &b.targets).unwrap();
+    drop(reference);
+    let mut tuned = GpuTrainer::with_options(&ctx, &gpt, 2, 150, options()).unwrap();
+    let (plain, direct, _) = tuned.autotune_bmm().unwrap();
+    assert!(plain > 0.0 && direct > 0.0);
+    let (l1, g1) = tuned.loss_and_grads(&b.inputs, &b.targets).unwrap();
+    assert_eq!(l0.to_bits(), l1.to_bits());
+    assert!(g0.iter().zip(&g1).all(|(a, b)| a.to_bits() == b.to_bits()));
 }
 
 /// Large models: when parameters, gradients and Adam's moments do not fit in
