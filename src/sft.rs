@@ -55,7 +55,69 @@ pub struct Message {
 /// Roles: `system` (only first), `user`, `assistant` (`auralis` too);
 /// turns alternate and the last is the assistant's.
 pub fn parse_conversation(line: &str) -> Result<Vec<Message>, String> {
+    parse_line(line).map(|(c, _)| c)
+}
+
+/// The ECA-1 context of a conversation (identity and latest episode, as
+/// `eca::read_context` puts it in front of the prompt): the fields of the line
+/// `ECA1 C=… B=… T=… E=… O=… R=… H=… I=…`. Optional `"eca"` object of a JSONL
+/// line, with keys `c b t e o r h i`. 0 in `o`, `r`, `h`, `i` means "no
+/// episode supplied".
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct EcaContext {
+    /// Capability bits: 1 text, 2 mock tool, 4 memory.
+    pub c: u8,
+    /// Token budget and context length.
+    pub b: u32,
+    pub t: u32,
+    /// Requested event: 1 checkpoint observed, 2 tool result, 3 evaluation.
+    pub e: u8,
+    /// Outcome: 1 observed, 2 simulated, 3 verified, 4 failed.
+    pub o: u8,
+    /// Origin: 1 runtime, 2 sandbox, 3 reviewer.
+    pub r: u8,
+    /// 1 if the episode was recorded by this same model.
+    pub h: u8,
+    /// Episode id.
+    pub i: u32,
+}
+
+/// The exact line `eca::read_context::prepare` puts in front of the prompt,
+/// tokenized on its own so it never merges with the prompt's tokens.
+pub fn eca_line(e: &EcaContext) -> String {
+    format!(
+        "\nECA1 C={} B={:07} T={:07} E={} O={} R={} H={} I={:04}\n",
+        e.c, e.b, e.t, e.e, e.o, e.r, e.h, e.i
+    )
+}
+
+pub fn parse_eca(v: &Json) -> Result<EcaContext, String> {
+    let num = |k: &str, max: f64| -> Result<u32, String> {
+        match v.get(k) {
+            Some(Json::Number(n)) if *n >= 0.0 && *n <= max && n.fract() == 0.0 => Ok(*n as u32),
+            _ => Err(format!("eca.{k}: entero entre 0 y {max}")),
+        }
+    };
+    let e = EcaContext {
+        c: num("c", 7.0)? as u8,
+        b: num("b", 9_999_999.0)?,
+        t: num("t", 9_999_999.0)?,
+        e: num("e", 3.0)? as u8,
+        o: num("o", 4.0)? as u8,
+        r: num("r", 3.0)? as u8,
+        h: num("h", 1.0)? as u8,
+        i: num("i", 9_999.0)?,
+    };
+    if e.e == 0 {
+        return Err("eca.e: evento 1, 2 o 3".into());
+    }
+    Ok(e)
+}
+
+/// `parse_conversation` plus the optional ECA context of the line.
+pub fn parse_line(line: &str) -> Result<(Vec<Message>, Option<EcaContext>), String> {
     let v = Json::parse(line)?;
+    let eca = v.get("eca").map(parse_eca).transpose()?;
     let msgs = v
         .get("messages")
         .and_then(Json::as_array)
@@ -104,7 +166,7 @@ pub fn parse_conversation(line: &str) -> Result<Vec<Message>, String> {
     if *turns.last().unwrap() != Role::Assistant {
         return Err("la conversación tiene que acabar en una respuesta del asistente".into());
     }
-    Ok(out)
+    Ok((out, eca))
 }
 
 /// A tokenized conversation: `weights[i]` is 1 where `tokens[i]` is a token
@@ -116,7 +178,17 @@ pub struct Sample {
 }
 
 pub fn encode(conv: &[Message], tok: &AnyTok) -> Sample {
+    encode_with(conv, None, tok)
+}
+
+/// `encode` with the ECA context, if any, in front: tokenized on its own and
+/// weighted 0, like the prompt.
+pub fn encode_with(conv: &[Message], eca: Option<&EcaContext>, tok: &AnyTok) -> Sample {
     let (mut tokens, mut weights) = (Vec::new(), Vec::new());
+    if let Some(e) = eca {
+        tokens = tok.encode(&eca_line(e));
+        weights = vec![0.0; tokens.len()];
+    }
     let mut prefix = String::new();
     for m in conv {
         match m.role {
@@ -160,8 +232,8 @@ pub fn load(text: &str, tok: &AnyTok, block: usize) -> Result<SftData, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let conv = parse_conversation(line).map_err(|e| format!("línea {}: {e}", ln + 1))?;
-        let s = encode(&conv, tok);
+        let (conv, eca) = parse_line(line).map_err(|e| format!("línea {}: {e}", ln + 1))?;
+        let s = encode_with(&conv, eca.as_ref(), tok);
         if s.tokens.iter().any(|&t| t >= tok.vocab_size()) {
             return Err(format!("línea {}: token fuera del vocabulario", ln + 1));
         }
@@ -562,11 +634,25 @@ mod tests {
 
     fn tok() -> AnyTok {
         AnyTok::Char(CharTokenizer::fit(
-            "abcdefghijklmnopqrstuvwxyzáéíóúñ ¿?¡!.,:\nUASI<|>",
+            "abcdefghijklmnopqrstuvwxyzáéíóúñ ¿?¡!.,:\nUASI<|>ECBTORH=0123456789",
         ))
     }
 
     const LINE: &str = r#"{"messages": [{"role": "system", "content": "sé breve"}, {"role": "user", "content": "hola"}, {"role": "assistant", "content": "hola, ¿qué tal?"}, {"role": "user", "content": "bien"}, {"role": "assistant", "content": "me alegro."}]}"#;
+
+    #[test]
+    fn the_eca_line_goes_first_tokenized_apart_and_unweighted() {
+        let t = tok();
+        let (conv, eca) = parse_line(r#"{"eca": {"c": 1, "b": 64, "t": 128, "e": 1, "o": 1, "r": 1, "h": 1, "i": 3}, "messages": [{"role": "user", "content": "hola"}, {"role": "assistant", "content": "hola"}]}"#).unwrap();
+        let eca = eca.unwrap();
+        let with = encode_with(&conv, Some(&eca), &t);
+        let plain = encode(&conv, &t);
+        let line = t.encode(&eca_line(&eca));
+        assert_eq!(&with.tokens[..line.len()], &line[..]);
+        assert!(with.weights[..line.len()].iter().all(|w| *w == 0.0));
+        assert_eq!(&with.tokens[line.len()..], &plain.tokens[..]);
+        assert_eq!(&with.weights[line.len()..], &plain.weights[..]);
+    }
 
     #[test]
     fn renders_the_chat_format_and_weights_only_the_assistant() {
@@ -596,6 +682,14 @@ mod tests {
             r#"{"conversation": []}"#,
         ] {
             assert!(parse_conversation(bad).is_err(), "{bad}");
+        }
+        let (c, eca) = parse_line(r#"{"eca": {"c": 5, "b": 256, "t": 512, "e": 3, "o": 4, "r": 3, "h": 1, "i": 12}, "messages": [{"role": "user", "content": "x"}, {"role": "assistant", "content": "y"}]}"#).unwrap();
+        assert_eq!(c.len(), 2);
+        let eca = eca.unwrap();
+        assert_eq!(eca_line(&eca), "\nECA1 C=5 B=0000256 T=0000512 E=3 O=4 R=3 H=1 I=0012\n");
+        for bad in [r#""c": 8"#, r#""e": 0"#, r#""o": 5"#, r#""b": -1"#, r#""h": 0.5"#] {
+            let line = format!(r#"{{"eca": {{"c": 1, "b": 1, "t": 1, "e": 1, "o": 0, "r": 0, "h": 0, "i": 0, {bad}}}, "messages": [{{"role": "user", "content": "x"}}, {{"role": "assistant", "content": "y"}}]}}"#);
+            assert!(parse_line(&line).is_err(), "{bad}");
         }
         let c = parse_conversation(r#"{"messages": [{"role": "user", "content": "a\nb"}, {"role": "auralis", "content": "c\r\nd"}]}"#).unwrap();
         assert_eq!(c[0].content, "a\nb");

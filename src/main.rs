@@ -2958,7 +2958,7 @@ fn run_sft_eval(args: &[String]) -> Result<(), String> {
     let t0 = Instant::now();
     let mut outcomes = Vec::with_capacity(items.len());
     for item in &items {
-        let reply = sft_eval::greedy_reply(&gpt, &tok, &sft_eval::prompt(item), tokens)?;
+        let reply = sft_eval::item_reply(&gpt, &tok, item, tokens)?;
         let o = sft_eval::score(item, &reply);
         println!("sft_eval_item | id={} passed={} reply={:?}", o.id, o.passed, o.reply.chars().take(120).collect::<String>());
         outcomes.push(o);
