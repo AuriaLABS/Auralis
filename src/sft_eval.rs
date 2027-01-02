@@ -44,6 +44,12 @@ pub struct Item {
     pub checks: Vec<Check>,
     /// ECA-1 context in front of the prompt (`"eca"`, as in `auralis sft`).
     pub eca: Option<sft::EcaContext>,
+    /// Closed question (`"choices"` and `"answer"`): instead of generating, each
+    /// choice is scored by its log-probability as the start of the reply, and
+    /// the item passes when the most likely one is `answer`. The scores are what
+    /// ECA-2 calibrates (temperature, then respond / verify / abstain).
+    pub choices: Vec<String>,
+    pub answer: Option<usize>,
 }
 
 /// Lower case without accents (á→a, ü→u, ñ stays ñ), for lenient matching.
@@ -138,19 +144,43 @@ pub fn load(text: &str) -> Result<Vec<Item>, String> {
             }
         }
         turns.push(Message { role: Role::User, content: prompt });
-        let checks: Vec<Check> = v
-            .get("checks")
-            .and_then(Json::as_array)
-            .ok_or_else(|| at("falta checks".into()))?
-            .iter()
-            .map(parse_check)
-            .collect::<Result<_, _>>()
-            .map_err(at)?;
-        if checks.is_empty() {
+        let choices: Vec<String> = match v.get("choices") {
+            None => Vec::new(),
+            Some(c) => c
+                .as_array()
+                .ok_or_else(|| at("choices: lista".into()))?
+                .iter()
+                .map(|x| x.as_str().filter(|t| !t.trim().is_empty()).map(str::to_string))
+                .collect::<Option<_>>()
+                .ok_or_else(|| at("choices: textos no vacíos".into()))?,
+        };
+        let answer = match (&choices[..], field("answer")) {
+            ([], None) => None,
+            ([], Some(_)) => return Err(at("answer sin choices".into())),
+            (c, Some(a)) if c.len() >= 2 => {
+                let i = c.iter().position(|x| *x == a).ok_or_else(|| at(format!("answer {a:?} no está en choices")))?;
+                if c.iter().filter(|x| **x == a).count() > 1 {
+                    return Err(at("choices repetidas".into()));
+                }
+                Some(i)
+            }
+            _ => return Err(at("choices necesita al menos dos y answer".into())),
+        };
+        let checks: Vec<Check> = match v.get("checks") {
+            None if answer.is_some() => Vec::new(),
+            c => c
+                .and_then(Json::as_array)
+                .ok_or_else(|| at("falta checks".into()))?
+                .iter()
+                .map(parse_check)
+                .collect::<Result<_, _>>()
+                .map_err(at)?,
+        };
+        if checks.is_empty() && answer.is_none() {
             return Err(at("checks vacío".into()));
         }
         let eca = v.get("eca").map(sft::parse_eca).transpose().map_err(at)?;
-        items.push(Item { id, category, turns, checks, eca });
+        items.push(Item { id, category, turns, checks, eca, choices, answer });
     }
     if items.is_empty() {
         return Err("el fichero no tiene ítems".into());
@@ -230,6 +260,46 @@ pub fn item_reply(gpt: &Gpt, tok: &AnyTok, item: &Item, max_tokens: usize) -> Re
     greedy_reply_ids(gpt, tok, ids, max_tokens)
 }
 
+/// Log-probability of each choice as the start of the reply to `item` (after
+/// its ECA line and prompt), summed over the choice's tokens.
+pub fn choice_logprobs(gpt: &Gpt, tok: &AnyTok, item: &Item) -> Result<Vec<f64>, String> {
+    let mut prefix = item.eca.as_ref().map(|e| tok.encode(&sft::eca_line(e))).unwrap_or_default();
+    prefix.extend(tok.encode(&prompt(item)));
+    let v = gpt.cfg.vocab;
+    item.choices
+        .iter()
+        .map(|c| {
+            let k = tok.encode(c);
+            if k.is_empty() || prefix.len() + k.len() > gpt.cfg.block + 1 {
+                return Err(format!("{}: la opción {c:?} no cabe en el contexto", item.id));
+            }
+            let seq: Vec<usize> = prefix.iter().chain(&k).copied().collect();
+            let logits = gpt.logits(&seq[..seq.len() - 1]);
+            let mut total = 0.0f64;
+            for pos in prefix.len() - 1..seq.len() - 1 {
+                let row = &logits[pos * v..(pos + 1) * v];
+                let max = row.iter().fold(f32::NEG_INFINITY, |a, &b| a.max(b)) as f64;
+                let lse = max + row.iter().map(|&x| (x as f64 - max).exp()).sum::<f64>().ln();
+                total += row[seq[pos + 1]] as f64 - lse;
+            }
+            Ok(total)
+        })
+        .collect()
+}
+
+/// Scores a closed item: the reply is the most likely choice (the first on a tie).
+pub fn score_choices(item: &Item, logprobs: &[f64]) -> Outcome {
+    let best = logprobs.iter().enumerate().fold(0, |b, (i, &x)| if x > logprobs[b] { i } else { b });
+    let passed = Some(best) == item.answer;
+    Outcome {
+        id: item.id.clone(),
+        category: item.category.clone(),
+        passed,
+        failed: if passed { vec![] } else { vec![0] },
+        reply: item.choices[best].clone(),
+    }
+}
+
 fn greedy_reply_ids(gpt: &Gpt, tok: &AnyTok, mut ids: Vec<usize>, max_tokens: usize) -> Result<String, String> {
     let block = gpt.cfg.block;
     if ids.len() + 1 > block {
@@ -303,6 +373,31 @@ mod tests {
         assert!(!c(r#"{"number": 56}"#).holds("Son 560."));
         assert!(c(r#"{"json_keys": ["nombre", "edad"]}"#).holds("```json\n{\"nombre\": \"Ana\", \"edad\": 30}\n```"));
         assert!(!c(r#"{"json_keys": ["nombre"]}"#).holds("nombre: Ana"));
+    }
+
+    #[test]
+    fn closed_items_pick_the_most_likely_choice() {
+        let items = load(concat!(
+            r#"{"id": "a", "category": "cerrada", "prompt": "¿Sí o no?", "choices": ["Sí", "No"], "answer": "No"}"#,
+            "\n",
+            r#"{"id": "b", "category": "cerrada", "prompt": "¿Sí o no?", "choices": ["Sí", "No"], "answer": "Sí", "eca": {"c": 3, "b": 10, "t": 64, "e": 2, "o": 2, "r": 2, "h": 1, "i": 7}}"#,
+        ))
+        .unwrap();
+        assert_eq!(items[0].answer, Some(1));
+        assert!(items[0].checks.is_empty() && items[1].eca.is_some());
+        let o = score_choices(&items[0], &[-3.0, -1.0]);
+        assert!(o.passed && o.reply == "No");
+        let o = score_choices(&items[1], &[-3.0, -1.0]);
+        assert!(!o.passed);
+        for bad in [
+            r#"{"id": "a", "category": "x", "prompt": "p", "choices": ["Sí", "No"], "answer": "Quizá"}"#,
+            r#"{"id": "a", "category": "x", "prompt": "p", "choices": ["Sí"], "answer": "Sí"}"#,
+            r#"{"id": "a", "category": "x", "prompt": "p", "choices": ["Sí", "Sí"], "answer": "Sí"}"#,
+            r#"{"id": "a", "category": "x", "prompt": "p", "answer": "Sí"}"#,
+            r#"{"id": "a", "category": "x", "prompt": "p", "choices": ["Sí", ""], "answer": "Sí"}"#,
+        ] {
+            assert!(load(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
