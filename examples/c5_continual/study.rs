@@ -3,7 +3,9 @@
 use super::ledger::{Entry, Ledger};
 use super::metrics::{compare, Score};
 use super::recall::Recall;
+use super::rehearsal;
 use super::selection::{self, Policy};
+use super::session::{self, Session};
 use auralis::byte_bpe::ByteBpe;
 use auralis::checkpoint;
 use auralis::model::{Config, Gpt};
@@ -28,11 +30,16 @@ const ROUNDS: [&[Update]; 5] = [
     &[("Runa", None, "B")],
 ];
 const SEEDS: [u64; 3] = [7, 19, 41];
-const STEPS: &str = "140";
+const STEPS: usize = 140;
+const WARM: usize = 40;
 const BLOCK: usize = 32;
 
 fn question(name: &str, card: u8) -> String {
     format!("Sello {card} de {name}")
+}
+
+pub fn prompt(name: &str, card: u8) -> String {
+    format!("{}{}\n{}", sft::USER, question(name, card), sft::ASSISTANT)
 }
 
 fn lessons<'a>(facts: impl Iterator<Item = &'a Entry>) -> String {
@@ -63,6 +70,7 @@ fn train(
     parent: &str,
     dataset: &str,
     candidate: &str,
+    steps: usize,
 ) -> Result<()> {
     let before = fs::read(dir.join(parent))?;
     let result = Command::new(binary)
@@ -72,7 +80,8 @@ fn train(
         .env("AURALIS_KERNELS", "exact")
         .args(["sft", parent, dataset, "--out", candidate])
         .args(["--device", "cpu", "--pack", "off", "--eval-fraction", "0"])
-        .args(["--steps", STEPS, "--batch", "4", "--lr", "0.004", "--seed"])
+        .arg("--steps").arg(steps.to_string())
+        .args(["--batch", "4", "--lr", "0.004", "--seed"])
         .arg(seed.to_string())
         .output()?;
     if fs::read(dir.join(parent))? != before {
@@ -84,7 +93,7 @@ fn train(
     let log = String::from_utf8(result.stdout)?;
     fs::write(dir.join(format!("{candidate}.log")), &log)?;
     if !log.contains("truncated=0 skipped=0 ")
-        || !log.contains(&format!("step={STEPS}/{STEPS} "))
+        || !log.contains(&format!("step={steps}/{steps} "))
         || fs::read(dir.join(candidate))? == before
     {
         return Err(format!("incomplete SFT run: {candidate}").into());
@@ -95,7 +104,7 @@ fn train(
 fn prompt_loss(
     gpt: &Gpt, tok: &AnyTok, name: &str, answer: &str, card: u8,
 ) -> Result<(String, f64)> {
-    let prompt = format!("{}{}\n{}", sft::USER, question(name, card), sft::ASSISTANT);
+    let prompt = prompt(name, card);
     let mut tokens = tok.encode(&prompt);
     let label = tok.encode(answer);
     if tokens.len() + 12 > gpt.cfg.block
@@ -122,11 +131,16 @@ fn probe(gpt: &Gpt, tok: &AnyTok, name: &str, answer: &str) -> Result<(Score, St
     Ok((Score { id: name.into(), correct: reply == answer, nll }, reply))
 }
 
-/// Read only the final index. This command never loads a model.
-pub fn lookup(dir: &Path, name: &str) -> Result<String> {
+fn validate_name(name: &str) -> Result<()> {
     if name.is_empty() || name.len() > 64 || !name.bytes().all(|b| b.is_ascii_alphabetic()) {
         return Err("expected a short ASCII lesson name".into());
     }
+    Ok(())
+}
+
+/// Read only the final index. This command never loads a model.
+pub fn lookup(dir: &Path, name: &str) -> Result<String> {
+    validate_name(name)?;
     let snapshot = ROUNDS.len() - 1;
     let index = Recall::open(dir, snapshot)?;
     Ok(match index.lookup(name)? {
@@ -136,6 +150,24 @@ pub fn lookup(dir: &Path, name: &str) -> Result<String> {
         ),
         None => format!("source=none name={name} snapshot={snapshot}"),
     })
+}
+
+/// Read-only inference with the pilot's last automatic checkpoint.
+pub fn ask(dir: &Path, name: &str) -> Result<String> {
+    validate_name(name)?;
+    let snapshot = ROUNDS.len() - 1;
+    let ledger = Ledger::load(&dir.join("memory"))?;
+    let file = format!("auto-{snapshot}.bin");
+    let (session, _) = Session::open(dir, &file, snapshot, &ledger)?;
+    let d = session.query(name)?;
+    let citation = match d.citation {
+        Some((round, id)) => format!(" round={round} id={id}"),
+        None => String::new(),
+    };
+    Ok(format!(
+        "source={} name={name} answer={} snapshot={snapshot}{citation} reason={} confidence={:.6} queried={}",
+        d.source, d.answer.as_deref().unwrap_or("-"), d.reason, d.confidence, d.queried
+    ))
 }
 
 struct Evaluation {
@@ -220,6 +252,11 @@ impl Evaluation {
     }
 }
 
+struct Reports {
+    scores: String,
+    routes: String,
+}
+
 struct Arm {
     name: &'static str,
     parent: String,
@@ -231,6 +268,51 @@ impl Arm {
         Self { name, parent: "base.bin".into(), clean: true }
     }
 
+    // At most one repair per round. Decide and train before evaluating card 5
+    // on any of this arm's checkpoints. No test result enters the next plan.
+    fn automatic(
+        &self, binary: &Path, dir: &Path, seed: u64, ledger: &Ledger, round: usize,
+        scores: &mut String,
+    ) -> Result<(Session, String)> {
+        let interim = format!("mid-{round}.bin");
+        let file = format!("auto-{round}.bin");
+        let delta = format!("update-{round}.jsonl");
+        let before = session::audit(dir, &self.parent, ledger)?;
+        train(binary, dir, seed, &self.parent, &delta, &interim, WARM)?;
+        let mid = session::audit(dir, &interim, ledger)?;
+        let plan = rehearsal::plan(ledger, round, &before, &mid)?;
+        let (repair, rehearsed) = if plan.selected.is_empty() {
+            fs::copy(dir.join(&interim), dir.join(&file))?;
+            (0, String::from("-"))
+        } else {
+            let part = format!("repair-{round}.jsonl");
+            fs::write(dir.join(&part), lessons(plan.selected.iter().copied()))?;
+            let steps = STEPS - WARM;
+            train(binary, dir, seed, &interim, &part, &file, steps)?;
+            let names = plan.selected.iter().map(|e| e.name.as_str()).collect::<Vec<_>>();
+            (steps, names.join(","))
+        };
+        let (session, after) = Session::open(dir, &file, round, ledger)?;
+        let (restored, weakened) = rehearsal::changes(&mid, &after)?;
+        let remaining = after.values().filter(|&&misses| misses > 0).count();
+        let mut rows = String::from("round\tid\torigin\tcorrected\tbefore\tmid\tafter\tselected\n");
+        for e in ledger.active() {
+            let selected = plan.selected.iter().any(|entry| entry.name == e.name);
+            rows.push_str(&format!(
+                "{round}\t{}\t{}\t{}\t{}\t{}\t{}\t{selected}\n",
+                e.name, e.round, e.corrected, before[&e.name], mid[&e.name], after[&e.name]
+            ));
+        }
+        fs::write(dir.join(format!("audit-{round}.tsv")), rows)?;
+        let probe = evaluate(dir, &interim, ledger, round, scores)?;
+        let hits = probe.all().filter(|s| s.correct).count();
+        let total = probe.all().count();
+        Ok((session, format!(
+            " warm={WARM} repair={repair} weak={} forgotten={} restored={restored} weakened={weakened} remaining={remaining} rehearsed={rehearsed} interim={hits}/{total}",
+            plan.weak, plan.forgotten
+        )))
+    }
+
     fn update(
         &mut self,
         binary: &Path,
@@ -238,14 +320,14 @@ impl Arm {
         seed: u64,
         ledger: &Ledger,
         round: usize,
-        details: &mut String,
+        reports: &mut Reports,
     ) -> Result<String> {
         let mode = self.name;
         let file = format!("{mode}-{round}.bin");
         let delta = format!("update-{round}.jsonl");
         let mut picked = String::from("-");
         let dataset = match mode {
-            "new_only" => delta,
+            "new_only" | "auto" => delta,
             "replay" => format!("{delta},retained-{round}.jsonl"),
             "selective" | "uniform" => {
                 // Choose from the active, unchanged lessons *before* probing
@@ -272,9 +354,16 @@ impl Arm {
             "withheld" if round == 4 => format!("{delta},without-luma.jsonl"),
             _ => return Err("unsupported experiment arm".into()),
         };
-        let before = evaluate(dir, &self.parent, ledger, round, details)?;
-        train(binary, dir, seed, &self.parent, &dataset, &file)?;
-        let after = evaluate(dir, &file, ledger, round, details)?;
+        let (router, audit) = if mode == "auto" {
+            self.automatic(binary, dir, seed, ledger, round, &mut reports.scores)?
+        } else {
+            train(binary, dir, seed, &self.parent, &dataset, &file, STEPS)?;
+            let (session, _) = Session::open(dir, &file, round, ledger)?;
+            (session, String::new())
+        };
+        let (raw_hits, routing) = session::measure(&router, ledger, round, &file, &mut reports.routes)?;
+        let before = evaluate(dir, &self.parent, ledger, round, &mut reports.scores)?;
+        let after = evaluate(dir, &file, ledger, round, &mut reports.scores)?;
         let d = compare(&before.old, &after.old, &before.new, &after.new)?;
 
         // Count superseded answers separately. A model that never knew the
@@ -283,6 +372,9 @@ impl Arm {
         let luma = after.hit("Luma")?;
         let total = after.all().count();
         let hits = after.all().filter(|s| s.correct).count();
+        if hits != raw_hits {
+            return Err("hybrid baseline disagrees with unassisted model".into());
+        }
         let (memory, rescued) = after.check_recall(dir, round)?;
         let correction_ok = round != 3 || (old_r && !still_r && luma);
         // Keep trajectories for analysis even after a failure. A later
@@ -290,7 +382,7 @@ impl Arm {
         self.clean &= d.eligible && correction_ok && hits == total
             && correct(&before.old) == before.old.len();
         let line = format!(
-            "c5 | seed={seed} mode={mode} round={round} parent={} old={}->{} update={}->{} total={hits}/{total} lost={} gained={} update_nll={:.5}->{:.5} luma_r={old_r}->{still_r} luma_current={luma} picked={picked} memory={memory}/{total} rescued={rescued} review={}\n",
+            "c5 | seed={seed} mode={mode} round={round} parent={} old={}->{} update={}->{} total={hits}/{total} lost={} gained={} update_nll={:.5}->{:.5} luma_r={old_r}->{still_r} luma_current={luma} picked={picked} memory={memory}/{total} rescued={rescued} {routing}{audit} review={}\n",
             self.parent, correct(&before.old), correct(&after.old), correct(&before.new),
             correct(&after.new), d.lost, d.gained, mean_loss(&before.new),
             mean_loss(&after.new), self.clean
@@ -312,8 +404,12 @@ fn experiment(binary: &Path, dir: &Path, seed: u64) -> Result<String> {
     let mut ledger = Ledger::create(&memory)?;
     let mut arms = [
         Arm::new("new_only"), Arm::new("replay"), Arm::new("selective"), Arm::new("uniform"),
+        Arm::new("auto"),
     ];
-    let mut details = String::from("round\tmodel\tgroup\tid\ttarget\tcorrect\tanswer_nll\n");
+    let mut reports = Reports {
+        scores: String::from("round\tmodel\tgroup\tid\ttarget\tcorrect\tanswer_nll\n"),
+        routes: String::from(session::HEADER),
+    };
     let mut summary = String::new();
     for (round, updates) in ROUNDS.iter().enumerate() {
         ledger.record(round, updates)?;
@@ -325,7 +421,7 @@ fn experiment(binary: &Path, dir: &Path, seed: u64) -> Result<String> {
         let delta = format!("update-{round}.jsonl");
         fs::write(dir.join(&delta), lessons(ledger.active().filter(|e| e.round == round)))?;
         if round == 0 {
-            train(binary, dir, seed, "init.bin", &delta, "base.bin")?;
+            train(binary, dir, seed, "init.bin", &delta, "base.bin", STEPS)?;
             continue;
         }
         // Exclude the obsolete version of any corrected association.
@@ -345,13 +441,14 @@ fn experiment(binary: &Path, dir: &Path, seed: u64) -> Result<String> {
                 parent: arms[1].parent.clone(),
                 clean: arms[1].clean,
             };
-            summary.push_str(&withheld.update(binary, dir, seed, &ledger, round, &mut details)?);
+            summary.push_str(&withheld.update(binary, dir, seed, &ledger, round, &mut reports)?);
         }
         for arm in &mut arms {
-            summary.push_str(&arm.update(binary, dir, seed, &ledger, round, &mut details)?);
+            summary.push_str(&arm.update(binary, dir, seed, &ledger, round, &mut reports)?);
         }
     }
-    fs::write(dir.join("scores.tsv"), details)?;
+    fs::write(dir.join("scores.tsv"), reports.scores)?;
+    fs::write(dir.join("routes.tsv"), reports.routes)?;
     Ok(summary)
 }
 

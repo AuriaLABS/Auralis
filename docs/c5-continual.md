@@ -1,6 +1,6 @@
-# C5 · Memoria consultable y repaso por rondas
+# C5 · Memoria híbrida y repaso automático
 
-El piloto compara cuatro secuencias de cuatro actualizaciones con el
+El piloto compara cinco secuencias de cuatro actualizaciones con el
 [ajuste supervisado](sft.md) real de Auralis en CPU. Genera sus propios
 ejemplos y pesos en una carpeta nueva. No acepta datos externos ni abre
 sesiones de chat, directorios de entrenamiento o checkpoints de C3.
@@ -19,7 +19,7 @@ ejercicio sin ver las asociaciones ni las preguntas reservadas.
 | 3 | Luma pasa de R a Z, Eira → P | 7 |
 | 4 | Runa → B | 8 |
 
-A partir del mismo modelo base se mantienen cuatro trayectorias. Cada una
+A partir del mismo modelo base se mantienen cinco trayectorias. Cada una
 parte del resultado de su propia ronda anterior, incluso si ha perdido
 aciertos. Así se observa el olvido acumulado sin seleccionar los mejores
 resultados. Ningún modelo se activa automáticamente.
@@ -35,8 +35,10 @@ resultados. Ningún modelo se activa automáticamente.
 - `uniform` añade dos nombres anteriores al azar sin reemplazo, con semilla
   reproducible independiente del muestreo del ajuste. Permite comparar
   ambas políticas con el mismo número de ejemplos.
+- `auto` aprende las novedades y comprueba qué necesita repasar. Solo
+  lanza el segundo ajuste si falla alguna tarjeta de entrenamiento.
 
-Ambas políticas limitadas eligen entre los nombres vigentes que no cambian
+Las políticas `selective` y `uniform` eligen entre los nombres vigentes que no cambian
 en esa ronda. En la primera solo hay dos candidatos. En total seleccionan
 8 nombres contando repeticiones entre rondas, frente a 18 con repaso
 completo. Se mantienen los pasos de optimización. Puntuar los candidatos
@@ -49,11 +51,34 @@ comprueba si recuerda la corrección después de un ajuste sin reforzarla.
 La comparación abarca un único intervalo y retirar un nombre cambia las
 frecuencias de muestreo de los demás.
 
-Cada ajuste usa Adam nuevo, 140 pasos, lote 4, tasa máxima 0,004 y un hilo.
+Cada ronda usa hasta 140 pasos, lote 4, tasa máxima 0,004 y un hilo.
+Cada invocación de `sft` reinicia Adam, incluida la segunda fase de `auto`.
 Tras cada ajuste se comprueba que el fichero de partida conserva sus bytes.
 Las preguntas de entrenamiento usan las tarjetas 1 a 4. La tarjeta 5 se
 reserva para comparar antes y después. Se mide el acierto exacto de la
 generación voraz y la pérdida del token de respuesta sin la marca de fin.
+
+## Cuándo se repasa
+
+1. En cada ronda de `auto` se comprueban las cuatro tarjetas de entrenamiento
+   de cada nombre vigente. Se guardan los fallos por nombre antes de aprender
+   las novedades y tras 40 pasos dedicados solo a estas.
+2. Basta un fallo para considerar débil una asociación. Se cuenta como
+   olvido si antes se acertaban las cuatro tarjetas y la asociación no ha
+   cambiado. Una corrección o un alta nueva quedan fuera de ese recuento.
+3. Si hay fallos, se dedican 100 pasos a las asociaciones débiles, todas
+   las novedades, las correcciones vigentes y, si queda alguno, un nombre
+   anterior dominado que se elige por rotación. Cada nombre aporta cuatro
+   ejemplos y aparece una sola vez en la selección. Si todo se recuerda,
+   se conserva el modelo intermedio sin un segundo ajuste.
+4. Se repite la comprobación para medir recuperaciones y regresiones.
+   Solo después se puntúa la tarjeta reservada del modelo intermedio
+   y del final. No hay reintentos, selección del mejor checkpoint ni
+   realimentación de las respuestas generadas como lecciones.
+
+El límite de pasos facilita comparar las trayectorias. Los reinicios de Adam,
+el orden de las lecciones y el trabajo de auditoría también varían. El ensayo
+no permite atribuir todas las diferencias al criterio de selección.
 
 ## Memoria local y correcciones
 
@@ -81,11 +106,34 @@ local de confianza. No autentica los archivos frente a cambios deliberados.
 
 La consulta exige el nombre exacto en `c5/seals`, distingue mayúsculas,
 devuelve ausencia si no hay coincidencia y rechaza resultados ambiguos.
-Después de cada ajuste se consulta cada nombre, incluso cuando el modelo
+Como control, al final de cada ronda se consulta cada nombre, incluso cuando el modelo
 ya acertó. Se contrastan la letra y su ronda con las lecciones originales.
 También se comprueba que `Lum`, `luma` y `LumaX` no den coincidencias.
 No se inyectan respuestas en el modelo ni se elige entre ambas fuentes
 conociendo de antemano el resultado correcto.
+
+## Cómo decide el sistema híbrido
+
+Al abrir una sesión se comprueba la instantánea y se evalúan las tarjetas
+1 a 4 de **todos** los nombres frente al registro. Esto requiere leer el
+registro completo al inicio. La sesión conserva una marca de debilidad
+y otra de corrección por nombre. Ninguna depende del resultado del examen.
+
+Para una clave conocida se genera una respuesta del modelo y se calcula la
+probabilidad de su primer token más probable. Se hace una única consulta
+exacta si se cumple la primera condición aplicable de esta lista.
+
+1. La asociación ha sido corregida.
+2. El modelo falló al menos una tarjeta de esa asociación al abrir la sesión.
+3. La respuesta no es una única letra mayúscula ASCII.
+4. La probabilidad es inferior a 0,90.
+
+En los demás casos se conserva la respuesta del modelo, incluso si es un
+error. El umbral es experimental y la probabilidad no está calibrada. Cada
+respuesta de memoria cita su instantánea, ronda de origen e identificador.
+Ante un nombre desconocido se abstiene sin generar y sin consultar. Una
+búsqueda sin coincidencia también produce abstención. Un índice inválido
+detiene la operación. Las consultas son de solo lectura y nunca lanzan SFT.
 
 ## Cómo reproducirlo
 
@@ -123,6 +171,18 @@ y `round=3`. El identificador `id` es local a la instantánea. La segunda
 debe devolver `source=none`. El ejemplo solo consulta nombres ficticios
 de hasta 64 letras ASCII.
 
+Para probar la decisión híbrida desde otro proceso, ejecutar
+
+```sh
+cargo run --locked --release --example c5_continual -- ask ../c5-piloto/seed-7 Luma
+cargo run --locked --release --example c5_continual -- ask ../c5-piloto/seed-7 Lum
+```
+
+`ask` abre el modelo experimental `auto-4.bin` de la semilla y reconstruye
+las marcas de la sesión. Para Luma debe citar la Z de la ronda 3 con
+`reason=corrected`. Para Lum debe indicar `source=none` y `reason=unknown`.
+Usar solo carpetas locales de confianza creadas por este piloto.
+
 ## Cómo leer el informe
 
 - `old` cuenta aciertos en asociaciones anteriores que siguen vigentes.
@@ -133,6 +193,19 @@ de hasta 64 letras ASCII.
   consultas correctas corresponden a errores del modelo. Las variantes
   comparten el índice de cada semilla y ronda. Esas consultas repetidas
   no son observaciones independientes. Ninguna afecta a `total` o `review`.
+- `hybrid` cuenta aciertos después de la decisión automática. `queries`
+  cuenta búsquedas durante las respuestas, excluyendo la preparación de la
+  sesión y el control independiente. `corrections`, `weak_keys`, `invalid`
+  y `uncertain` desglosan su motivo. `helped` y `harmed` cuentan errores
+  corregidos y aciertos perdidos frente al modelo. `abstained` cuenta
+  abstenciones en claves conocidas. `routes.tsv` permite comprobar cada caso.
+- En `auto`, `interim` mide el examen tras los primeros 40 pasos.
+  `audit-N.tsv` registra los fallos en las tarjetas de entrenamiento antes,
+  durante y después. `weak` y `forgotten` cuentan asociaciones débiles
+  y olvidadas tras la primera fase. `restored` y `weakened` cuentan las que
+  recuperan o pierden el dominio de las cuatro tarjetas tras el repaso.
+  `remaining` indica cuántas siguen con fallos y `rehearsed` lista los
+  nombres de `repair-N.jsonl`, si hubo repaso.
 - `luma_r` indica si se respondió R antes y después. `luma_current` comprueba
   la respuesta vigente después del ajuste. La tercera ronda distingue una
   sustitución aprendida de un modelo que ya había olvidado la R. La cuarta
