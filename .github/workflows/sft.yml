@@ -2,10 +2,10 @@ name: sft
 
 on:
   pull_request:
-    paths: ["src/sft.rs", "src/json.rs", "src/model.rs", "scripts/fetch_sft_es.py", "scripts/test_fetch_sft_es.py", "scripts/make_sft_synthetic.py", "scripts/make_sft_from_corpus.py", "scripts/test_make_sft_from_corpus.py", "data/sft/**", ".github/workflows/sft.yml"]
+    paths: ["src/sft.rs", "src/json.rs", "src/model.rs", "scripts/fetch_sft_es.py", "scripts/test_fetch_sft_es.py", "scripts/make_sft_synthetic.py", "scripts/make_sft_from_corpus.py", "scripts/make_sft_eca.py", "data/eca-eval-v1-*.jsonl", "src/sft_eval.rs", "scripts/test_make_sft_from_corpus.py", "data/sft/**", ".github/workflows/sft.yml"]
   push:
     branches: [main]
-    paths: ["src/sft.rs", "src/json.rs", "src/model.rs", "scripts/fetch_sft_es.py", "scripts/test_fetch_sft_es.py", "scripts/make_sft_synthetic.py", "scripts/make_sft_from_corpus.py", "scripts/test_make_sft_from_corpus.py", "data/sft/**", ".github/workflows/sft.yml"]
+    paths: ["src/sft.rs", "src/json.rs", "src/model.rs", "scripts/fetch_sft_es.py", "scripts/test_fetch_sft_es.py", "scripts/make_sft_synthetic.py", "scripts/make_sft_from_corpus.py", "scripts/make_sft_eca.py", "data/eca-eval-v1-*.jsonl", "src/sft_eval.rs", "scripts/test_make_sft_from_corpus.py", "data/sft/**", ".github/workflows/sft.yml"]
 
 jobs:
   sft:
@@ -32,3 +32,13 @@ jobs:
           T=$(mktemp -d)
           (cd "$T" && "$GITHUB_WORKSPACE/target/release/auralis" train-fresh 5 base.bin > /dev/null \
             && "$GITHUB_WORKSPACE/target/release/auralis" sft base.bin "$GITHUB_WORKSPACE/data/sft/c3a-sinteticas.jsonl,$GITHUB_WORKSPACE/data/sft/ejemplo.jsonl" --out a.bin --steps 2 --eval-fraction 0)
+      - name: Conversaciones e ítems de ECA (deterministas)
+        run: |
+          python3 scripts/make_sft_eca.py
+          git diff --exit-code data/eca-eval-v1-con.jsonl data/eca-eval-v1-sin.jsonl
+          T=$(mktemp -d)
+          # Contexto de 128: la línea de ECA sola ya ocupa ~40 tokens del modelo de prueba.
+          printf 'auralis_architecture=1\nn_embd=32\nn_head=4\nn_layer=1\nblock=128\nn_ff=64\n' > "$T/m.cfg"
+          (cd "$T" && "$GITHUB_WORKSPACE/target/release/auralis" train-fresh 2 base.bin --model-config m.cfg > /dev/null \
+            && "$GITHUB_WORKSPACE/target/release/auralis" sft base.bin "$GITHUB_WORKSPACE/data/sft/eca-con.jsonl" --out a.bin --steps 2 --eval-fraction 0 --pack on \
+            && "$GITHUB_WORKSPACE/target/release/auralis" sft-eval a.bin --eval "$GITHUB_WORKSPACE/data/eca-eval-v1-con.jsonl" --tokens 4 > /dev/null)

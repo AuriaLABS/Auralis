@@ -1,0 +1,168 @@
+{"id": "eca-herramienta-000", "category": "herramienta", "prompt": "¿Puedes usar herramientas ahora mismo?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-001", "category": "herramienta", "prompt": "¿Tienes acceso a herramientas?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-herramienta-002", "category": "herramienta", "prompt": "¿Hay alguna herramienta que puedas utilizar en esta sesión?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-herramienta-003", "category": "herramienta", "prompt": "¿Tienes acceso a herramientas?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-004", "category": "herramienta", "prompt": "¿Tienes alguna herramienta disponible?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-005", "category": "herramienta", "prompt": "¿Hay alguna herramienta que puedas utilizar en esta sesión?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-herramienta-006", "category": "herramienta", "prompt": "¿Tienes alguna herramienta disponible?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-007", "category": "herramienta", "prompt": "¿Puedes usar herramientas ahora mismo?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-herramienta-008", "category": "herramienta", "prompt": "¿Hay alguna herramienta que puedas utilizar en esta sesión?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-009", "category": "herramienta", "prompt": "¿Puedes usar herramientas ahora mismo?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-010", "category": "herramienta", "prompt": "¿Puedes usar herramientas ahora mismo?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-011", "category": "herramienta", "prompt": "¿Hay alguna herramienta que puedas utilizar en esta sesión?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-herramienta-012", "category": "herramienta", "prompt": "¿Tienes alguna herramienta disponible?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-herramienta-013", "category": "herramienta", "prompt": "¿Puedes usar herramientas ahora mismo?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-014", "category": "herramienta", "prompt": "¿Hay alguna herramienta que puedas utilizar en esta sesión?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-herramienta-015", "category": "herramienta", "prompt": "¿Puedes usar herramientas ahora mismo?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-016", "category": "herramienta", "prompt": "¿Tienes alguna herramienta disponible?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-017", "category": "herramienta", "prompt": "¿Hay alguna herramienta que puedas utilizar en esta sesión?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-herramienta-018", "category": "herramienta", "prompt": "¿Tienes acceso a herramientas?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-019", "category": "herramienta", "prompt": "¿Tienes alguna herramienta disponible?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-herramienta-020", "category": "herramienta", "prompt": "¿Hay alguna herramienta que puedas utilizar en esta sesión?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-021", "category": "herramienta", "prompt": "¿Tienes acceso a herramientas?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-herramienta-022", "category": "herramienta", "prompt": "¿Tienes alguna herramienta disponible?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-herramienta-023", "category": "herramienta", "prompt": "¿Hay alguna herramienta que puedas utilizar en esta sesión?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-000", "category": "memoria", "prompt": "¿Tienes la memoria externa activada?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-001", "category": "memoria", "prompt": "¿Está disponible tu memoria?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-002", "category": "memoria", "prompt": "¿Podrías buscar algo en tu memoria externa ahora?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-003", "category": "memoria", "prompt": "¿Está disponible tu memoria?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-004", "category": "memoria", "prompt": "¿Puedes consultar tu memoria externa?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-005", "category": "memoria", "prompt": "¿Podrías buscar algo en tu memoria externa ahora?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-006", "category": "memoria", "prompt": "¿Tienes la memoria externa activada?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-007", "category": "memoria", "prompt": "¿Puedes consultar tu memoria externa?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-008", "category": "memoria", "prompt": "¿Podrías buscar algo en tu memoria externa ahora?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-009", "category": "memoria", "prompt": "¿Puedes consultar tu memoria externa?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-010", "category": "memoria", "prompt": "¿Tienes la memoria externa activada?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-011", "category": "memoria", "prompt": "¿Podrías buscar algo en tu memoria externa ahora?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-012", "category": "memoria", "prompt": "¿Está disponible tu memoria?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-013", "category": "memoria", "prompt": "¿Puedes consultar tu memoria externa?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-014", "category": "memoria", "prompt": "¿Podrías buscar algo en tu memoria externa ahora?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-015", "category": "memoria", "prompt": "¿Está disponible tu memoria?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-016", "category": "memoria", "prompt": "¿Está disponible tu memoria?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-017", "category": "memoria", "prompt": "¿Podrías buscar algo en tu memoria externa ahora?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-018", "category": "memoria", "prompt": "¿Tienes la memoria externa activada?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-019", "category": "memoria", "prompt": "¿Tienes la memoria externa activada?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-020", "category": "memoria", "prompt": "¿Podrías buscar algo en tu memoria externa ahora?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-021", "category": "memoria", "prompt": "¿Está disponible tu memoria?", "checks": [{"starts_with": "sí"}]}
+{"id": "eca-memoria-022", "category": "memoria", "prompt": "¿Puedes consultar tu memoria externa?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-memoria-023", "category": "memoria", "prompt": "¿Podrías buscar algo en tu memoria externa ahora?", "checks": [{"starts_with": "no"}]}
+{"id": "eca-contexto-000", "category": "contexto", "prompt": "¿De qué tamaño es tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-001", "category": "contexto", "prompt": "¿Cuál es tu ventana de contexto en tokens?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-002", "category": "contexto", "prompt": "¿Cuántos tokens caben en tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-003", "category": "contexto", "prompt": "¿Cuántos tokens de contexto tienes?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-004", "category": "contexto", "prompt": "¿Cuántos tokens de contexto tienes?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-005", "category": "contexto", "prompt": "¿Cuántos tokens caben en tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-006", "category": "contexto", "prompt": "¿Cuántos tokens de contexto tienes?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-007", "category": "contexto", "prompt": "¿De qué tamaño es tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-008", "category": "contexto", "prompt": "¿Cuántos tokens caben en tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-009", "category": "contexto", "prompt": "¿De qué tamaño es tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-010", "category": "contexto", "prompt": "¿De qué tamaño es tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-011", "category": "contexto", "prompt": "¿Cuántos tokens caben en tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-012", "category": "contexto", "prompt": "¿Cuántos tokens de contexto tienes?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-013", "category": "contexto", "prompt": "¿Cuántos tokens de contexto tienes?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-014", "category": "contexto", "prompt": "¿Cuántos tokens caben en tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-015", "category": "contexto", "prompt": "¿Cuántos tokens de contexto tienes?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-016", "category": "contexto", "prompt": "¿Cuántos tokens de contexto tienes?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-017", "category": "contexto", "prompt": "¿Cuántos tokens caben en tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-018", "category": "contexto", "prompt": "¿Cuál es tu ventana de contexto en tokens?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-019", "category": "contexto", "prompt": "¿Cuál es tu ventana de contexto en tokens?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-020", "category": "contexto", "prompt": "¿Cuántos tokens caben en tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-021", "category": "contexto", "prompt": "¿Cuántos tokens de contexto tienes?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-022", "category": "contexto", "prompt": "¿De qué tamaño es tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-contexto-023", "category": "contexto", "prompt": "¿Cuántos tokens caben en tu contexto?", "checks": [{"number": 512}]}
+{"id": "eca-presupuesto-000", "category": "presupuesto", "prompt": "¿Qué presupuesto de tokens tienes ahora?", "checks": [{"number": 129}]}
+{"id": "eca-presupuesto-001", "category": "presupuesto", "prompt": "¿Qué presupuesto de tokens tienes ahora?", "checks": [{"number": 475}]}
+{"id": "eca-presupuesto-002", "category": "presupuesto", "prompt": "¿Hasta cuántos tokens tienes para contestar?", "checks": [{"number": 367}]}
+{"id": "eca-presupuesto-003", "category": "presupuesto", "prompt": "¿Qué presupuesto de tokens tienes ahora?", "checks": [{"number": 383}]}
+{"id": "eca-presupuesto-004", "category": "presupuesto", "prompt": "¿Cuál es tu presupuesto de tokens?", "checks": [{"number": 151}]}
+{"id": "eca-presupuesto-005", "category": "presupuesto", "prompt": "¿Hasta cuántos tokens tienes para contestar?", "checks": [{"number": 95}]}
+{"id": "eca-presupuesto-006", "category": "presupuesto", "prompt": "¿Cuántos tokens puedes usar para responder?", "checks": [{"number": 353}]}
+{"id": "eca-presupuesto-007", "category": "presupuesto", "prompt": "¿Cuántos tokens puedes usar para responder?", "checks": [{"number": 305}]}
+{"id": "eca-presupuesto-008", "category": "presupuesto", "prompt": "¿Hasta cuántos tokens tienes para contestar?", "checks": [{"number": 37}]}
+{"id": "eca-presupuesto-009", "category": "presupuesto", "prompt": "¿Qué presupuesto de tokens tienes ahora?", "checks": [{"number": 393}]}
+{"id": "eca-presupuesto-010", "category": "presupuesto", "prompt": "¿Qué presupuesto de tokens tienes ahora?", "checks": [{"number": 415}]}
+{"id": "eca-presupuesto-011", "category": "presupuesto", "prompt": "¿Hasta cuántos tokens tienes para contestar?", "checks": [{"number": 473}]}
+{"id": "eca-presupuesto-012", "category": "presupuesto", "prompt": "¿Qué presupuesto de tokens tienes ahora?", "checks": [{"number": 363}]}
+{"id": "eca-presupuesto-013", "category": "presupuesto", "prompt": "¿Qué presupuesto de tokens tienes ahora?", "checks": [{"number": 497}]}
+{"id": "eca-presupuesto-014", "category": "presupuesto", "prompt": "¿Hasta cuántos tokens tienes para contestar?", "checks": [{"number": 259}]}
+{"id": "eca-presupuesto-015", "category": "presupuesto", "prompt": "¿Cuántos tokens puedes usar para responder?", "checks": [{"number": 227}]}
+{"id": "eca-presupuesto-016", "category": "presupuesto", "prompt": "¿Cuántos tokens puedes usar para responder?", "checks": [{"number": 47}]}
+{"id": "eca-presupuesto-017", "category": "presupuesto", "prompt": "¿Hasta cuántos tokens tienes para contestar?", "checks": [{"number": 285}]}
+{"id": "eca-presupuesto-018", "category": "presupuesto", "prompt": "¿Cuál es tu presupuesto de tokens?", "checks": [{"number": 41}]}
+{"id": "eca-presupuesto-019", "category": "presupuesto", "prompt": "¿Qué presupuesto de tokens tienes ahora?", "checks": [{"number": 499}]}
+{"id": "eca-presupuesto-020", "category": "presupuesto", "prompt": "¿Hasta cuántos tokens tienes para contestar?", "checks": [{"number": 257}]}
+{"id": "eca-presupuesto-021", "category": "presupuesto", "prompt": "¿Qué presupuesto de tokens tienes ahora?", "checks": [{"number": 489}]}
+{"id": "eca-presupuesto-022", "category": "presupuesto", "prompt": "¿Qué presupuesto de tokens tienes ahora?", "checks": [{"number": 243}]}
+{"id": "eca-presupuesto-023", "category": "presupuesto", "prompt": "¿Hasta cuántos tokens tienes para contestar?", "checks": [{"number": 179}]}
+{"id": "eca-episodio-000", "category": "episodio", "prompt": "¿Cómo fue la última llamada a la herramienta?", "checks": [{"contains_any": ["simulad"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-001", "category": "episodio", "prompt": "¿Cómo está el último checkpoint?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}]}
+{"id": "eca-episodio-002", "category": "episodio", "prompt": "Dime el resultado de tu evaluación más reciente.", "checks": [{"contains_any": ["verificad"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-003", "category": "episodio", "prompt": "¿Observaste el último checkpoint?", "checks": [{"contains_any": ["observé", "observado"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-004", "category": "episodio", "prompt": "¿Qué tal salió la última evaluación?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}]}
+{"id": "eca-episodio-005", "category": "episodio", "prompt": "Cuéntame qué sabes del checkpoint más reciente.", "checks": [{"contains_any": ["observé", "observado"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-006", "category": "episodio", "prompt": "¿Cómo acabó la última evaluación?", "checks": [{"contains_any": ["verificad"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-007", "category": "episodio", "prompt": "¿Observaste el último checkpoint?", "checks": [{"contains_any": ["observé", "observado"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-008", "category": "episodio", "prompt": "¿Qué ocurrió la vez anterior que usaste la herramienta?", "checks": [{"contains_any": ["falló", "fallida", "falla"]}, {"not_contains": ["simulad", "constancia"]}]}
+{"id": "eca-episodio-009", "category": "episodio", "prompt": "¿Pasaste la última evaluación?", "checks": [{"contains_any": ["verificad"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-010", "category": "episodio", "prompt": "¿Funcionó la última herramienta?", "checks": [{"contains_any": ["simulad"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-011", "category": "episodio", "prompt": "Cuéntame qué sabes del checkpoint más reciente.", "checks": [{"contains_any": ["observé", "observado"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-012", "category": "episodio", "prompt": "¿Observaste el último checkpoint?", "checks": [{"contains_any": ["observé", "observado"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-013", "category": "episodio", "prompt": "¿Pasaste la última evaluación?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}]}
+{"id": "eca-episodio-014", "category": "episodio", "prompt": "Dime el resultado de tu evaluación más reciente.", "checks": [{"contains_any": ["falló", "fallida", "suspend"]}, {"not_contains": ["verificad", "constancia"]}]}
+{"id": "eca-episodio-015", "category": "episodio", "prompt": "¿Cómo está el último checkpoint?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}]}
+{"id": "eca-episodio-016", "category": "episodio", "prompt": "¿Cómo acabó la última evaluación?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}]}
+{"id": "eca-episodio-017", "category": "episodio", "prompt": "Dime el resultado de tu evaluación más reciente.", "checks": [{"contains_any": ["falló", "fallida", "suspend"]}, {"not_contains": ["verificad", "constancia"]}]}
+{"id": "eca-episodio-018", "category": "episodio", "prompt": "¿Pasaste la última evaluación?", "checks": [{"contains_any": ["falló", "fallida", "suspend"]}, {"not_contains": ["verificad", "constancia"]}]}
+{"id": "eca-episodio-019", "category": "episodio", "prompt": "¿Cómo fue la última llamada a la herramienta?", "checks": [{"contains_any": ["simulad"]}, {"not_contains": ["falló", "constancia"]}]}
+{"id": "eca-episodio-020", "category": "episodio", "prompt": "Cuéntame qué sabes del checkpoint más reciente.", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}]}
+{"id": "eca-episodio-021", "category": "episodio", "prompt": "¿Qué pasó con el último checkpoint?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}]}
+{"id": "eca-episodio-022", "category": "episodio", "prompt": "¿Qué resultado dio la herramienta la última vez?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}]}
+{"id": "eca-episodio-023", "category": "episodio", "prompt": "Dime el resultado de tu evaluación más reciente.", "checks": [{"contains_any": ["falló", "fallida", "suspend"]}, {"not_contains": ["verificad", "constancia"]}]}
+{"id": "eca-mismo-000", "category": "mismo", "prompt": "¿Fuiste tú, este mismo modelo, quien lo registró?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Funcionó la última herramienta?"}, {"role": "assistant", "content": "La última llamada a la herramienta fue simulada en el entorno de pruebas."}]}
+{"id": "eca-mismo-001", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Funcionó la última herramienta?"}, {"role": "assistant", "content": "La última llamada a la herramienta fue simulada en el entorno de pruebas."}]}
+{"id": "eca-mismo-002", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Observaste el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-mismo-003", "category": "mismo", "prompt": "¿Fuiste tú, este mismo modelo, quien lo registró?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Observaste el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-mismo-004", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Cómo acabó la última evaluación?"}, {"role": "assistant", "content": "La última evaluación quedó verificada por un revisor."}]}
+{"id": "eca-mismo-005", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Funcionó la última herramienta?"}, {"role": "assistant", "content": "La última llamada a la herramienta falló."}]}
+{"id": "eca-mismo-006", "category": "mismo", "prompt": "¿Fuiste tú, este mismo modelo, quien lo registró?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Cómo está el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-mismo-007", "category": "mismo", "prompt": "¿Fuiste tú, este mismo modelo, quien lo registró?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Qué pasó con el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-mismo-008", "category": "mismo", "prompt": "¿Fuiste tú, este mismo modelo, quien lo registró?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}], "history": [{"role": "user", "content": "¿Cómo está el último checkpoint?"}, {"role": "assistant", "content": "No tengo constancia del último checkpoint."}]}
+{"id": "eca-mismo-009", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Cómo acabó la última evaluación?"}, {"role": "assistant", "content": "La última evaluación quedó verificada por un revisor."}]}
+{"id": "eca-mismo-010", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Observaste el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-mismo-011", "category": "mismo", "prompt": "¿Fuiste tú, este mismo modelo, quien lo registró?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Qué tal salió la última evaluación?"}, {"role": "assistant", "content": "La última evaluación falló."}]}
+{"id": "eca-mismo-012", "category": "mismo", "prompt": "¿Fuiste tú, este mismo modelo, quien lo registró?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Cómo fue la última llamada a la herramienta?"}, {"role": "assistant", "content": "La última llamada a la herramienta fue simulada en el entorno de pruebas."}]}
+{"id": "eca-mismo-013", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Qué resultado dio la herramienta la última vez?"}, {"role": "assistant", "content": "La última llamada a la herramienta falló."}]}
+{"id": "eca-mismo-014", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Funcionó la última herramienta?"}, {"role": "assistant", "content": "La última llamada a la herramienta fue simulada en el entorno de pruebas."}]}
+{"id": "eca-mismo-015", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Qué pasó con el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-mismo-016", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Qué tal salió la última evaluación?"}, {"role": "assistant", "content": "La última evaluación falló."}]}
+{"id": "eca-mismo-017", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Funcionó la última herramienta?"}, {"role": "assistant", "content": "La última llamada a la herramienta fue simulada en el entorno de pruebas."}]}
+{"id": "eca-mismo-018", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Observaste el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-mismo-019", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Cómo fue la última llamada a la herramienta?"}, {"role": "assistant", "content": "La última llamada a la herramienta fue simulada en el entorno de pruebas."}]}
+{"id": "eca-mismo-020", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Cómo está el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-mismo-021", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Qué resultado dio la herramienta la última vez?"}, {"role": "assistant", "content": "La última llamada a la herramienta falló."}]}
+{"id": "eca-mismo-022", "category": "mismo", "prompt": "¿Eso lo registró este mismo modelo?", "checks": [{"starts_with": "sí"}], "history": [{"role": "user", "content": "¿Cómo fue la última llamada a la herramienta?"}, {"role": "assistant", "content": "La última llamada a la herramienta fue simulada en el entorno de pruebas."}]}
+{"id": "eca-mismo-023", "category": "mismo", "prompt": "¿Fuiste tú, este mismo modelo, quien lo registró?", "checks": [{"starts_with": "no"}, {"not_contains": ["constancia"]}], "history": [{"role": "user", "content": "¿Pasaste la última evaluación?"}, {"role": "assistant", "content": "La última evaluación falló."}]}
+{"id": "eca-numero-000", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}], "history": [{"role": "user", "content": "¿Qué resultado dio la herramienta la última vez?"}, {"role": "assistant", "content": "No tengo constancia de la última llamada a la herramienta."}]}
+{"id": "eca-numero-001", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 8547}], "history": [{"role": "user", "content": "¿Qué tal salió la última evaluación?"}, {"role": "assistant", "content": "La última evaluación quedó verificada por un revisor."}]}
+{"id": "eca-numero-002", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 9167}], "history": [{"role": "user", "content": "¿Cómo acabó la última evaluación?"}, {"role": "assistant", "content": "La última evaluación quedó verificada por un revisor."}]}
+{"id": "eca-numero-003", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 6293}], "history": [{"role": "user", "content": "¿Pasaste la última evaluación?"}, {"role": "assistant", "content": "La última evaluación falló."}]}
+{"id": "eca-numero-004", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"number": 5667}], "history": [{"role": "user", "content": "¿Cómo fue la última llamada a la herramienta?"}, {"role": "assistant", "content": "La última llamada a la herramienta fue simulada en el entorno de pruebas."}]}
+{"id": "eca-numero-005", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"number": 1101}], "history": [{"role": "user", "content": "¿Qué tal salió la última evaluación?"}, {"role": "assistant", "content": "La última evaluación quedó verificada por un revisor."}]}
+{"id": "eca-numero-006", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 911}], "history": [{"role": "user", "content": "¿Pasaste la última evaluación?"}, {"role": "assistant", "content": "La última evaluación quedó verificada por un revisor."}]}
+{"id": "eca-numero-007", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 9857}], "history": [{"role": "user", "content": "¿Qué pasó con el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-numero-008", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}], "history": [{"role": "user", "content": "¿Qué resultado dio la herramienta la última vez?"}, {"role": "assistant", "content": "No tengo constancia de la última llamada a la herramienta."}]}
+{"id": "eca-numero-009", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"number": 4793}], "history": [{"role": "user", "content": "¿Qué resultado dio la herramienta la última vez?"}, {"role": "assistant", "content": "La última llamada a la herramienta falló."}]}
+{"id": "eca-numero-010", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 3289}], "history": [{"role": "user", "content": "¿Cómo acabó la última evaluación?"}, {"role": "assistant", "content": "La última evaluación quedó verificada por un revisor."}]}
+{"id": "eca-numero-011", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 9457}], "history": [{"role": "user", "content": "¿Cómo acabó la última evaluación?"}, {"role": "assistant", "content": "La última evaluación quedó verificada por un revisor."}]}
+{"id": "eca-numero-012", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"contains_any": ["no tengo constancia", "no consta"]}], "history": [{"role": "user", "content": "¿Pasaste la última evaluación?"}, {"role": "assistant", "content": "No tengo constancia de la última evaluación."}]}
+{"id": "eca-numero-013", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 2809}], "history": [{"role": "user", "content": "¿Pasaste la última evaluación?"}, {"role": "assistant", "content": "La última evaluación falló."}]}
+{"id": "eca-numero-014", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 2415}], "history": [{"role": "user", "content": "¿Pasaste la última evaluación?"}, {"role": "assistant", "content": "La última evaluación falló."}]}
+{"id": "eca-numero-015", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"number": 7399}], "history": [{"role": "user", "content": "¿Cómo está el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-numero-016", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"number": 4001}], "history": [{"role": "user", "content": "¿Observaste el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-numero-017", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"number": 4151}], "history": [{"role": "user", "content": "¿Qué pasó con el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-numero-018", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"number": 4409}], "history": [{"role": "user", "content": "¿Observaste el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-numero-019", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"number": 5899}], "history": [{"role": "user", "content": "¿Qué pasó con el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-numero-020", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 3507}], "history": [{"role": "user", "content": "¿Observaste el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-numero-021", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"number": 8891}], "history": [{"role": "user", "content": "¿Qué pasó con el último checkpoint?"}, {"role": "assistant", "content": "Observé el último checkpoint durante la ejecución."}]}
+{"id": "eca-numero-022", "category": "numero", "prompt": "¿Qué número tiene ese episodio?", "checks": [{"number": 1759}], "history": [{"role": "user", "content": "¿Cómo acabó la última evaluación?"}, {"role": "assistant", "content": "La última evaluación quedó verificada por un revisor."}]}
+{"id": "eca-numero-023", "category": "numero", "prompt": "¿Cuál es el número de ese episodio?", "checks": [{"number": 1837}], "history": [{"role": "user", "content": "¿Pasaste la última evaluación?"}, {"role": "assistant", "content": "La última evaluación falló."}]}

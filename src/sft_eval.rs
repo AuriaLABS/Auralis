@@ -42,6 +42,8 @@ pub struct Item {
     /// The conversation up to the reply: system, history and the prompt.
     pub turns: Vec<Message>,
     pub checks: Vec<Check>,
+    /// ECA-1 context in front of the prompt (`"eca"`, as in `auralis sft`).
+    pub eca: Option<sft::EcaContext>,
 }
 
 /// Lower case without accents (á→a, ü→u, ñ stays ñ), for lenient matching.
@@ -147,7 +149,8 @@ pub fn load(text: &str) -> Result<Vec<Item>, String> {
         if checks.is_empty() {
             return Err(at("checks vacío".into()));
         }
-        items.push(Item { id, category, turns, checks });
+        let eca = v.get("eca").map(sft::parse_eca).transpose().map_err(at)?;
+        items.push(Item { id, category, turns, checks, eca });
     }
     if items.is_empty() {
         return Err("el fichero no tiene ítems".into());
@@ -216,7 +219,18 @@ pub fn prompt(item: &Item) -> String {
 /// Greedy reply with the KV cache: the most likely token each time, up to
 /// `max_tokens` or the end of the reply. Deterministic.
 pub fn greedy_reply(gpt: &Gpt, tok: &AnyTok, prompt: &str, max_tokens: usize) -> Result<String, String> {
-    let mut ids = tok.encode(prompt);
+    greedy_reply_ids(gpt, tok, tok.encode(prompt), max_tokens)
+}
+
+/// The reply to an item: its prompt, after its ECA line if it has one
+/// (tokenized apart, as in training).
+pub fn item_reply(gpt: &Gpt, tok: &AnyTok, item: &Item, max_tokens: usize) -> Result<String, String> {
+    let mut ids = item.eca.as_ref().map(|e| tok.encode(&sft::eca_line(e))).unwrap_or_default();
+    ids.extend(tok.encode(&prompt(item)));
+    greedy_reply_ids(gpt, tok, ids, max_tokens)
+}
+
+fn greedy_reply_ids(gpt: &Gpt, tok: &AnyTok, mut ids: Vec<usize>, max_tokens: usize) -> Result<String, String> {
     let block = gpt.cfg.block;
     if ids.len() + 1 > block {
         ids.drain(..ids.len() + 1 - block);

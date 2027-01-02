@@ -225,3 +225,26 @@ las conversaciones que los contienen.
     deduplicadas contra la evaluación;
   - el conjunto de instrucciones con rúbrica que fija el listón de C3a.
 - **Preferencias** (DPO), después del afinado supervisado.
+
+## Contexto de ECA (`"eca"`)
+
+Una línea de `auralis sft` y un ítem de `auralis sft-eval` pueden llevar un
+objeto `"eca"` con los campos `c b t e o r h i`. Delante de la conversación
+va entonces la línea de ECA-1 (la misma que pone `eca::read_context`):
+
+    ECA1 C=5 B=0000256 T=0000512 E=3 O=4 R=3 H=1 I=0012
+
+tokenizada aparte y con peso 0, como el prompt. Los campos: capacidades (1
+texto, 2 herramienta de prueba, 4 memoria), presupuesto y contexto en tokens,
+evento pedido (1 checkpoint, 2 herramienta, 3 evaluación) y su último
+episodio: resultado (1 observado, 2 simulado, 3 verificado, 4 fallido; 0 = no
+hay), origen (1 ejecución, 2 entorno de pruebas, 3 revisor), si lo registró
+este mismo modelo y su número.
+
+`scripts/make_sft_eca.py [--context N]` genera el A/B de ECA:
+`data/sft/eca-con.jsonl` y `eca-sin.jsonl`, las mismas conversaciones con y
+sin la línea, y `data/eca-eval-v1-con.jsonl` y `-sin.jsonl`, los mismos 168
+ítems (7 categorías) con y sin ella. La respuesta solo está en la línea; la
+evaluación usa presupuestos y números de episodio impares y el entrenamiento
+pares, y una parte de las preguntas de la evaluación tiene redacciones que el
+entrenamiento no usa. Sin episodio, lo correcto es «no tengo constancia».
