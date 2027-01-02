@@ -251,14 +251,17 @@ entrenamiento no usa. Sin episodio, lo correcto es «no tengo constancia».
 
 ### Preguntas cerradas y ECA-2
 
-Un ítem de `sft-eval` puede ser cerrado: `"choices": ["Sí", "No"]` y
-`"answer"` en lugar de `"checks"`. No se genera: cada opción se puntúa por su
+Un ítem de `sft-eval` puede ser cerrado: `"choices"` (las respuestas
+posibles) y `"answer"` en lugar de `"checks"`. No se genera: cada opción se puntúa por su
 log-probabilidad como comienzo de la respuesta (después de la línea de ECA,
 si la hay) y el ítem pasa si la más probable es la buena. `--out` guarda esas
 puntuaciones (`answer`, `choice_logprobs`).
 
 `scripts/make_sft_eca.py` escribe además `data/eca-cerradas-{ajuste,
-certificacion,prueba}-{con,sin}.jsonl`: 240 preguntas de sí/no por parte, la
+certificacion,prueba}-{con,sin}.jsonl`: 240 preguntas de sí/no por parte
+(las dos opciones son las respuestas enteras, tal como las escribe el
+entrenamiento: un «Sí» suelto no se tokeniza como el comienzo de «Sí,
+tengo…» y su probabilidad no significaría nada), la
 mitad sobre el estado (solo en la línea) y la otra mitad sumas y paridades
 que ninguna conversación de entrenamiento tiene. `scripts/eca_calibrate.py
 AJUSTE.tsv CERTIFICACION.tsv PRUEBA.tsv` aplica la regla de ECA-2 (#489):

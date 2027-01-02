@@ -37,10 +37,11 @@ jobs:
           python3 scripts/make_sft_eca.py
           git diff --exit-code data/eca-eval-v1-con.jsonl data/eca-eval-v1-sin.jsonl data/eca-cerradas-*.jsonl
           T=$(mktemp -d)
-          # Contexto de 128: la línea de ECA sola ya ocupa ~40 tokens del modelo de prueba.
+          # Contexto de 128: la línea de ECA sola ya ocupa ~40 tokens del modelo de prueba
+          # (las preguntas cerradas, con sus respuestas enteras, van sin ella).
           printf 'auralis_architecture=1\nn_embd=32\nn_head=4\nn_layer=1\nblock=128\nn_ff=64\n' > "$T/m.cfg"
           (cd "$T" && "$GITHUB_WORKSPACE/target/release/auralis" train-fresh 2 base.bin --model-config m.cfg > /dev/null \
             && "$GITHUB_WORKSPACE/target/release/auralis" sft base.bin "$GITHUB_WORKSPACE/data/sft/eca-con.jsonl" --out a.bin --steps 2 --eval-fraction 0 --pack on \
             && "$GITHUB_WORKSPACE/target/release/auralis" sft-eval a.bin --eval "$GITHUB_WORKSPACE/data/eca-eval-v1-con.jsonl" --tokens 4 > /dev/null \
-            && for s in ajuste certificacion prueba; do "$GITHUB_WORKSPACE/target/release/auralis" sft-eval a.bin --eval "$GITHUB_WORKSPACE/data/eca-cerradas-$s-con.jsonl" --out "$s.tsv" > /dev/null || exit 1; done \
+            && for s in ajuste certificacion prueba; do "$GITHUB_WORKSPACE/target/release/auralis" sft-eval a.bin --eval "$GITHUB_WORKSPACE/data/eca-cerradas-$s-sin.jsonl" --out "$s.tsv" > /dev/null || exit 1; done \
             && python3 "$GITHUB_WORKSPACE/scripts/eca_calibrate.py" ajuste.tsv certificacion.tsv prueba.tsv)
