@@ -942,19 +942,22 @@ fn emb_pos(@builtin(global_invocation_id) g: vec3<u32>, @builtin(num_workgroups)
 /// that of `matmul_big`. Partial tiles read through `mm_a`/`mm_b` as before.
 fn matmul_direct_wgsl() -> String {
     let mut s = String::new();
-    for (name, var) in [("a", "ra"), ("b", "rb")] {
-        s.push_str(&format!(
-            "fn dl_{name}({var}: ptr<function, array<f32, 8>>, o: u32, stride: u32) {{\n    let i = o & 0x1fffffffu;\n    switch (o >> 29u) {{\n"
-        ));
-        for m in 0..7 {
-            let case = if m == 6 { "default".to_string() } else { format!("case {m}u") };
+    for (prefix, n) in [("dl", 8), ("bl", 4)] {
+        for (name, var) in [("a", "ra"), ("b", "rb")] {
             s.push_str(&format!(
-                "        {case}: {{ for (var r = 0u; r < 8u; r = r + 1u) {{ (*{var})[r] = m{m}[i + r * stride]; }} }}\n"
+                "fn {prefix}_{name}({var}: ptr<function, array<f32, {n}>>, o: u32, stride: u32) {{\n    let i = o & 0x1fffffffu;\n    switch (o >> 29u) {{\n"
             ));
+            for m in 0..7 {
+                let case = if m == 6 { "default".to_string() } else { format!("case {m}u") };
+                s.push_str(&format!(
+                    "        {case}: {{ for (var r = 0u; r < {n}u; r = r + 1u) {{ (*{var})[r] = m{m}[i + r * stride]; }} }}\n"
+                ));
+            }
+            s.push_str("    }\n}\n");
         }
-        s.push_str("    }\n}\n");
     }
     s.push_str(MATMUL_DIRECT_WGSL);
+    s.push_str(BMM_DIRECT_WGSL);
     s
 }
 
@@ -1071,12 +1074,109 @@ fn matmul_big_direct(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocat
 }
 "#;
 
+
+/// WGSL of `bmm_direct`: `bmm` with the reads of a whole tile straight from
+/// the buffer, as in `matmul_big_direct`: the address of each operand's
+/// (batch, head) block, its row stride and the buffer are worked out once per
+/// tile instead of `bm_addr`'s divisions and `ld`'s switch per element, and
+/// the next tile is read while the current one is multiplied. Same values in
+/// the same places of shared memory and the same sum per cell, so the same
+/// bits as `bmm`; partial tiles read through `bm_a` / `bm_b`.
+const BMM_DIRECT_WGSL: &str = r#"
+// Start of the (batch, head) block z of an operand and its row stride.
+fn bd_base(base: u32, square: bool, z: u32) -> vec2<u32> {
+    let t = u.c.x;
+    if (square) { return vec2<u32>(base + z * t * t, t); }
+    let hh = u.c.y * u.c.z;
+    return vec2<u32>(base + (z / u.c.y) * t * hh + (z % u.c.y) * u.c.z, hh);
+}
+fn bd_load(ra: ptr<function, array<f32, 4>>, rb: ptr<function, array<f32, 4>>, tid: u32, z: u32,
+           row0: u32, col0: u32, k0: u32, inside: bool) {
+    if (inside && k0 + BK <= u.a.y) {
+        let a = bd_base(u.b.x, (u.b.w & 1u) != 0u, z);
+        let b = bd_base(u.b.y, (u.b.w & 2u) != 0u, z);
+        if (u.a.w == 2u) {
+            bl_a(ra, a.x + (k0 + tid / BM) * a.y + row0 + tid % BM, 4u * a.y);
+        } else {
+            bl_a(ra, a.x + (row0 + tid / BK) * a.y + k0 + tid % BK, 16u * a.y);
+        }
+        if (u.a.w == 1u) {
+            bl_b(rb, b.x + (col0 + tid / BK) * b.y + k0 + tid % BK, 16u * b.y);
+        } else {
+            bl_b(rb, b.x + (k0 + tid / BM) * b.y + col0 + tid % BM, 4u * b.y);
+        }
+        return;
+    }
+    for (var r = 0u; r < 4u; r = r + 1u) {
+        let e = tid + r * 256u;
+        var ii = e / BK;
+        var ka = e % BK;
+        if (u.a.w == 2u) { ii = e % BM; ka = e / BM; }
+        (*ra)[r] = bm_a(z, row0 + ii, k0 + ka);
+        var jj = e % BM;
+        var kb = e / BM;
+        if (u.a.w == 1u) { jj = e / BK; kb = e % BK; }
+        (*rb)[r] = bm_b(z, k0 + kb, col0 + jj);
+    }
+}
+@compute @workgroup_size(16, 16)
+fn bmm_direct(@builtin(workgroup_id) w: vec3<u32>, @builtin(local_invocation_id) l: vec3<u32>) {
+    let tid = l.y * 16u + l.x;
+    let z = w.z;
+    let row0 = w.y * BM;
+    let col0 = w.x * BM;
+    var acc0 = vec4<f32>(0.0);
+    var acc1 = vec4<f32>(0.0);
+    var acc2 = vec4<f32>(0.0);
+    var acc3 = vec4<f32>(0.0);
+    let tiles = (u.a.y + BK - 1u) / BK;
+    let inside = row0 + BM <= u.a.x && col0 + BM <= u.a.z;
+    // Shared-memory slot of element r of this thread: s0 + r * step.
+    var sa0 = (tid % BK) * BM + tid / BK;
+    var sa_step = 16u;
+    if (u.a.w == 2u) { sa0 = (tid / BM) * BM + tid % BM; sa_step = 4u * BM; }
+    var sb0 = (tid / BM) * BM + tid % BM;
+    var sb_step = 4u * BM;
+    if (u.a.w == 1u) { sb0 = (tid % BK) * BM + tid / BK; sb_step = 16u; }
+    var ra: array<f32, 4>;
+    var rb: array<f32, 4>;
+    if (tiles > 0u) { bd_load(&ra, &rb, tid, z, row0, col0, 0u, inside); }
+    for (var t = 0u; t < tiles; t = t + 1u) {
+        for (var r = 0u; r < 4u; r = r + 1u) {
+            sa[sa0 + r * sa_step] = ra[r];
+            sb[sb0 + r * sb_step] = rb[r];
+        }
+        workgroupBarrier();
+        if (t + 1u < tiles) { bd_load(&ra, &rb, tid, z, row0, col0, (t + 1u) * BK, inside); }
+        for (var kk = 0u; kk < BK; kk = kk + 1u) {
+            let bo = kk * BM + l.x;
+            let bv = vec4<f32>(sb[bo], sb[bo + 16u], sb[bo + 32u], sb[bo + 48u]);
+            let ao = kk * BM + l.y;
+            acc0 = acc0 + sa[ao] * bv;
+            acc1 = acc1 + sa[ao + 16u] * bv;
+            acc2 = acc2 + sa[ao + 32u] * bv;
+            acc3 = acc3 + sa[ao + 48u] * bv;
+        }
+        workgroupBarrier();
+    }
+    let i = row0 + l.y;
+    let j = col0 + l.x;
+    for (var c = 0u; c < 4u; c = c + 1u) {
+        bm_store(z, i, j + 16u * c, acc0[c]);
+        bm_store(z, i + 16u, j + 16u * c, acc1[c]);
+        bm_store(z, i + 32u, j + 16u * c, acc2[c]);
+        bm_store(z, i + 48u, j + 16u * c, acc3[c]);
+    }
+}
+"#;
+
 #[derive(Clone, Copy, Debug)]
 enum Kernel {
     Matmul,
     MatmulBig,
     MatmulBigPf,
     MatmulBigDirect,
+    BmmDirect,
     MatmulReduce,
     Embed,
     LnFwd,
@@ -1096,11 +1196,12 @@ enum Kernel {
     Adam,
 }
 
-const KERNELS: [(Kernel, &str); 21] = [
+const KERNELS: [(Kernel, &str); 22] = [
     (Kernel::Matmul, "matmul"),
     (Kernel::MatmulBig, "matmul_big"),
     (Kernel::MatmulBigPf, "matmul_big_pf"),
     (Kernel::MatmulBigDirect, "matmul_big_direct"),
+    (Kernel::BmmDirect, "bmm_direct"),
     (Kernel::MatmulReduce, "matmul_reduce"),
     (Kernel::Embed, "embed"),
     (Kernel::LnFwd, "ln_fwd"),
@@ -1172,7 +1273,7 @@ fn op_cost(op: &Op) -> f64 {
     let [a, b, c, ..] = op.uniform;
     match op.kernel {
         Kernel::Matmul | Kernel::MatmulBig | Kernel::MatmulBigPf | Kernel::MatmulBigDirect => 2.0 * a as f64 * b as f64 * c as f64,
-        Kernel::Bmm => 2.0 * a as f64 * b as f64 * c as f64 * op.groups.2 as f64,
+        Kernel::Bmm | Kernel::BmmDirect => 2.0 * a as f64 * b as f64 * c as f64 * op.groups.2 as f64,
         Kernel::AttnFwd | Kernel::AttnBwdQ => {
             // uniform a = [batch, t, heads, head_dim]
             let [batch, t, heads, hd] = [a, b, c, op.uniform[3]].map(|x| x as f64);
@@ -1297,6 +1398,11 @@ pub struct GpuTrainerOptions {
     /// per C3 step on an RTX 3060 (1 Jan 2027). `AURALIS_GPU_MATMUL=big`
     /// or `=pf` go back to `matmul_big` or `matmul_big_pf`.
     pub matmul_direct: bool,
+    /// The attention products use `bmm_direct` (reads straight from the
+    /// buffer, as `matmul_big_direct`; same bits as `bmm`). `None`: `bmm`,
+    /// and [`GpuTrainer::autotune_bmm`] can switch after timing both.
+    /// `AURALIS_GPU_BMM=direct|plain` fixes it.
+    pub bmm_direct: Option<bool>,
     /// Recompute each layer's activations in the backward pass instead of
     /// keeping them: only each layer's input stays, and one set of buffers
     /// serves every layer. The same kernels run on the same inputs, so the
@@ -1320,6 +1426,11 @@ impl Default for GpuTrainerOptions {
             matmul_big_min_tiles: MATMUL_BIG_TILES,
             matmul_prefetch: std::env::var("AURALIS_GPU_PREFETCH").as_deref() == Ok("1")
                 || std::env::var("AURALIS_GPU_MATMUL").as_deref() == Ok("pf"),
+            bmm_direct: match std::env::var("AURALIS_GPU_BMM").as_deref() {
+                Ok("direct") => Some(true),
+                Ok("plain") => Some(false),
+                _ => None,
+            },
             matmul_direct: !matches!(std::env::var("AURALIS_GPU_MATMUL").as_deref(), Ok("big") | Ok("pf"))
                 && std::env::var("AURALIS_GPU_PREFETCH").as_deref() != Ok("1"),
             recompute: match std::env::var("AURALIS_GPU_RECOMPUTE").as_deref() {
@@ -1440,6 +1551,7 @@ impl GpuTrainer {
         let big_tiles = options.matmul_big_min_tiles;
         let prefetch = options.matmul_prefetch;
         let direct = options.matmul_direct;
+        let bmm_kernel = if options.bmm_direct == Some(true) { Kernel::BmmDirect } else { Kernel::Bmm };
         let cfg = gpt.cfg;
         let unsupported = |what: &str| GpuError::Device(format!("modelo no soportado en GPU: {what}"));
         Self::supports(gpt)?;
@@ -1640,7 +1752,7 @@ impl GpuTrainer {
         let (t32, h32, hd32) = (t as u32, heads as u32, hd as u32);
         let bmm = |ops: &mut Vec<Op>, form: u32, (a_off, b_off, o_off): (u32, u32, u32), modes: u32, (rows, inner, cols): (u32, u32, u32), scale: u32| {
             ops.push(Op {
-                kernel: Kernel::Bmm,
+                kernel: bmm_kernel,
                 uniform: uni([rows, inner, cols, form], [a_off, b_off, o_off, modes], [t32, h32, hd32, 0], [scale, 0, 0, 0]),
                 groups: (cols.div_ceil(64), rows.div_ceil(64), bh),
             });
@@ -2333,6 +2445,53 @@ impl GpuTrainer {
     /// step's buffers: the trainer's parameters and activations are garbage
     /// afterwards, so only benches call this. Returns `(kernel, seconds,
     /// dispatches)` sorted by time, plus the matmul FLOPs of one step.
+    /// Times the attention products with `bmm` and with `bmm_direct` (the
+    /// same bits) on this trainer's shapes, and keeps the faster one: best of
+    /// three runs of every product, each kernel in turn. Reads whatever the
+    /// activation buffers hold and writes only the products' outputs, which
+    /// the next step overwrites, so it can run before any step. Returns the
+    /// seconds of one pass with each, and whether `bmm_direct` was kept.
+    pub fn autotune_bmm(&mut self) -> Result<(f64, f64, bool), GpuError> {
+        if !self.ops.iter().any(|o| matches!(o.kernel, Kernel::Bmm | Kernel::BmmDirect)) {
+            return Ok((0.0, 0.0, false));
+        }
+        let time = |this: &Self, kernel: Kernel| -> Result<f64, GpuError> {
+            let mut total = 0.0;
+            for (op, bg) in this.ops.iter().zip(&this.bind_groups) {
+                if !matches!(op.kernel, Kernel::Bmm | Kernel::BmmDirect) {
+                    continue;
+                }
+                let mut best = f64::INFINITY;
+                for _ in 0..3 {
+                    let start = std::time::Instant::now();
+                    let mut enc = this.device.create_command_encoder(&Default::default());
+                    {
+                        let mut pass = enc.begin_compute_pass(&Default::default());
+                        pass.set_pipeline(&this.pipelines[kernel as usize]);
+                        pass.set_bind_group(0, bg, &[]);
+                        pass.dispatch_workgroups(op.groups.0, op.groups.1, op.groups.2);
+                    }
+                    this.queue.submit([enc.finish()]);
+                    crate::gpu_wgpu::wait_gpu(&this.device)?;
+                    best = best.min(start.elapsed().as_secs_f64());
+                }
+                total += best;
+            }
+            Ok(total)
+        };
+        let (mut plain, mut direct) = (f64::INFINITY, f64::INFINITY);
+        for _ in 0..2 {
+            plain = plain.min(time(self, Kernel::Bmm)?);
+            direct = direct.min(time(self, Kernel::BmmDirect)?);
+        }
+        let keep = direct < plain * 0.98;
+        let kernel = if keep { Kernel::BmmDirect } else { Kernel::Bmm };
+        for op in self.ops.iter_mut().filter(|o| matches!(o.kernel, Kernel::Bmm | Kernel::BmmDirect)) {
+            op.kernel = kernel;
+        }
+        Ok((plain, direct, keep))
+    }
+
     pub fn profile_kernels(
         &self,
         inputs: &[Vec<usize>],

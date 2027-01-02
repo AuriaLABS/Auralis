@@ -140,10 +140,27 @@ fn gpu_trainer_for<'a>(
         if gpu.resident {
             return Err("gpu state is resident: sync it before changing the batch");
         }
-        let trainer = crate::gpu_train::GpuTrainer::new(&gpu.ctx, gpt, batch, gpt.cfg.block).map_err(|e| {
-            eprintln!("gpu | {e}");
-            "gpu backward setup failed"
-        })?;
+        let options = crate::gpu_train::GpuTrainerOptions::default();
+        let tune = options.bmm_direct.is_none();
+        let mut trainer =
+            crate::gpu_train::GpuTrainer::with_options(&gpu.ctx, gpt, batch, gpt.cfg.block, options).map_err(|e| {
+                eprintln!("gpu | {e}");
+                "gpu backward setup failed"
+            })?;
+        // The two attention kernels give the same bits: keep the faster one
+        // here (AURALIS_GPU_BMM=direct|plain skips the timing).
+        if tune {
+            match trainer.autotune_bmm() {
+                Ok((plain, direct, kept)) if plain > 0.0 => eprintln!(
+                    "gpu | atención: bmm {:.1} ms, bmm_direct {:.1} ms por paso -> {}",
+                    plain * 1e3,
+                    direct * 1e3,
+                    if kept { "bmm_direct" } else { "bmm" }
+                ),
+                Ok(_) => {}
+                Err(e) => eprintln!("gpu | atención: no se pudo medir ({e}); sigue con bmm"),
+            }
+        }
         gpu.trainer = Some((batch, trainer));
     }
     Ok(&gpu.trainer.as_ref().expect("trainer just set").1)

@@ -270,6 +270,24 @@ los productos de 128×128 y del paso. `auralis-gpu info` dice además si el
 adaptador tiene `shader_f16`, subgrupos y qué configuraciones de «cooperative
 matrix» (tensor cores) ofrece.
 
+### Productos de atención: `bmm_direct` y elección automática
+
+Los productos de atención por (lote, cabeza) suponían el 20 % del paso de C3
+con `matmul_big` (27 % con `matmul_big_direct`). `bmm_direct` hace con ellos
+lo mismo que `matmul_big_direct`: en los tiles enteros calcula una vez la
+dirección del bloque de cada operando, su paso por fila y el buffer, en vez
+de las divisiones de `bm_addr` y el `switch` de `ld` en cada elemento, y lee
+el tile siguiente mientras multiplica. Da **los mismos bits** que `bmm`
+(`direct_attention_products_give_the_same_bits`).
+
+Como da igual cuál se use, el entrenamiento lo decide midiendo: al crear el
+entrenador de la GPU, `GpuTrainer::autotune_bmm` cronometra todos los
+productos de atención del paso con los dos kernels (el mejor de tres, dos
+rondas) y se queda con `bmm_direct` si es al menos un 2 % más rápido. El log
+lo dice (`gpu | atención: bmm … ms, bmm_direct … ms por paso -> …`). Así
+entra a mitad de un entrenamiento sin medir aparte ni cambiar los números.
+`AURALIS_GPU_BMM=direct|plain` fija uno y se salta la medida.
+
 ## Entrenar en GPU: `AURALIS_DEVICE=gpu`
 
 `train` y `train-fresh` calculan el gradiente de cada microbatch en la GPU si
