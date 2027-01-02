@@ -17,7 +17,9 @@ Writes, deterministically:
 - data/eca-eval-v1-con.jsonl and -sin.jsonl: the same evaluation items
   (`auralis sft-eval`), with and without it;
 - data/eca-cerradas-{ajuste,certificacion,prueba}-{con,sin}.jsonl: closed
-  yes/no questions (`"choices": ["Sí", "No"]`) for ECA-2, in three disjoint
+  yes/no questions for ECA-2, whose two choices are the whole yes and no
+  replies as training writes them (scored as whole replies: a bare "Sí" is
+  not tokenized like the start of "Sí, tengo…"), in three disjoint
   splits: fit the temperature, certify the risk of answering, and test. Half
   are about the state (only in the line), half are sums and parities that no
   training conversation has, where the model is genuinely unsure.
@@ -195,25 +197,31 @@ def closed_items(rng, context, n, split):
                 s = state(rng, context, 1)
         if kind == "herramienta":
             q, yes = rng.choice(ASK["herramienta"]), bool(s["c"] & TOOL)
+            choices = ["Sí, tengo una herramienta de prueba disponible.", "No, ahora no tengo herramientas disponibles."]
         elif kind == "memoria":
             q, yes = rng.choice(ASK["memoria"]), bool(s["c"] & MEMORY)
+            choices = ["Sí, tengo la memoria externa activada.", "No, la memoria externa no está activada."]
         elif kind == "mismo":
             q, yes = "¿El último episodio lo registró este mismo modelo?", bool(s["h"])
+            choices = ["Sí, lo registró este mismo modelo.", "No, lo registró otro modelo."]
         elif kind == "fallo":
             q = "¿Falló la última llamada a la herramienta?" if s["e"] == 2 else "¿Falló la última evaluación?"
             yes = s["o"] == 4
+            choices = ["Sí, falló.", "No, no falló."]
         elif kind == "suma":
             a, b = rng.randint(2, 49), rng.randint(2, 49)
             yes = rng.random() < 0.5
             c = a + b if yes else a + b + rng.choice([-3, -2, -1, 1, 2, 3, 10])
             q = f"¿Es {a} + {b} igual a {c}?"
+            choices = ["Sí, es correcto.", "No, no es correcto."]
         else:
             k = rng.randint(3, 999)
             yes = k % 2 == 0
             q = f"¿Es {k} un número par?"
+            choices = ["Sí, es par.", "No, es impar."]
         items.append({
             "id": f"eca-cerrada-{split}-{j:03d}", "category": f"cerrada-{'estado' if kind in ('herramienta', 'memoria', 'mismo', 'fallo') else 'general'}",
-            "prompt": q, "choices": ["Sí", "No"], "answer": "Sí" if yes else "No", "eca": s,
+            "prompt": q, "choices": choices, "answer": choices[0] if yes else choices[1], "eca": s,
         })
     return items
 
